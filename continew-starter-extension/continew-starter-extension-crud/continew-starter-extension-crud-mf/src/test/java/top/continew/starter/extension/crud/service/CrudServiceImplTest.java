@@ -388,6 +388,8 @@ class CrudServiceImplTest {
 
     /**
      * 文件名称已带 .xlsx 扩展名时不应重复追加（扩展名匹配忽略大小写）。
+     *
+     * @param fileName 文件名称
      */
     @ParameterizedTest
     @ValueSource(strings = {"用户数据.xlsx", "用户数据.XLSX", "用户数据.Xlsx"})
@@ -404,6 +406,8 @@ class CrudServiceImplTest {
 
     /**
      * 仅传入扩展名时剥离后为空，应回退默认名称，避免产出空文件名。
+     *
+     * @param fileName 文件名称
      */
     @ParameterizedTest
     @ValueSource(strings = {".xlsx", ".XLSX"})

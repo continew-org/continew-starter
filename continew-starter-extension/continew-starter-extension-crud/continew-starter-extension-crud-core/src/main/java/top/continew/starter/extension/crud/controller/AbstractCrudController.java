@@ -196,7 +196,8 @@ public abstract class AbstractCrudController<S extends CrudService<L, D, Q, C>, 
     @Operation(summary = "导出数据", description = "导出数据")
     @Parameter(name = "fileName", description = "导出的文件名称（为空时使用默认名称）", in = ParameterIn.QUERY)
     @GetMapping("/export")
-    public void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName, HttpServletResponse response) {
+    public void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
         baseService.export(query, sortQuery, fileName, response);
     }
 

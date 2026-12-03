@@ -141,7 +141,8 @@ public interface CrudService<L, D, Q, C> {
      * @param response  响应对象
      * @since 3.1.0
      */
-    void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName, HttpServletResponse response);
+    void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName,
+        HttpServletResponse response);
 
     /**
      * 查询字典列表

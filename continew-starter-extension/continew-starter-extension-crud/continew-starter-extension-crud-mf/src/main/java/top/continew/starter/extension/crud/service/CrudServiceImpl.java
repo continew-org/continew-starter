@@ -204,7 +204,8 @@ public class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseIdDO, L, D, 
     }
 
     @Override
-    public void export(Q query, SortQuery sortQuery, String fileName, HttpServletResponse response) {
+    public void export(Q query, SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
         List<D> list = this.list(query, sortQuery, detailClass);
         list.forEach(this::fill);
         ExcelUtils.export(list, this.parseExportFileName(fileName), detailClass, response);
@@ -224,10 +225,12 @@ public class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseIdDO, L, D, 
         }
         fileName = fileName.trim();
         if (CharSequenceUtil.endWithIgnoreCase(fileName, CrudConstants.EXCEL_FILE_EXTENSION)) {
-            fileName = fileName.substring(0, fileName.length() - CrudConstants.EXCEL_FILE_EXTENSION.length());
+            fileName = fileName.substring(0,
+                fileName.length() - CrudConstants.EXCEL_FILE_EXTENSION.length());
         }
         // 仅传入扩展名（如 ".xlsx"）时剥离后为空，同样回退默认名称
-        return CharSequenceUtil.isBlank(fileName) ? CrudConstants.DEFAULT_EXPORT_FILE_NAME : fileName;
+        return CharSequenceUtil.isBlank(fileName) ? CrudConstants.DEFAULT_EXPORT_FILE_NAME
+            : fileName;
     }
 
     @Override
