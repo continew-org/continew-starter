@@ -48,6 +48,7 @@ import top.continew.starter.extension.crud.annotation.DictModel;
 import top.continew.starter.extension.crud.annotation.TreeField;
 import top.continew.starter.extension.crud.autoconfigure.CrudProperties;
 import top.continew.starter.extension.crud.autoconfigure.CrudTreeDictModelProperties;
+import top.continew.starter.extension.crud.constant.CrudConstants;
 import top.continew.starter.extension.crud.model.entity.BaseIdDO;
 import top.continew.starter.extension.crud.model.query.PageQuery;
 import top.continew.starter.extension.crud.model.query.SortQuery;
@@ -204,10 +205,34 @@ public class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseIdDO, L, D, 
     }
 
     @Override
-    public void export(Q query, SortQuery sortQuery, HttpServletResponse response) {
+    public void export(Q query, SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
         List<D> list = this.list(query, sortQuery, this.getDetailClass());
         list.forEach(this::fill);
-        ExcelUtils.export(list, "导出数据", this.getDetailClass(), response);
+        ExcelUtils.export(list, this.parseExportFileName(fileName), this.getDetailClass(),
+            response);
+    }
+
+    /**
+     * 解析导出文件名称
+     * <p>
+     * 未指定文件名称时使用默认名称，并统一去除扩展名（由 ExcelUtils 统一追加）
+     *
+     * @param fileName 文件名称
+     * @return 处理后的文件名称
+     */
+    private String parseExportFileName(String fileName) {
+        if (CharSequenceUtil.isBlank(fileName)) {
+            return CrudConstants.DEFAULT_EXPORT_FILE_NAME;
+        }
+        fileName = fileName.trim();
+        if (CharSequenceUtil.endWithIgnoreCase(fileName, CrudConstants.EXCEL_FILE_EXTENSION)) {
+            fileName = fileName.substring(0,
+                fileName.length() - CrudConstants.EXCEL_FILE_EXTENSION.length());
+        }
+        // 仅传入扩展名（如 ".xlsx"）时剥离后为空，同样回退默认名称
+        return CharSequenceUtil.isBlank(fileName) ? CrudConstants.DEFAULT_EXPORT_FILE_NAME
+            : fileName;
     }
 
     @Override
