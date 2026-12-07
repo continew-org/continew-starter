@@ -26,6 +26,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.testcontainers.junit.jupiter.EnabledIfDockerAvailable;
 import top.continew.starter.auth.refresh.token.autoconfigure.RefreshTokenProperties;
 import top.continew.starter.auth.refresh.token.model.AuthSecurityVersion;
+import top.continew.starter.auth.refresh.token.model.RefreshSession;
 import top.continew.starter.auth.refresh.token.service.impl.RefreshTokenServiceImpl;
 
 import java.util.ArrayList;
@@ -121,5 +122,35 @@ class RefreshTokenRevocationIT extends RefreshTokenRedisSupport {
         assertIndexContains(USER_INDEX_PREFIX + "9403", sessionE);
         assertNull(service.getSession(sessionD));
         assertNotNull(service.getSession(sessionE));
+    }
+
+    @Test
+    @DisplayName("revokeByUser 按账号类型撤销，主键相同的默认账号会话与安全版本不受影响")
+    void shouldIsolateAccountTypesWithSameUserId() {
+        RefreshTokenServiceImpl service = newService(testProperties(30), List.of());
+        String memberSession = service.newSessionId();
+        String userSession = service.newSessionId();
+        service.issue(memberSession, new ItPrincipal("MEMBER", 9404L, "it-member"),
+            bodyPolicy("it-app"), new AuthSecurityVersion(0, 0, 0), new MockHttpServletResponse());
+        service.issue(userSession, new ItPrincipal(9404L, "it-user"), bodyPolicy("it-web"),
+            new AuthSecurityVersion(0, 0, 0), new MockHttpServletResponse());
+
+        // 两个账号的会话分别落在各自的用户索引下，按用户查询互不混入
+        assertIndexContains(USER_INDEX_PREFIX + "MEMBER-9404", memberSession);
+        assertIndexNotContains(USER_INDEX_PREFIX + "9404", memberSession);
+        assertIndexContains(USER_INDEX_PREFIX + "9404", userSession);
+        assertEquals(List.of(memberSession), service.listSessionsByUser("MEMBER", 9404L)
+            .stream()
+            .map(RefreshSession::getSessionId)
+            .toList());
+
+        service.revokeByUser("MEMBER", 9404L);
+
+        // 只撤销会员账号的会话并递增其安全版本，默认账号的会话与版本键保持原样
+        assertNull(rawValue(DATA_PREFIX + memberSession));
+        assertNotNull(rawValue(DATA_PREFIX + userSession));
+        assertEquals("1", rawValue(VERSION_USER_PREFIX + "MEMBER-9404"));
+        assertNull(rawValue(VERSION_USER_PREFIX + "9404"));
+        assertNotNull(service.getSession(userSession));
     }
 }

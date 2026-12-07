@@ -197,15 +197,25 @@ abstract class RefreshTokenRedisSupport {
      */
     static final class ItPrincipal implements RefreshSessionPrincipal {
 
+        private final String accountType;
         private final Long userId;
         private final String username;
         private final Long tenantId;
 
         ItPrincipal(Long userId, String username) {
-            this(userId, username, null);
+            this(null, userId, username, null);
         }
 
         ItPrincipal(Long userId, String username, Long tenantId) {
+            this(null, userId, username, tenantId);
+        }
+
+        ItPrincipal(String accountType, Long userId, String username) {
+            this(accountType, userId, username, null);
+        }
+
+        ItPrincipal(String accountType, Long userId, String username, Long tenantId) {
+            this.accountType = accountType;
             this.userId = userId;
             this.username = username;
             this.tenantId = tenantId;
@@ -214,6 +224,11 @@ abstract class RefreshTokenRedisSupport {
         @Override
         public Long getUserId() {
             return userId;
+        }
+
+        @Override
+        public String getAccountType() {
+            return accountType;
         }
 
         @Override

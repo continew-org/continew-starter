@@ -46,6 +46,11 @@ public class RefreshSession implements Serializable {
     private Long userId;
 
     /**
+     * 账号类型，区分不同用户表中主键相同的账号；默认账号体系为空。
+     */
+    private String accountType;
+
+    /**
      * 登录时的用户名快照，用于登录会话管理。
      */
     private String username;
@@ -149,6 +154,14 @@ public class RefreshSession implements Serializable {
 
     public void setUserId(Long userId) {
         this.userId = userId;
+    }
+
+    public String getAccountType() {
+        return accountType;
+    }
+
+    public void setAccountType(String accountType) {
+        this.accountType = accountType;
     }
 
     public String getUsername() {

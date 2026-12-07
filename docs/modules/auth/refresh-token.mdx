@@ -154,11 +154,21 @@ new RefreshClientPolicy(
     30 * 24 * 60 * 60L,             // refreshTokenTimeout：Refresh Token 有效期（秒）
     RefreshTokenModeEnum.COOKIE,    // refreshTokenMode：COOKIE / BODY
     true,                           // concurrent：是否允许并发登录
-    SessionReplacementScope.CURRENT_CLIENT_TYPE, // 顶人下线范围（另可选 ALL_CLIENT_TYPES）
+    SessionReplacementScope.CURRENT_CLIENT_TYPE, // 顶人下线范围（另可选 ALL_CLIENT_TYPES、CURRENT_CLIENT_ID）
     5,                              // maxLoginCount：最大登录数量（-1 不限制）
     LogoutReasonEnum.REPLACED       // overflowLogoutMode：被挤下线时的提示语
 );
 ```
+
+`concurrent` 为 `false` 时，新登录按 `replacementScope` 挤掉该用户已有的会话，三个取值的差别在于挤掉谁。
+
+| 取值 | 被挤下线的会话 | 什么时候用 |
+|:-----|:---------------|:-----------|
+| `CURRENT_CLIENT_TYPE` | 同一 `clientType` 的会话 | 每类终端只保留一个登录，例如网页端和 App 各一个 |
+| `ALL_CLIENT_TYPES` | 该用户的全部会话 | 全局只允许一处登录 |
+| `CURRENT_CLIENT_ID` | 同一 `clientId` 的会话（自 3.1.0 起） | 同一 `clientType` 下有多个客户端，例如管理后台与工作台都是 `WEB`，彼此不能互相顶下线 |
+
+`concurrent` 为 `true` 时 `replacementScope` 不参与计算，`maxLoginCount` 始终按 `clientType` 计数，同类型的多个客户端共享这个名额。
 
 ### 3. 登录：`executeLoginPolicy` + `issue`
 
@@ -281,6 +291,8 @@ refreshTokenService.clearCookie(response);
 // 查询：tenantId 为空时查询全部租户
 List<SessionView> sessions = sessionQueryService.listSessions(tenantId);
 sessionQueryService.getSession(sessionId);
+// 查询某个用户自己的会话（自 3.1.0 起），按用户索引读取，不遍历租户内的全部会话
+List<SessionView> mine = sessionQueryService.listSessionsByUser(userId);
 
 // 撤销：按用户 / 租户 / 客户端 / 会话 ID
 sessionInvalidationService.invalidateUser(userId);     // 改密、禁用后调用
@@ -290,6 +302,8 @@ sessionInvalidationService.revokeSession(sessionId);   // 管理端强制下线
 ```
 
 撤销会自动递增对应维度的安全版本并实时下线该会话的全部 WebSocket 连接。
+
+`listSessionsByUser` 返回有效会话，按创建时间倒序，适合「我的登录设备」这类用户自助场景；管理端的全量列表仍用 `listSessions`。
 
 ### 8. 策略变更加锁（可选，进阶）
 
@@ -348,6 +362,39 @@ const socket = new WebSocket(`wss://${location.host}/websocket`, [
 
 旧客户端仍可不报子协议，使用 `?token=` 传入 Access Token。服务端按声明顺序读取所有同名请求头和行内的逗号分隔项，只在没有可解码的 Bearer 凭证时读取 query。没有凭证、选中的令牌无登录主体或会话已失效，都会拒绝握手，不再尝试其他凭证。认证成功后，默认端点会从后续 Spring 握手读取的请求头中移除全部 `Bearer.` 项，包括未选中和无法解码的项。此处理不改变容器或网关收到的原始请求，也不会清除旧客户端 URL 中的 `?token=`。base64url 可逆，网关、容器和应用日志都应排除原始协议头与带令牌的查询串。
 
+### 11. 多用户表接入（自 3.1.0 起）
+
+一套后端同时服务后台账号和另一张用户表（例如外部会员）时，两张表的主键可能相同。会话索引、策略锁和安全版本如果只按用户 ID 区分，用户 1 登录会顶掉另一张表的用户 1，`invalidateUser(1L)` 也会同时撤销两边的会话。账号类型 `accountType` 用来区分这两种账号。
+
+`accountType` 为空表示默认账号体系，行为与之前完全一致：Sa-Token 登录标识是纯数字的用户 ID，Redis 键不变，存量会话不需要迁移。其他账号体系的登录标识是 `{accountType}-{userId}`，由 `AuthAccountId` 生成与解析。账号类型只能由字母、数字和下划线组成，且以字母开头，不含分隔符 `-`，解析时按第一个 `-` 切分。
+
+```java
+AuthAccountId account = new AuthAccountId("MEMBER", 1L);
+account.toLoginId();             // "MEMBER-1"
+AuthAccountId.parse("MEMBER-1"); // 还原为 account；默认账号体系的 "1" 还原为 accountType 为空
+```
+
+接入分四步，都围绕同一个账号类型。
+
+1. `RefreshSessionPrincipal#getAccountType()` 返回账号类型，默认方法返回 `null`。
+2. 登录时用 `StpUtil.login(account.toLoginId(), ...)` 签发 Access Token，并把账号类型传给 `executeLoginPolicy` 和 `LoginAttempt`。锁内复查结果的账号与加锁时不一致会抛 `IllegalStateException`。
+3. 撤销与查询带上账号类型，不带账号类型的重载只作用于默认账号体系。
+4. 业务写操作使用 `@AuthPolicyWriteLocked` 时，自定义解析器返回 `AuthPolicyLockTarget.user(new AuthAccountId("MEMBER", id))`。内置的 `UserArgumentPolicyLockTargetResolver` 只按默认账号体系解析。
+
+```java
+refreshTokenService.executeLoginPolicy("MEMBER", member.getId(), client.getClientId(), tenantId,
+    securityVersion -> new LoginAttempt<>("MEMBER", member.getId(), toClientPolicy(client),
+        StpUtil.getTokenValue(), refreshTokenService.resolve(null, request),
+        () -> doIssue(member, client, tenantId, request, response, securityVersion)));
+
+sessionInvalidationService.invalidateUser("MEMBER", memberId);
+sessionQueryService.listSessionsByUser("MEMBER", memberId);
+```
+
+<Callout type="warn">
+3.1.0 起有三处不兼容改动。Access Token 校验会拿令牌的登录标识与会话所属账号比对，所以 `AccessTokenClaimsReader.resolveLoginIdQuietly` 的返回值由 `Long` 改为 `String`，直接调用它的代码需要跟着改。`RefreshSessionStore` 中按用户读写的方法（`findByUser`、`lockUserPolicy`、`getSecurityVersion`、`incrementUserSecurityVersion`）改为接收 `AuthAccountId`，默认账号体系传 `AuthAccountId.of(userId)`。`RefreshTokenService`、`SessionQueryService`、`SessionInvalidationService` 新增了带 `accountType` 参数的抽象方法（`executeLoginPolicy`、`revokeByUser`、`listSessionsByUser`、`invalidateUser`），不带账号类型的签名改为委托到它们的默认方法：只使用自动配置提供的实现时无需改动，自行实现这些接口的代码需要补上新方法。
+</Callout>
+
 ## 主要特性
 
 - **原子轮换**：指纹门禁完成旧→新令牌的原子切换，宽限期内幂等重放、只前进一代
@@ -356,6 +403,7 @@ const socket = new WebSocket(`wss://${location.host}/websocket`, [
 - **会话即策略**：并发登录、顶人范围、最大登录数、溢出提示语全部按客户端可配置
 - **安全版本失效**：用户/客户端/租户任一维度变更，相关会话即时全量失效
 - **统一撤销**：按用户、租户、客户端、会话 ID 四个粒度撤销，并实时联动 WebSocket 下线
+- **账号类型隔离**：不同用户表中主键相同的账号，会话索引、策略锁与安全版本互相独立（自 3.1.0 起）
 - **请求守卫**：IP/会话两级限流（Lua 脚本）、Cookie 来源校验（CSRF）、可信代理 XFF 解析
 - **多标签页**：同一 Access Token 的多条 WebSocket 连接互不覆盖，撤销时全量关闭（自动配置先于 WebSocket 自动配置执行，替换默认 `WebSocketSessionDao` 并接管 `WebSocketClientService`）
 - **热路径缓存**：会话有效结论本地缓存 2 秒 + Redis 广播失效，正常请求 0 次 Redis 往返

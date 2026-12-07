@@ -81,6 +81,16 @@ class WebSocketClientServiceImplTest {
     }
 
     @Test
+    void shouldAcceptCompositeLoginIdOfNonDefaultAccount() {
+        try (MockedStatic<StpUtil> stpUtil = mockStatic(StpUtil.class)) {
+            stpUtil.when(() -> StpUtil.getLoginIdByToken(ACCESS_TOKEN)).thenReturn("MEMBER-1");
+
+            String clientId = service.getClientId(this.handshake(ACCESS_TOKEN));
+            assertEquals(codec.fingerprint(ACCESS_TOKEN), clientId);
+        }
+    }
+
+    @Test
     void shouldRejectHandshakeWithoutTokenOrInvalidSession() {
         when(validator.isInvalid(ACCESS_TOKEN)).thenReturn(true);
         ServletServerHttpRequest blankHandshake = this.handshake(null);
