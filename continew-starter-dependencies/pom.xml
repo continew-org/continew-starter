@@ -29,7 +29,7 @@
         <justauth.version>1.16.7</justauth.version>
 
         <!-- Database and ORM Versions -->
-        <mybatis-plus.version>3.5.18.1</mybatis-plus.version>
+        <mybatis-plus.version>3.5.19</mybatis-plus.version>
         <mybatis-flex.version>1.11.8</mybatis-flex.version>
         <dynamic-datasource.version>4.6.0</dynamic-datasource.version>
         <p6spy.version>3.9.1</p6spy.version>
