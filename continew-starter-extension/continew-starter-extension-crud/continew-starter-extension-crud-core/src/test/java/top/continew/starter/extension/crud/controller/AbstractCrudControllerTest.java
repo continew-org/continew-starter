@@ -140,8 +140,29 @@ class AbstractCrudControllerTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         Query query = new Query();
         SortQuery sortQuery = new SortQuery();
-        this.controller.export(query, sortQuery, response);
+        this.controller.export(query, sortQuery, null, response);
         verify(this.service).export(same(query), same(sortQuery), same(response));
+    }
+
+    /**
+     * 文件名称为空白时同样走三参导出，保证仅重写三参导出的实现能被触发。
+     */
+    @Test
+    void shouldDelegateExportWithBlankFileNameToThreeArgExport() {
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        Query query = new Query();
+        SortQuery sortQuery = new SortQuery();
+        this.controller.export(query, sortQuery, "  ", response);
+        verify(this.service).export(same(query), same(sortQuery), same(response));
+    }
+
+    @Test
+    void shouldDelegateExportWithFileNameToService() {
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        Query query = new Query();
+        SortQuery sortQuery = new SortQuery();
+        this.controller.export(query, sortQuery, "用户数据", response);
+        verify(this.service).export(same(query), same(sortQuery), eq("用户数据"), same(response));
     }
 
     @Test

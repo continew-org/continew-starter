@@ -17,6 +17,7 @@
 package top.continew.starter.extension.crud.controller;
 
 import cn.hutool.core.lang.tree.Tree;
+import cn.hutool.core.text.CharSequenceUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -188,14 +189,23 @@ public abstract class AbstractCrudController<S extends CrudService<L, D, Q, C>, 
      *
      * @param query     查询条件
      * @param sortQuery 排序查询条件
+     * @param fileName  导出的文件名称（为空时使用默认名称）
      * @param response  响应对象
+     * @since 3.1.0
      */
     @CrudApi(Api.EXPORT)
     @ExcludeFromGlobalResponse
     @Operation(summary = "导出数据", description = "导出数据")
+    @Parameter(name = "fileName", description = "导出的文件名称（为空时使用默认名称）", in = ParameterIn.QUERY)
     @GetMapping("/export")
-    public void export(@Valid Q query, @Valid SortQuery sortQuery, HttpServletResponse response) {
-        baseService.export(query, sortQuery, response);
+    public void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
+        // 未指定文件名称时走三参重载，保证重写三参导出的既有实现继续生效
+        if (CharSequenceUtil.isBlank(fileName)) {
+            baseService.export(query, sortQuery, response);
+            return;
+        }
+        baseService.export(query, sortQuery, fileName, response);
     }
 
     /**

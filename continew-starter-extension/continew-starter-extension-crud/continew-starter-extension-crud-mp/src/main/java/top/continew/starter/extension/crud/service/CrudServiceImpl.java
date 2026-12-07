@@ -53,6 +53,7 @@ import top.continew.starter.extension.crud.model.query.PageQuery;
 import top.continew.starter.extension.crud.model.query.SortQuery;
 import top.continew.starter.extension.crud.model.resp.LabelValueResp;
 import top.continew.starter.extension.crud.model.resp.PageResp;
+import top.continew.starter.extension.crud.util.ExportFileNameUtils;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.lang.reflect.Field;
@@ -205,9 +206,21 @@ public class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseIdDO, L, D, 
 
     @Override
     public void export(Q query, SortQuery sortQuery, HttpServletResponse response) {
+        this.doExport(query, sortQuery, null, response);
+    }
+
+    @Override
+    public void export(Q query, SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
+        this.doExport(query, sortQuery, fileName, response);
+    }
+
+    private void doExport(Q query, SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
         List<D> list = this.list(query, sortQuery, this.getDetailClass());
         list.forEach(this::fill);
-        ExcelUtils.export(list, "导出数据", this.getDetailClass(), response);
+        ExcelUtils.export(list, ExportFileNameUtils.resolve(fileName), this.getDetailClass(),
+            response);
     }
 
     @Override

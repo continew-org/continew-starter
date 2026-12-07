@@ -30,6 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.hutool.core.lang.tree.Tree;
+import cn.hutool.core.util.URLUtil;
 import cn.hutool.extra.spring.SpringUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.BeforeAll;
@@ -365,6 +366,111 @@ class CrudServiceImplTest {
         assertThat(response.getContentAsByteArray()).isNotEmpty();
         assertThat(response.getHeader("Content-disposition")).contains(".xlsx");
         assertThat(response.getContentType()).contains("spreadsheetml");
+    }
+
+    /**
+     * 指定文件名称导出时，响应头应使用该名称。
+     */
+    @Test
+    void shouldExportWithCustomFileName() {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, "用户数据", response);
+
+        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("用户数据");
+    }
+
+    /**
+     * 文件名称已带 .xlsx 扩展名时不应重复追加（扩展名匹配忽略大小写）。
+     *
+     * @param fileName 文件名称
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"用户数据.xlsx", "用户数据.XLSX", "用户数据.Xlsx"})
+    void shouldNotDuplicateExcelExtension(String fileName) {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, fileName, response);
+
+        assertThat(URLUtil
+            .decode(response.getHeader("Content-disposition"))).contains("用户数据_")
+            .doesNotContainIgnoringCase(".xlsx.xlsx");
+    }
+
+    /**
+     * 仅传入扩展名时剥离后为空，应回退默认名称，避免产出空文件名。
+     *
+     * @param fileName 文件名称
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {".xlsx", ".XLSX"})
+    void shouldFallbackToDefaultFileNameWhenOnlyExtension(String fileName) {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, fileName, response);
+
+        String contentDisposition = URLUtil.decode(response.getHeader("Content-disposition"));
+        assertThat(contentDisposition).contains("导出数据");
+        // 名称为空时，时间戳会紧跟在 filename=_ 之后
+        assertThat(contentDisposition).doesNotContain("filename=_");
+    }
+
+    /**
+     * 未指定文件名称的三参导出与四参导出结果一致，均回退默认名称。
+     */
+    @Test
+    void shouldFallbackToDefaultFileNameWhenExportWithoutFileName() {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, response);
+
+        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("导出数据");
+    }
+
+    /**
+     * 控制字符与路径分隔符不得进入 Content-Disposition 响应头。
+     */
+    @Test
+    void shouldNotWriteIllegalCharactersIntoContentDisposition() {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, "用户\n数据\"or\"1", response);
+
+        String contentDisposition = response.getHeader("Content-disposition");
+        assertThat(contentDisposition).doesNotContain("\n").doesNotContain("%0A")
+            .doesNotContain("%22");
+        assertThat(URLUtil.decode(contentDisposition)).contains("用户_数据");
+    }
+
+    /**
+     * 未指定文件名称时回退到默认名称。
+     */
+    @Test
+    void shouldFallbackToDefaultFileNameWhenNull() {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, null, response);
+
+        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("导出数据");
+    }
+
+    /**
+     * 文件名称为空白时回退到默认名称。
+     */
+    @Test
+    void shouldFallbackToDefaultFileNameWhenBlank() {
+        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, "  ", response);
+
+        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("导出数据");
     }
 
     /**
