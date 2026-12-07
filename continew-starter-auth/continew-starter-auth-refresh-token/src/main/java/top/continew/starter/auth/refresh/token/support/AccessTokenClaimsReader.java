@@ -20,6 +20,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.convert.Convert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.api.AuthSessionConstants;
 
 /**
@@ -61,17 +62,20 @@ public final class AccessTokenClaimsReader {
     }
 
     /**
-     * 读取 Access Token 的登录主体 ID。
+     * 读取 Access Token 的登录标识。
+     *
+     * <p>默认账号体系为纯数字的用户 ID，其余账号体系为 {@code {accountType}-{userId}}，
+     * 与 {@link AuthAccountId#toLoginId()} 一致。</p>
      *
      * @param accessToken 明文 Access Token
-     * @return 登录主体 ID；为空或无法解析时返回 {@code null}
+     * @return 登录标识；为空或无法解析时返回 {@code null}
      */
-    public static Long resolveLoginIdQuietly(String accessToken) {
+    public static String resolveLoginIdQuietly(String accessToken) {
         if (accessToken == null || accessToken.isBlank()) {
             return null;
         }
         try {
-            return Convert.toLong(StpUtil.getLoginIdByToken(accessToken));
+            return Convert.toStr(StpUtil.getLoginIdByToken(accessToken));
         } catch (RuntimeException e) {
             LOGGER.debug("忽略无法解析登录主体的 Access Token", e);
             return null;

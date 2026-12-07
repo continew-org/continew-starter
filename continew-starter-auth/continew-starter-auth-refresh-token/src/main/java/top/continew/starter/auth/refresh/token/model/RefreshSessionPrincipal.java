@@ -35,6 +35,16 @@ public interface RefreshSessionPrincipal {
     Long getUserId();
 
     /**
+     * 获取账号类型，区分不同用户表中主键相同的账号。
+     *
+     * @return 账号类型；默认账号体系返回 {@code null}
+     * @since 3.1.0
+     */
+    default String getAccountType() {
+        return null;
+    }
+
+    /**
      * 获取登录时的用户名快照，用于登录会话管理。
      *
      * @return 登录时的用户名快照

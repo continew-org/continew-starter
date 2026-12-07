@@ -28,6 +28,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.api.AuthPolicyLockTarget;
 import top.continew.starter.auth.refresh.token.api.AuthPolicyLockTargetResolver;
 import top.continew.starter.auth.refresh.token.api.AuthPolicyWriteLocked;
@@ -104,10 +105,19 @@ public class AuthPolicyWriteLockAspect {
 
     private AuthPolicyLock lock(AuthPolicyLockTarget target) {
         return switch (target.type()) {
-            case USER -> sessionStore.lockUserPolicy(parseNumericKey(target));
+            case USER -> sessionStore.lockUserPolicy(parseAccount(target));
             case TENANT -> sessionStore.lockTenantPolicyWrite(parseNumericKey(target));
             case CLIENT -> sessionStore.lockClientPolicyWrite(target.key());
         };
+    }
+
+    private AuthAccountId parseAccount(AuthPolicyLockTarget target) {
+        try {
+            return AuthAccountId.parse(target.key());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(
+                "认证策略锁目标 [" + target.type() + "] 的 Key 必须是账号登录标识", e);
+        }
     }
 
     private long parseNumericKey(AuthPolicyLockTarget target) {

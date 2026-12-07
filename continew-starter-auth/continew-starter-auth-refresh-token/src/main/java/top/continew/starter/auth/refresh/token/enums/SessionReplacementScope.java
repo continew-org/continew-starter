@@ -32,5 +32,12 @@ public enum SessionReplacementScope {
     /**
      * 替换该用户的所有客户端类型会话。
      */
-    ALL_CLIENT_TYPES
+    ALL_CLIENT_TYPES,
+
+    /**
+     * 仅替换同一客户端 ID 的会话，同一客户端类型下的其他客户端不受影响。
+     *
+     * @since 3.1.0
+     */
+    CURRENT_CLIENT_ID
 }

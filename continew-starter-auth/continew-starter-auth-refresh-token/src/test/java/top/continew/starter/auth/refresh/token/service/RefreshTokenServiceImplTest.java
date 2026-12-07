@@ -51,6 +51,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.api.AuthSessionConstants;
 import top.continew.starter.auth.refresh.token.api.AuthSessionRevocationNotifier;
 import top.continew.starter.auth.refresh.token.autoconfigure.RefreshTokenProperties;
@@ -64,6 +65,7 @@ import top.continew.starter.auth.refresh.token.model.RefreshClientPolicy;
 import top.continew.starter.auth.refresh.token.model.RefreshIssueResult;
 import top.continew.starter.auth.refresh.token.model.RefreshRotationResult;
 import top.continew.starter.auth.refresh.token.model.RefreshSession;
+import top.continew.starter.auth.refresh.token.model.RefreshSessionPrincipal;
 import top.continew.starter.auth.refresh.token.service.RefreshTokenService.LoginAttempt;
 import top.continew.starter.auth.refresh.token.service.impl.RefreshTokenServiceImpl;
 import top.continew.starter.auth.refresh.token.support.AccessSessionCache;
@@ -116,14 +118,14 @@ class RefreshTokenServiceImplTest {
         RedisLockUtils sessionLock = mock(RedisLockUtils.class);
         AuthPolicyLock policyLock = mock(AuthPolicyLock.class);
         when(sessionStore.lockSession(anyString())).thenReturn(sessionLock);
-        when(sessionStore.lockUserPolicy(anyLong())).thenReturn(policyLock);
+        when(sessionStore.lockUserPolicy(any(AuthAccountId.class))).thenReturn(policyLock);
         when(sessionStore.lockTenantPolicyRead(anyLong())).thenReturn(policyLock);
         when(sessionStore.lockTenantPolicyWrite(anyLong())).thenReturn(policyLock);
         when(sessionStore.lockClientPolicyRead(anyString())).thenReturn(policyLock);
         when(sessionStore.lockClientPolicyWrite(anyString())).thenReturn(policyLock);
         when(sessionStore.tryAcquireRateLimit(anyString(), anyInt(), any(Duration.class)))
             .thenReturn(true);
-        when(sessionStore.getSecurityVersion(anyLong(), anyString(), anyLong()))
+        when(sessionStore.getSecurityVersion(any(AuthAccountId.class), anyString(), anyLong()))
             .thenReturn(new AuthSecurityVersion(0, 0, 0));
         when(sessionStore.isSecurityVersionCurrent(any(RefreshSession.class))).thenReturn(true);
         when(sessionStore.getRotation(anyString())).thenAnswer(invocation -> rotations
@@ -189,7 +191,7 @@ class RefreshTokenServiceImplTest {
         service.rotate(initialToken.rawToken(), response(), issuer("access-1"));
 
         InOrder order = inOrder(sessionStore);
-        order.verify(sessionStore).lockUserPolicy(1L);
+        order.verify(sessionStore).lockUserPolicy(AuthAccountId.of(1L));
         order.verify(sessionStore).lockTenantPolicyRead(2L);
         order.verify(sessionStore).lockClientPolicyRead("web");
         order.verify(sessionStore).lockSession(initialToken.sessionId());
@@ -236,7 +238,7 @@ class RefreshTokenServiceImplTest {
 
         assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatus());
         verify(sessionStore, never()).lockSession(anyString());
-        verify(sessionStore, never()).lockUserPolicy(anyLong());
+        verify(sessionStore, never()).lockUserPolicy(any(AuthAccountId.class));
     }
 
     @Test
@@ -381,7 +383,8 @@ class RefreshTokenServiceImplTest {
     @Test
     void shouldRevokeRefreshSessionEvenWhenAccessTokenIndexAlreadyExpired() {
         RefreshSession oldSession = session("old-web", "WEB", 1L);
-        when(sessionStore.findByUser(1L)).thenReturn(Set.of(oldSession.getSessionId()));
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(oldSession.getSessionId()));
         when(sessionStore.get(oldSession.getSessionId())).thenReturn(oldSession);
 
         RefreshClientPolicy client = client(false, SessionReplacementScope.ALL_CLIENT_TYPES, -1);
@@ -396,7 +399,7 @@ class RefreshTokenServiceImplTest {
     void shouldOnlyRevokeSameClientTypeForCurrentDevicePolicy() {
         RefreshSession webSession = session("old-web", "WEB", 1L);
         RefreshSession appSession = session("old-app", "APP", 2L);
-        when(sessionStore.findByUser(1L))
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
             .thenReturn(Set.of(webSession.getSessionId(), appSession.getSessionId()));
         when(sessionStore.get(webSession.getSessionId())).thenReturn(webSession);
         when(sessionStore.get(appSession.getSessionId())).thenReturn(appSession);
@@ -414,7 +417,7 @@ class RefreshTokenServiceImplTest {
         RefreshSession oldest = session("oldest", "WEB", 1L);
         RefreshSession newest = session("newest", "WEB", 2L);
         RefreshSession app = session("app", "APP", 3L);
-        when(sessionStore.findByUser(1L))
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
             .thenReturn(Set.of(newest.getSessionId(), oldest.getSessionId(), app.getSessionId()));
         when(sessionStore.get(oldest.getSessionId())).thenReturn(oldest);
         when(sessionStore.get(newest.getSessionId())).thenReturn(newest);
@@ -434,7 +437,7 @@ class RefreshTokenServiceImplTest {
         AuthPolicyLock userLock = mock(AuthPolicyLock.class);
         AuthPolicyLock tenantLock = mock(AuthPolicyLock.class);
         AuthPolicyLock clientLock = mock(AuthPolicyLock.class);
-        when(sessionStore.lockUserPolicy(1L)).thenReturn(userLock);
+        when(sessionStore.lockUserPolicy(AuthAccountId.of(1L))).thenReturn(userLock);
         when(sessionStore.lockTenantPolicyRead(2L)).thenReturn(tenantLock);
         when(sessionStore.lockClientPolicyRead("web")).thenReturn(clientLock);
 
@@ -444,7 +447,7 @@ class RefreshTokenServiceImplTest {
 
         assertEquals("issued", result);
         org.mockito.InOrder order = inOrder(sessionStore, userLock, tenantLock, clientLock);
-        order.verify(sessionStore).lockUserPolicy(1L);
+        order.verify(sessionStore).lockUserPolicy(AuthAccountId.of(1L));
         order.verify(sessionStore).lockTenantPolicyRead(2L);
         order.verify(sessionStore).lockClientPolicyRead("web");
         order.verify(clientLock).close();
@@ -456,8 +459,9 @@ class RefreshTokenServiceImplTest {
     void shouldHoldInvalidationLockUntilTransactionCompletion() {
         AuthPolicyLock userLock = mock(AuthPolicyLock.class);
         RefreshSession oldSession = session("old-web", "WEB", 1L);
-        when(sessionStore.lockUserPolicy(1L)).thenReturn(userLock);
-        when(sessionStore.findByUser(1L)).thenReturn(Set.of(oldSession.getSessionId()));
+        when(sessionStore.lockUserPolicy(AuthAccountId.of(1L))).thenReturn(userLock);
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(oldSession.getSessionId()));
         when(sessionStore.get(oldSession.getSessionId())).thenReturn(oldSession);
 
         TransactionSynchronizationManager.setActualTransactionActive(true);
@@ -465,7 +469,7 @@ class RefreshTokenServiceImplTest {
         try {
             service.revokeByUser(1L);
 
-            verify(sessionStore, times(1)).incrementUserSecurityVersion(1L);
+            verify(sessionStore, times(1)).incrementUserSecurityVersion(AuthAccountId.of(1L));
             verify(userLock, never()).close();
             for (TransactionSynchronization synchronization : TransactionSynchronizationManager
                 .getSynchronizations()) {
@@ -473,7 +477,7 @@ class RefreshTokenServiceImplTest {
             }
             verify(userLock).close();
             // 不再依赖 afterCommit 二次执行 Redis 失效操作。
-            verify(sessionStore, times(1)).incrementUserSecurityVersion(1L);
+            verify(sessionStore, times(1)).incrementUserSecurityVersion(AuthAccountId.of(1L));
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
             TransactionSynchronizationManager.setActualTransactionActive(false);
@@ -483,12 +487,12 @@ class RefreshTokenServiceImplTest {
     @Test
     void shouldFailClosedWhenTransactionSynchronizationIsUnavailable() {
         AuthPolicyLock userLock = mock(AuthPolicyLock.class);
-        when(sessionStore.lockUserPolicy(1L)).thenReturn(userLock);
+        when(sessionStore.lockUserPolicy(AuthAccountId.of(1L))).thenReturn(userLock);
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
             assertThrows(IllegalStateException.class, () -> service.revokeByUser(1L));
 
-            verify(sessionStore, never()).incrementUserSecurityVersion(1L);
+            verify(sessionStore, never()).incrementUserSecurityVersion(AuthAccountId.of(1L));
             verify(userLock).close();
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);
@@ -498,7 +502,8 @@ class RefreshTokenServiceImplTest {
     @Test
     void shouldNotifyWebSocketClusterWhenSessionIsRevoked() {
         RefreshSession oldSession = session("old-web", "WEB", 1L);
-        when(sessionStore.findByUser(1L)).thenReturn(Set.of(oldSession.getSessionId()));
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(oldSession.getSessionId()));
         when(sessionStore.get(oldSession.getSessionId())).thenReturn(oldSession);
 
         service.revokeByUser(1L);
@@ -518,7 +523,8 @@ class RefreshTokenServiceImplTest {
             sessionStore, requestGuard, List.of(sessionRevocationNotifier, extraNotifier),
             accessSessionCache);
         RefreshSession oldSession = session("old-web", "WEB", 1L);
-        when(sessionStore.findByUser(1L)).thenReturn(Set.of(oldSession.getSessionId()));
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(oldSession.getSessionId()));
         when(sessionStore.get(oldSession.getSessionId())).thenReturn(oldSession);
 
         multiNotifierService.revokeByUser(1L);
@@ -539,7 +545,8 @@ class RefreshTokenServiceImplTest {
         RefreshTokenService failingFirstService = new RefreshTokenServiceImpl(properties, codec,
             sessionStore, requestGuard, List.of(failing, healthy), accessSessionCache);
         RefreshSession oldSession = session("old-web", "WEB", 1L);
-        when(sessionStore.findByUser(1L)).thenReturn(Set.of(oldSession.getSessionId()));
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(oldSession.getSessionId()));
         when(sessionStore.get(oldSession.getSessionId())).thenReturn(oldSession);
 
         failingFirstService.revokeByUser(1L);
@@ -695,6 +702,202 @@ class RefreshTokenServiceImplTest {
         snapshot.setEncryptedAccessToken(codec.encrypt(accessToken));
         snapshot.setEncryptedRefreshToken(codec.encrypt(refreshToken));
         return snapshot;
+    }
+
+    @Test
+    void shouldOnlyRevokeSameClientIdForCurrentClientIdPolicy() {
+        RefreshSession sameClient = session("old-web", "WEB", 1L);
+        RefreshSession otherClient = session("old-workbench", "WEB", 2L);
+        otherClient.setClientId("workbench");
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(sameClient.getSessionId(), otherClient.getSessionId()));
+        when(sessionStore.get(sameClient.getSessionId())).thenReturn(sameClient);
+        when(sessionStore.get(otherClient.getSessionId())).thenReturn(otherClient);
+
+        RefreshClientPolicy client = client(false, SessionReplacementScope.CURRENT_CLIENT_ID, -1);
+        service.executeLoginPolicy(1L, client.clientId(), 2L,
+            version -> new LoginAttempt<>(1L, client, null, null, () -> null));
+
+        verify(sessionStore).delete(sameClient.getSessionId());
+        verify(sessionStore, never()).delete(otherClient.getSessionId());
+    }
+
+    @Test
+    void shouldRevokeEverySameTypeClientForCurrentClientTypePolicy() {
+        RefreshSession sameClient = session("old-web", "WEB", 1L);
+        RefreshSession otherClient = session("old-workbench", "WEB", 2L);
+        otherClient.setClientId("workbench");
+        when(sessionStore.findByUser(AuthAccountId.of(1L)))
+            .thenReturn(Set.of(sameClient.getSessionId(), otherClient.getSessionId()));
+        when(sessionStore.get(sameClient.getSessionId())).thenReturn(sameClient);
+        when(sessionStore.get(otherClient.getSessionId())).thenReturn(otherClient);
+
+        RefreshClientPolicy client = client(false, SessionReplacementScope.CURRENT_CLIENT_TYPE, -1);
+        service.executeLoginPolicy(1L, client.clientId(), 2L,
+            version -> new LoginAttempt<>(1L, client, null, null, () -> null));
+
+        verify(sessionStore).delete(sameClient.getSessionId());
+        verify(sessionStore).delete(otherClient.getSessionId());
+    }
+
+    @Test
+    void shouldListOnlyOwnSessionsNewestFirstAndPurgeExpiredOnes() {
+        RefreshSession older = session("older", "WEB", 1L);
+        RefreshSession newer = session("newer", "APP", 3L);
+        RefreshSession expired = session("expired", "WEB", 2L);
+        expired.setExpiresAt(System.currentTimeMillis() - 1000);
+        RefreshSession foreign = session("foreign", "WEB", 4L);
+        foreign.setAccountType("MEMBER");
+        when(sessionStore.findByUser(AuthAccountId.of(1L))).thenReturn(Set.of("older", "newer",
+            "expired", "foreign"));
+        when(sessionStore.get("older")).thenReturn(older);
+        when(sessionStore.get("newer")).thenReturn(newer);
+        when(sessionStore.get("expired")).thenReturn(expired);
+        when(sessionStore.get("foreign")).thenReturn(foreign);
+
+        List<RefreshSession> sessions = service.listSessionsByUser(null, 1L);
+
+        assertEquals(List.of("newer", "older"), sessions.stream()
+            .map(RefreshSession::getSessionId)
+            .toList());
+        verify(sessionStore).delete("expired");
+        verify(sessionStore, never()).delete("foreign");
+    }
+
+    @Test
+    void shouldReturnNoSessionsWhenUserIdIsMissing() {
+        assertTrue(service.listSessionsByUser("MEMBER", null).isEmpty());
+        verify(sessionStore, never()).findByUser(any(AuthAccountId.class));
+    }
+
+    @Test
+    void shouldNotEvictSessionsOfAnotherAccountTypeWithSameUserId() {
+        RefreshSession sysSession = session("sys", "WEB", 1L);
+        RefreshSession memberSession = session("member", "WEB", 2L);
+        memberSession.setAccountType("MEMBER");
+        AuthAccountId member = new AuthAccountId("MEMBER", 1L);
+        // 索引被污染（含默认账号体系的会话）时，也不能误撤销其他账号体系的会话
+        when(sessionStore.findByUser(member)).thenReturn(Set.of("member", "sys"));
+        when(sessionStore.get("sys")).thenReturn(sysSession);
+        when(sessionStore.get("member")).thenReturn(memberSession);
+
+        RefreshClientPolicy client = client(false, SessionReplacementScope.ALL_CLIENT_TYPES, -1);
+        String result = service.executeLoginPolicy("MEMBER", 1L, client.clientId(), 2L,
+            version -> new LoginAttempt<>("MEMBER", 1L, client, null, null, () -> "issued"));
+
+        assertEquals("issued", result);
+        verify(sessionStore).lockUserPolicy(member);
+        verify(sessionStore, never()).lockUserPolicy(AuthAccountId.of(1L));
+        verify(sessionStore).delete("member");
+        verify(sessionStore, never()).delete("sys");
+    }
+
+    @Test
+    void shouldRevokeOnlyTargetAccountAndBumpItsOwnSecurityVersion() {
+        RefreshSession memberSession = session("member", "WEB", 2L);
+        memberSession.setAccountType("MEMBER");
+        AuthAccountId member = new AuthAccountId("MEMBER", 1L);
+        when(sessionStore.findByUser(member)).thenReturn(Set.of("member"));
+        when(sessionStore.get("member")).thenReturn(memberSession);
+
+        service.revokeByUser("MEMBER", 1L);
+
+        verify(sessionStore).incrementUserSecurityVersion(member);
+        verify(sessionStore, never()).incrementUserSecurityVersion(AuthAccountId.of(1L));
+        verify(sessionStore, never()).findByUser(AuthAccountId.of(1L));
+        verify(sessionStore).delete("member");
+    }
+
+    @Test
+    void shouldRejectLoginAttemptWhoseAccountDiffersFromLockedAccount() {
+        RefreshClientPolicy client = client(true, null, -1);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.executeLoginPolicy("MEMBER", 1L, client.clientId(), 2L,
+                version -> new LoginAttempt<>(1L, client, null, null, () -> "issued")));
+    }
+
+    @Test
+    void shouldBindAccessTokenToSessionAccountWhenValidating() {
+        session.setAccountType("MEMBER");
+        String sessionId = initialToken.sessionId();
+        when(accessSessionCache.isValid(sessionId)).thenReturn(false);
+        try (MockedStatic<StpUtil> stpUtil = mockStatic(StpUtil.class)) {
+            stpUtil.when(() -> StpUtil.getExtra("member-token",
+                AuthSessionConstants.SESSION_ID_CLAIM)).thenReturn(sessionId);
+            stpUtil.when(() -> StpUtil.getLoginIdByToken("member-token")).thenReturn("MEMBER-1");
+            stpUtil.when(() -> StpUtil.getExtra("sys-token",
+                AuthSessionConstants.SESSION_ID_CLAIM)).thenReturn(sessionId);
+            stpUtil.when(() -> StpUtil.getLoginIdByToken("sys-token")).thenReturn(1L);
+
+            assertNull(service.getInvalidReason("member-token"));
+            assertNotNull(service.getInvalidReason("sys-token"));
+        }
+    }
+
+    @Test
+    void shouldPersistAccountTypeFromPrincipalAndIndexByIt() {
+        RefreshClientPolicy client = new RefreshClientPolicy("web", "WEB", 2592000L,
+            RefreshTokenModeEnum.BODY, true, null, -1, LogoutReasonEnum.REPLACED);
+
+        service.issue(codec.newSessionId(), principal("MEMBER", 1L), client,
+            new AuthSecurityVersion(0, 0, 0), response());
+
+        ArgumentCaptor<RefreshSession> saved = ArgumentCaptor.forClass(RefreshSession.class);
+        verify(sessionStore).save(saved.capture());
+        assertEquals("MEMBER", saved.getValue().getAccountType());
+        assertEquals(1L, saved.getValue().getUserId());
+        verify(sessionStore).index(saved.getValue());
+    }
+
+    private RefreshSessionPrincipal principal(String accountType, Long userId) {
+        return new RefreshSessionPrincipal() {
+
+            @Override
+            public Long getUserId() {
+                return userId;
+            }
+
+            @Override
+            public String getAccountType() {
+                return accountType;
+            }
+
+            @Override
+            public String getUsername() {
+                return "member";
+            }
+
+            @Override
+            public String getNickname() {
+                return "member";
+            }
+
+            @Override
+            public Long getTenantId() {
+                return 2L;
+            }
+
+            @Override
+            public String getIp() {
+                return "127.0.0.1";
+            }
+
+            @Override
+            public String getAddress() {
+                return null;
+            }
+
+            @Override
+            public String getBrowser() {
+                return null;
+            }
+
+            @Override
+            public String getOs() {
+                return null;
+            }
+        };
     }
 
     private String secretOf(String rawToken) {

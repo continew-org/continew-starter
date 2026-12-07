@@ -46,8 +46,8 @@ public class SessionInvalidationServiceImpl implements SessionInvalidationServic
     }
 
     @Override
-    public void invalidateUser(Long userId) {
-        this.afterCommit(() -> refreshTokenService.revokeByUser(userId));
+    public void invalidateUser(String accountType, Long userId) {
+        this.afterCommit(() -> refreshTokenService.revokeByUser(accountType, userId));
     }
 
     @Override

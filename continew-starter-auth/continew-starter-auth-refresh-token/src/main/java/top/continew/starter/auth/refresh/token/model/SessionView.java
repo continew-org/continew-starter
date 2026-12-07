@@ -30,6 +30,7 @@ public class SessionView {
 
     private final String sessionId;
     private final Long userId;
+    private final String accountType;
     private final String username;
     private final String nickname;
     private final String clientId;
@@ -46,6 +47,7 @@ public class SessionView {
     private SessionView(RefreshSession session) {
         this.sessionId = session.getSessionId();
         this.userId = session.getUserId();
+        this.accountType = session.getAccountType();
         this.username = session.getUsername();
         this.nickname = session.getNickname();
         this.clientId = session.getClientId();
@@ -76,6 +78,10 @@ public class SessionView {
 
     public Long getUserId() {
         return userId;
+    }
+
+    public String getAccountType() {
+        return accountType;
     }
 
     public String getUsername() {
