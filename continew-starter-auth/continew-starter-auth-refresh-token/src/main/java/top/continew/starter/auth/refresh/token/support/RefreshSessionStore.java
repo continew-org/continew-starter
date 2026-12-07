@@ -25,6 +25,7 @@ import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.enums.LogoutReasonEnum;
 import top.continew.starter.auth.refresh.token.exception.RefreshTokenException;
 import top.continew.starter.auth.refresh.token.model.AuthSecurityVersion;
@@ -47,6 +48,7 @@ import java.util.Set;
  * 一次 Redis SET 即完成当前/上一个 Token 的原子切换，不再维护 Token 链和 family 指针。</p>
  *
  * @author luoqiz
+ * @author KAI
  * @since 2.17.0
  */
 public class RefreshSessionStore {
@@ -139,8 +141,8 @@ public class RefreshSessionStore {
      */
     public void index(RefreshSession session) {
         this.addToIndex(ALL_INDEX_KEY, session.getSessionId(), session.getExpiresAt());
-        this.addToIndex(USER_INDEX_PREFIX + session.getUserId(), session.getSessionId(),
-            session.getExpiresAt());
+        this.addToIndex(USER_INDEX_PREFIX + accountOf(session).toLoginId(),
+            session.getSessionId(), session.getExpiresAt());
         if (session.getTenantId() != null) {
             this.addToIndex(TENANT_INDEX_PREFIX + session.getTenantId(), session.getSessionId(),
                 session.getExpiresAt());
@@ -150,13 +152,13 @@ public class RefreshSessionStore {
     }
 
     /**
-     * 查询指定用户的全部 Refresh Session ID。
+     * 查询指定账号的全部 Refresh Session ID。
      *
-     * @param userId 用户 ID
+     * @param account 账号标识
      * @return 未过期的 Session ID 集合
      */
-    public Set<String> findByUser(Long userId) {
-        return this.findByIndex(USER_INDEX_PREFIX + userId);
+    public Set<String> findByUser(AuthAccountId account) {
+        return this.findByIndex(USER_INDEX_PREFIX + account.toLoginId());
     }
 
     /**
@@ -195,12 +197,17 @@ public class RefreshSessionStore {
      */
     public void removeIndexes(RefreshSession session) {
         this.getIndex(ALL_INDEX_KEY).remove(session.getSessionId());
-        this.getIndex(USER_INDEX_PREFIX + session.getUserId()).remove(session.getSessionId());
+        this.getIndex(USER_INDEX_PREFIX + accountOf(session).toLoginId())
+            .remove(session.getSessionId());
         if (session.getTenantId() != null) {
             this.getIndex(TENANT_INDEX_PREFIX + session.getTenantId())
                 .remove(session.getSessionId());
         }
         this.getIndex(CLIENT_INDEX_PREFIX + session.getClientId()).remove(session.getSessionId());
+    }
+
+    private static AuthAccountId accountOf(RefreshSession session) {
+        return new AuthAccountId(session.getAccountType(), session.getUserId());
     }
 
     /**
@@ -319,13 +326,14 @@ public class RefreshSessionStore {
     }
 
     /**
-     * 获取用户登录策略锁，串行执行同一用户的新登录及 Session 数量控制。
+     * 获取账号登录策略锁，串行执行同一账号的新登录及 Session 数量控制。
      *
-     * @param userId 用户 ID
+     * @param account 账号标识
      * @return 已获取的策略锁
      */
-    public AuthPolicyLock lockUserPolicy(Long userId) {
-        return this.acquirePolicyLock(redissonClient.getLock(USER_POLICY_LOCK_PREFIX + userId));
+    public AuthPolicyLock lockUserPolicy(AuthAccountId account) {
+        return this.acquirePolicyLock(redissonClient
+            .getLock(USER_POLICY_LOCK_PREFIX + account.toLoginId()));
     }
 
     /**
@@ -394,14 +402,17 @@ public class RefreshSessionStore {
     /**
      * 读取创建新会话时需要固化的安全版本。
      *
-     * @param userId   用户 ID
+     * @param account  账号标识
      * @param clientId 客户端 ID
      * @param tenantId 租户 ID，可为空
      * @return 当前安全版本快照
      */
-    public AuthSecurityVersion getSecurityVersion(Long userId, String clientId, Long tenantId) {
+    public AuthSecurityVersion getSecurityVersion(AuthAccountId account, String clientId,
+        Long tenantId) {
         RBatch batch = redissonClient.createBatch();
-        RFuture<Long> userVersion = batch.getAtomicLong(USER_VERSION_PREFIX + userId).getAsync();
+        RFuture<Long> userVersion = batch
+            .getAtomicLong(USER_VERSION_PREFIX + account.toLoginId())
+            .getAsync();
         RFuture<Long> clientVersion = batch.getAtomicLong(CLIENT_VERSION_PREFIX + clientId)
             .getAsync();
         RFuture<Long> tenantVersion = tenantId == null ? null
@@ -429,7 +440,7 @@ public class RefreshSessionStore {
      * @return 会话安全版本与当前值一致返回 {@code true}，否则返回 {@code false}
      */
     public boolean isSecurityVersionCurrent(RefreshSession session) {
-        AuthSecurityVersion current = this.getSecurityVersion(session.getUserId(),
+        AuthSecurityVersion current = this.getSecurityVersion(accountOf(session),
             session.getClientId(), session.getTenantId());
         return session.getUserSecurityVersion() == current.userVersion()
             && session.getClientSecurityVersion() == current.clientVersion()
@@ -437,12 +448,13 @@ public class RefreshSessionStore {
     }
 
     /**
-     * 递增用户安全版本，使该用户既有会话的安全版本校验失效。
+     * 递增账号安全版本，使该账号既有会话的安全版本校验失效。
      *
-     * @param userId 用户 ID
+     * @param account 账号标识
      */
-    public void incrementUserSecurityVersion(Long userId) {
-        redissonClient.getAtomicLong(USER_VERSION_PREFIX + userId).incrementAndGet();
+    public void incrementUserSecurityVersion(AuthAccountId account) {
+        redissonClient.getAtomicLong(USER_VERSION_PREFIX + account.toLoginId())
+            .incrementAndGet();
     }
 
     /**

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockHttpServletResponse;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.api.AuthSessionRevocationNotifier;
 import top.continew.starter.auth.refresh.token.autoconfigure.RefreshTokenProperties;
 import top.continew.starter.auth.refresh.token.enums.RefreshTokenModeEnum;
@@ -113,15 +114,18 @@ class RefreshTokenConcurrentRotationTest {
             }).when(handle).close();
             return handle;
         });
-        Mockito.when(sessionStore.lockUserPolicy(Mockito.anyLong())).thenReturn(policyLock);
+        Mockito.when(sessionStore.lockUserPolicy(Mockito.any(AuthAccountId.class)))
+            .thenReturn(policyLock);
         Mockito.when(sessionStore.lockClientPolicyRead(Mockito.anyString()))
             .thenReturn(policyLock);
         Mockito.when(sessionStore.tryAcquireRateLimit(Mockito.anyString(), Mockito.anyInt(),
             Mockito.any(Duration.class))).thenReturn(true);
 
         securityVersion = new AtomicInteger();
-        Mockito.when(sessionStore.getSecurityVersion(Mockito.anyLong(), Mockito.anyString(),
-            Mockito.any()))
+        Mockito
+            .when(sessionStore.getSecurityVersion(Mockito.any(AuthAccountId.class),
+                Mockito.anyString(),
+                Mockito.any()))
             .thenAnswer(invocation -> new AuthSecurityVersion(securityVersion.get(),
                 securityVersion.get(), securityVersion.get()));
         Mockito.when(sessionStore.isSecurityVersionCurrent(Mockito.any(RefreshSession.class)))
@@ -158,7 +162,8 @@ class RefreshTokenConcurrentRotationTest {
         Mockito.doAnswer(invocation -> sessions.remove(invocation.getArgument(0, String.class)))
             .when(sessionStore)
             .delete(Mockito.anyString());
-        Mockito.when(sessionStore.findByUser(Mockito.anyLong())).thenReturn(Set.of());
+        Mockito.when(sessionStore.findByUser(Mockito.any(AuthAccountId.class)))
+            .thenReturn(Set.of());
 
         // 测试需要直接操作初始 Session，登记入口与产品代码一致走 sessions Map
         this.session = registerSession(sessions, codec.issue(codec.newSessionId()));

@@ -47,4 +47,12 @@ public class SessionQueryServiceImpl implements SessionQueryService {
     public List<SessionView> listSessions(Long tenantId) {
         return refreshTokenService.listSessions(tenantId).stream().map(SessionView::from).toList();
     }
+
+    @Override
+    public List<SessionView> listSessionsByUser(String accountType, Long userId) {
+        return refreshTokenService.listSessionsByUser(accountType, userId)
+            .stream()
+            .map(SessionView::from)
+            .toList();
+    }
 }

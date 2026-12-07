@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.api.AuthSessionRevocationNotifier;
 import top.continew.starter.auth.refresh.token.autoconfigure.RefreshTokenProperties;
 import top.continew.starter.auth.refresh.token.enums.LogoutReasonEnum;
@@ -69,6 +70,7 @@ import java.util.stream.Collectors;
  *
  * @author luoqiz
  * @author Charles7c
+ * @author KAI
  * @since 2.17.0
  */
 public class RefreshTokenServiceImpl implements RefreshTokenService {
@@ -100,26 +102,27 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     }
 
     @Override
-    public <T> T executeLoginPolicy(Long userId, String clientId, Long tenantId,
-        Function<AuthSecurityVersion, LoginAttempt<T>> attemptFactory) {
+    public <T> T executeLoginPolicy(String accountType, Long userId, String clientId,
+        Long tenantId, Function<AuthSecurityVersion, LoginAttempt<T>> attemptFactory) {
+        AuthAccountId account = new AuthAccountId(accountType, userId);
         List<Supplier<AuthPolicyLock>> lockSuppliers = new ArrayList<>(3);
-        lockSuppliers.add(() -> sessionStore.lockUserPolicy(userId));
+        lockSuppliers.add(() -> sessionStore.lockUserPolicy(account));
         if (tenantId != null) {
             lockSuppliers.add(() -> sessionStore.lockTenantPolicyRead(tenantId));
         }
         lockSuppliers.add(() -> sessionStore.lockClientPolicyRead(clientId));
         return this.executeWithLocks(lockSuppliers, () -> {
-            AuthSecurityVersion securityVersion = sessionStore.getSecurityVersion(userId,
+            AuthSecurityVersion securityVersion = sessionStore.getSecurityVersion(account,
                 clientId, tenantId);
             LoginAttempt<T> attempt = attemptFactory.apply(securityVersion);
-            this.requireValidLoginAttempt(userId, clientId, attempt);
+            this.requireValidLoginAttempt(account, clientId, attempt);
             this.applyLoginPolicy(attempt);
             return attempt.issuer().get();
         });
     }
 
     private <T> void applyLoginPolicy(LoginAttempt<T> attempt) {
-        Long userId = attempt.userId();
+        AuthAccountId account = new AuthAccountId(attempt.accountType(), attempt.userId());
         RefreshClientPolicy client = attempt.clientPolicy();
         // 浏览器新登录会覆盖现有 Cookie。无论客户端是否允许并发，都必须先撤销被
         // 覆盖的会话，避免服务端遗留一个客户端再也无法主动退出的长期凭证。
@@ -135,15 +138,14 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
         this.revokeSessions(replacedSessionIds, LogoutReasonEnum.REPLACED);
 
-        List<RefreshSession> activeSessions = this.listActiveSessions(userId);
+        List<RefreshSession> activeSessions = this.listActiveSessions(account);
         if (!client.concurrent()) {
             SessionReplacementScope replacedRange = client.replacementScope();
             if (replacedRange == null) {
                 throw new BusinessException("客户端顶人下线范围配置无效");
             }
             Set<String> sessionIds = activeSessions.stream()
-                .filter(session -> SessionReplacementScope.ALL_CLIENT_TYPES.equals(replacedRange)
-                    || Objects.equals(client.clientType(), session.getClientType()))
+                .filter(session -> this.isReplaced(replacedRange, client, session))
                 .map(RefreshSession::getSessionId)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
             this.revokeSessions(sessionIds, LogoutReasonEnum.REPLACED);
@@ -157,10 +159,21 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
-    private <T> void requireValidLoginAttempt(Long userId, String clientId,
+    private boolean isReplaced(SessionReplacementScope scope, RefreshClientPolicy client,
+        RefreshSession session) {
+        return switch (scope) {
+            case ALL_CLIENT_TYPES -> true;
+            case CURRENT_CLIENT_TYPE -> Objects.equals(client.clientType(),
+                session.getClientType());
+            case CURRENT_CLIENT_ID -> Objects.equals(client.clientId(), session.getClientId());
+        };
+    }
+
+    private <T> void requireValidLoginAttempt(AuthAccountId account, String clientId,
         LoginAttempt<T> attempt) {
         if (attempt == null || attempt.clientPolicy() == null || attempt.issuer() == null
-            || !Objects.equals(userId, attempt.userId())
+            || attempt.userId() == null
+            || !account.equals(new AuthAccountId(attempt.accountType(), attempt.userId()))
             || !Objects.equals(clientId, attempt.clientPolicy().clientId())) {
             throw new IllegalStateException("登录状态复查结果与认证锁范围不一致");
         }
@@ -210,12 +223,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
         // 会话已撤销或过期时，旧代指纹的轮换快照可能仍在宽限期内残留（R0→R1→R2 后
         // 撤销会话只清理 current/previous 两代快照）。此时凭证已无对应会话，必须按
-        // 无效令牌处理，否则下方 candidateSession.getUserId() 会触发空指针。
+        // 无效令牌处理，否则下方解析 candidateSession 所属账号时会触发空指针。
         if (candidateSession == null) {
             throw this.invalidToken();
         }
+        AuthAccountId account = accountOf(candidateSession);
         List<Supplier<AuthPolicyLock>> lockSuppliers = new ArrayList<>(3);
-        lockSuppliers.add(() -> sessionStore.lockUserPolicy(candidateSession.getUserId()));
+        lockSuppliers.add(() -> sessionStore.lockUserPolicy(account));
         if (candidateSession.getTenantId() != null) {
             lockSuppliers
                 .add(() -> sessionStore.lockTenantPolicyRead(candidateSession.getTenantId()));
@@ -433,11 +447,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     }
 
     @Override
-    public void revokeByUser(Long userId) {
+    public void revokeByUser(String accountType, Long userId) {
         if (userId != null) {
-            this.invalidateSessions(() -> sessionStore.lockUserPolicy(userId),
-                () -> sessionStore.incrementUserSecurityVersion(userId),
-                () -> sessionStore.findByUser(userId));
+            AuthAccountId account = new AuthAccountId(accountType, userId);
+            this.invalidateSessions(() -> sessionStore.lockUserPolicy(account),
+                () -> sessionStore.incrementUserSecurityVersion(account),
+                () -> sessionStore.findByUser(account));
         }
     }
 
@@ -471,6 +486,18 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
                 sessions.add(session);
             }
         }
+        sessions.sort(Comparator.comparingLong(RefreshSession::getCreatedAt).reversed()
+            .thenComparing(RefreshSession::getSessionId));
+        return sessions;
+    }
+
+    @Override
+    public List<RefreshSession> listSessionsByUser(String accountType, Long userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        List<RefreshSession> sessions = this.listActiveSessions(new AuthAccountId(accountType,
+            userId));
         sessions.sort(Comparator.comparingLong(RefreshSession::getCreatedAt).reversed()
             .thenComparing(RefreshSession::getSessionId));
         return sessions;
@@ -515,11 +542,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             return null;
         }
         RefreshSession session = sessionStore.get(claimedSessionId);
-        Long loginId = AccessTokenClaimsReader.resolveLoginIdQuietly(accessToken);
+        String loginId = AccessTokenClaimsReader.resolveLoginIdQuietly(accessToken);
         boolean invalid = session == null
             || session.getExpiresAt() <= System.currentTimeMillis()
             || !sessionStore.isSecurityVersionCurrent(session)
-            || !Objects.equals(session.getUserId(), loginId);
+            || !Objects.equals(accountOf(session).toLoginId(), loginId);
         if (!invalid) {
             accessSessionCache.markValid(claimedSessionId);
             return null;
@@ -539,7 +566,10 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         long now = System.currentTimeMillis();
         RefreshSession session = new RefreshSession();
         session.setSessionId(token.sessionId());
-        session.setUserId(principal.getUserId());
+        AuthAccountId account = new AuthAccountId(principal.getAccountType(),
+            principal.getUserId());
+        session.setUserId(account.userId());
+        session.setAccountType(account.accountType());
         session.setUsername(principal.getUsername());
         session.setNickname(principal.getNickname());
         session.setClientId(client.clientId());
@@ -693,16 +723,16 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     }
 
     /**
-     * 加载安全版本仍有效的用户会话，并清理失效记录。
+     * 加载安全版本仍有效的账号会话，并清理失效记录。
      *
-     * @param userId 用户 ID
+     * @param account 账号标识
      * @return 仍有效的会话列表，按创建时间升序排序
      */
-    private List<RefreshSession> listActiveSessions(Long userId) {
+    private List<RefreshSession> listActiveSessions(AuthAccountId account) {
         List<RefreshSession> sessions = new ArrayList<>();
-        for (String sessionId : sessionStore.findByUser(userId)) {
+        for (String sessionId : sessionStore.findByUser(account)) {
             RefreshSession session = sessionStore.get(sessionId);
-            if (session == null || !Objects.equals(userId, session.getUserId())) {
+            if (session == null || !account.equals(accountOf(session))) {
                 continue;
             }
             boolean expired = session.getExpiresAt() <= System.currentTimeMillis()
@@ -716,6 +746,10 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         sessions.sort(Comparator.comparingLong(RefreshSession::getCreatedAt)
             .thenComparing(RefreshSession::getSessionId));
         return sessions;
+    }
+
+    private static AuthAccountId accountOf(RefreshSession session) {
+        return new AuthAccountId(session.getAccountType(), session.getUserId());
     }
 
     /**

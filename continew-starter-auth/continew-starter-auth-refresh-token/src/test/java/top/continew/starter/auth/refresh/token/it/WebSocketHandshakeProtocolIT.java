@@ -249,7 +249,7 @@ class WebSocketHandshakeProtocolIT {
         String accessToken = stpLogic.createLoginSession(LOGIN_ID, loginParameter);
 
         assertThat(AccessTokenClaimsReader.resolveLoginIdQuietly(accessToken))
-            .isEqualTo(LOGIN_ID);
+            .isEqualTo(String.valueOf(LOGIN_ID));
         assertThat(AccessTokenClaimsReader.resolveSessionIdQuietly(accessToken))
             .isEqualTo(sessionId);
         return accessToken;
