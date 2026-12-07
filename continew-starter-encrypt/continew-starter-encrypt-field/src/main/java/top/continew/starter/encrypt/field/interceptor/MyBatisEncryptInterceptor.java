@@ -275,7 +275,10 @@ public class MyBatisEncryptInterceptor extends AbstractMyBatisInterceptor implem
             return parameterValue;
         }
         if (parameterValue instanceof AbstractWrapper wrapper) {
-            this.encryptQueryWrapper(wrapper, mappedStatement, snapshot);
+            // MyBatis 把 @Param 参数同时登记为命名别名与 paramN 别名，同一 Wrapper 只能就地加密一次
+            if (copyCache.put(wrapper, wrapper) == null) {
+                this.encryptQueryWrapper(wrapper, mappedStatement, snapshot);
+            }
             return parameterValue;
         }
         if (parameterValue == null || ClassUtil.isBasicType(parameterValue.getClass())) {
@@ -575,6 +578,8 @@ public class MyBatisEncryptInterceptor extends AbstractMyBatisInterceptor implem
             return copyCache.get(value);
         }
         if (value instanceof AbstractWrapper wrapper) {
+            // 登记后同一 Wrapper 的其他别名命中上方缓存，避免就地加密两次
+            copyCache.put(wrapper, wrapper);
             this.encryptWrapper(wrapper, mappedStatement, snapshot);
             return null;
         }

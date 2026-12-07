@@ -43,6 +43,7 @@ import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.ResultHandler;
 import org.apache.ibatis.session.RowBounds;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import top.continew.starter.encrypt.field.annotation.FieldEncrypt;
 import top.continew.starter.encrypt.field.autoconfigure.FieldEncryptProperties;
@@ -142,6 +143,7 @@ class MyBatisEncryptInterceptorBehaviorTest {
 
     private final MyBatisEncryptInterceptor interceptor = new MyBatisEncryptInterceptor();
 
+    @BeforeEach
     @AfterEach
     void resetDefaultProperties() {
         FieldEncryptProperties properties = new FieldEncryptProperties();
@@ -302,6 +304,33 @@ class MyBatisEncryptInterceptorBehaviorTest {
         assertThat(captured).hasSize(2).contains("").contains(onceEncrypted);
         assertThat(wrapper.getParamNameValuePairs()).containsValue(PHONE);
         assertThat(wrapper.getParamNameValuePairs()).containsValue("");
+    }
+
+    /**
+     * MyBatis 会把带 @Param 的参数同时登记为命名别名与 paramN 通用别名（如 BaseMapper#update
+     * 的 ew 与 param2），同一 Wrapper 经多个别名出现时 SET 参数只能加密一次。
+     */
+    @Test
+    void shouldNotDoubleEncryptSameUpdateWrapperUnderAliases() throws Throwable {
+        UpdateWrapper<User> wrapper = new UpdateWrapper<>();
+        wrapper.set("phone", PHONE);
+        MapperMethod.ParamMap<Object> parameter = new MapperMethod.ParamMap<>();
+        parameter.put("et", null);
+        parameter.put("ew", wrapper);
+        parameter.put("param1", null);
+        parameter.put("param2", wrapper);
+        List<String> captured = new ArrayList<>();
+        Executor executor = mock(Executor.class);
+        when(executor.update(any(MappedStatement.class), any())).thenAnswer(invocation -> {
+            captured.addAll(wrapper.getParamNameValuePairs().values().stream()
+                .map(String::valueOf)
+                .toList());
+            return 1;
+        });
+        this.interceptUpdate(executor, updateStatement(SqlCommandType.UPDATE), parameter);
+        String onceEncrypted = EncryptHelper.encrypt(PHONE, userAnnotation(User.class));
+        assertThat(captured).containsExactly(onceEncrypted);
+        assertThat(wrapper.getParamNameValuePairs()).containsValue(PHONE);
     }
 
     /**
@@ -568,6 +597,23 @@ class MyBatisEncryptInterceptorBehaviorTest {
     }
 
     /**
+     * 同一查询 Wrapper 经 ew 与 param1 两个别名出现时条件值只能加密一次，查询完成后恢复为明文。
+     */
+    @Test
+    void shouldNotDoubleEncryptSameQueryWrapperUnderAliases() throws Throwable {
+        QueryWrapper<User> wrapper = new QueryWrapper<User>().eq("phone", PHONE);
+        List<String> captured = new ArrayList<>();
+        Executor executor = this.mockQueryExecutor(wrapper, captured);
+        MapperMethod.ParamMap<Object> parameter = new MapperMethod.ParamMap<>();
+        parameter.put("ew", wrapper);
+        parameter.put("param1", wrapper);
+        this.interceptSelect(executor, parameter, updateStatement(SqlCommandType.SELECT));
+        String onceEncrypted = EncryptHelper.encrypt(PHONE, userAnnotation(User.class));
+        assertThat(captured).containsExactly(onceEncrypted);
+        assertThat(wrapper.getParamNameValuePairs()).containsValue(PHONE);
+    }
+
+    /**
      * 无实体上下文的 select 查询（Wrapper 无实体类且语句参数映射无类型）应正常放行不抛
      * 异常，落库参数保持原 Wrapper，条件值未被加密触碰。
      */
@@ -640,10 +686,23 @@ class MyBatisEncryptInterceptorBehaviorTest {
      */
     private void interceptSelect(Executor executor, AbstractWrapper<?, ?, ?> wrapper,
         MappedStatement statement) throws Throwable {
-        Method queryMethod = Executor.class.getMethod("query", MappedStatement.class, Object.class,
-            RowBounds.class, ResultHandler.class);
         Map<String, Object> parameter = new HashMap<>();
         parameter.put("ew", wrapper);
+        this.interceptSelect(executor, parameter, statement);
+    }
+
+    /**
+     * 通过 Invocation 触发拦截器查询路径
+     *
+     * @param executor  模拟的执行器
+     * @param parameter 查询参数
+     * @param statement 映射语句
+     * @throws Throwable 拦截异常
+     */
+    private void interceptSelect(Executor executor, Map<String, Object> parameter,
+        MappedStatement statement) throws Throwable {
+        Method queryMethod = Executor.class.getMethod("query", MappedStatement.class, Object.class,
+            RowBounds.class, ResultHandler.class);
         Invocation invocation = new Invocation(executor, queryMethod,
             new Object[] {statement, parameter, RowBounds.DEFAULT, mock(ResultHandler.class)});
         this.interceptor.intercept(invocation);
