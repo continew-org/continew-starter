@@ -392,7 +392,7 @@ sessionQueryService.listSessionsByUser("MEMBER", memberId);
 ```
 
 <Callout type="warn">
-Access Token 校验会拿令牌的登录标识与会话所属账号比对，所以 `AccessTokenClaimsReader.resolveLoginIdQuietly` 的返回值由 `Long` 改为 `String`，直接调用它的代码需要跟着改。`RefreshSessionStore` 中按用户读写的方法（`findByUser`、`lockUserPolicy`、`getSecurityVersion`、`incrementUserSecurityVersion`）改为接收 `AuthAccountId`，默认账号体系传 `AuthAccountId.of(userId)`。
+3.1.0 起有三处不兼容改动。Access Token 校验会拿令牌的登录标识与会话所属账号比对，所以 `AccessTokenClaimsReader.resolveLoginIdQuietly` 的返回值由 `Long` 改为 `String`，直接调用它的代码需要跟着改。`RefreshSessionStore` 中按用户读写的方法（`findByUser`、`lockUserPolicy`、`getSecurityVersion`、`incrementUserSecurityVersion`）改为接收 `AuthAccountId`，默认账号体系传 `AuthAccountId.of(userId)`。`RefreshTokenService`、`SessionQueryService`、`SessionInvalidationService` 新增了带 `accountType` 参数的抽象方法（`executeLoginPolicy`、`revokeByUser`、`listSessionsByUser`、`invalidateUser`），不带账号类型的签名改为委托到它们的默认方法：只使用自动配置提供的实现时无需改动，自行实现这些接口的代码需要补上新方法。
 </Callout>
 
 ## 主要特性
