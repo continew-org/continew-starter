@@ -24,6 +24,8 @@ description: 基于 MyBatis 拦截器的数据库字段加解密：标注 @Field
 
 > 升级提示：`MyBatisEncryptInterceptor` 自 3.1.0 起改为标准 MyBatis 插件（`org.apache.ibatis.plugin.Interceptor`），由 mybatis-plus starter 自动注册到 `SqlSessionFactory`。若此前手动执行过 `mybatisPlusInterceptor.addInnerInterceptor(new MyBatisEncryptInterceptor())`，请删除该行配置（升级后编译会报错提示）。`MyBatisDecryptInterceptor` 装配方式不变。另：旧版本加密拦截器依赖已配置的 `MybatisPlusInterceptor` 才生效，新版本不再有此依赖。
 
+> 升级提示：3.0.x 的加密拦截器不处理 Wrapper 查询条件，按加密列查询时需要在业务代码里手动加密条件值，如 `.eq(User::getPhone, EncryptHelper.encrypt(phone))`。自 3.1.0 起拦截器会自动加密 Wrapper 中命中加密列的条件值，升级后须删除这类手动加密、直接传明文，否则条件值被加密两次，查询不到已有数据。
+
 写入时支持以下参数形态，加密只作用于落库参数（传入实体保持明文原值，不做就地改写），同一实体重复写入不会二次加密；实体拷贝要求具备无参构造：
 
 - 实体（如 MyBatis-Plus 的 `insert` 直传实体）
