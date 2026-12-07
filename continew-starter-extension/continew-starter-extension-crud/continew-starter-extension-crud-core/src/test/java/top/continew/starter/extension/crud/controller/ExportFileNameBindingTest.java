@@ -16,8 +16,10 @@
 
 package top.continew.starter.extension.crud.controller;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
@@ -25,59 +27,83 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.continew.starter.extension.crud.annotation.CrudApi;
+import top.continew.starter.extension.crud.annotation.CrudRequestMapping;
+import top.continew.starter.extension.crud.model.query.SortQuery;
+import top.continew.starter.extension.crud.service.CrudService;
 import top.continew.starter.extension.crud.test.CrudTestApplication;
 
+import jakarta.servlet.http.HttpServletResponse;
+import java.lang.reflect.Method;
+
 /**
- * 导出接口文件名称参数绑定测试
+ * 导出端点文件名称参数绑定测试
  * <p>
- * 回归验证：export 的 fileName 未使用 @RequestParam 显式声明，依赖编译期 -parameters 保留的参数名完成查询参数绑定。 若参数名丢失，Spring
- * 无法将请求参数绑定到 fileName，此测试会失败。
+ * 请求经真实 {@link AbstractCrudController} 子类端点进入，覆盖两件事：fileName 未使用
+ * {@code @RequestParam} 显式声明，查询参数绑定依赖编译期 {@code -parameters} 保留的参数名；
+ * 以及文件名称缺省时改由三参导出承接（既有重写点保持生效）。
  *
  * @author luoqiz
  * @since 3.1.0
  */
 @SpringBootTest(classes = CrudTestApplication.class)
 @AutoConfigureMockMvc
-@Import(ExportFileNameBindingTest.ExportEchoController.class)
+@Import(ExportFileNameBindingTest.ExportBindingController.class)
 class ExportFileNameBindingTest {
 
     @Autowired
     private MockMvc mockMvc;
 
+    @MockitoBean
+    private CrudService<String, String, ExportQuery, ExportReq> baseService;
+
     @Test
-    void shouldBindNullWhenFileNameAbsent() throws Exception {
-        this.mockMvc.perform(get("/test-export-echo/export"))
-            .andExpect(status().isOk())
-            .andExpect(content().string("null"));
+    void shouldBindFileNameIntoExportEndpoint() throws Exception {
+        this.mockMvc.perform(get("/test-export-binding/export").param("fileName", "用户数据"))
+            .andExpect(status().isOk());
+
+        verify(this.baseService).export(any(ExportQuery.class), any(SortQuery.class),
+            eq("用户数据"), any(HttpServletResponse.class));
     }
 
     @Test
-    void shouldBindFileNameWhenProvided() throws Exception {
-        this.mockMvc.perform(get("/test-export-echo/export").param("fileName", "用户数据"))
-            .andExpect(status().isOk())
-            .andExpect(content().string("用户数据"));
+    void shouldInvokeThreeArgExportWhenFileNameAbsent() throws Exception {
+        this.mockMvc.perform(get("/test-export-binding/export")).andExpect(status().isOk());
+
+        verify(this.baseService).export(any(ExportQuery.class), any(SortQuery.class),
+            any(HttpServletResponse.class));
     }
 
     @Test
-    void shouldKeepBlankWhenBlankProvided() throws Exception {
-        // 空白串交由业务层 parseExportFileName 回退默认名称，绑定层应原样传递
-        this.mockMvc.perform(get("/test-export-echo/export").param("fileName", "  "))
-            .andExpect(status().isOk())
-            .andExpect(content().string("  "));
+    void shouldInvokeThreeArgExportWhenFileNameBlank() throws Exception {
+        this.mockMvc.perform(get("/test-export-binding/export").param("fileName", "  "))
+            .andExpect(status().isOk());
+
+        verify(this.baseService).export(any(ExportQuery.class), any(SortQuery.class),
+            any(HttpServletResponse.class));
     }
 
     /**
-     * 与 AbstractCrudController#export 参数形态一致的回显控制器
+     * 与真实业务控制器形态一致的导出端点
      */
     @RestController
-    static class ExportEchoController {
+    @CrudRequestMapping("/test-export-binding")
+    static class ExportBindingController extends
+        AbstractCrudController<CrudService<String, String, ExportQuery, ExportReq>, String, String, ExportQuery, ExportReq> {
 
-        @GetMapping("/test-export-echo/export")
-        public String export(String fileName) {
-            return String.valueOf(fileName);
+        @Override
+        public void preHandle(CrudApi crudApi, Object[] args, Method targetMethod,
+            Class<?> targetClass) {
+            // 端点绑定由 MVC 完成，此处无需前置处理
         }
+    }
+
+    static class ExportQuery {
+    }
+
+    static class ExportReq {
     }
 }

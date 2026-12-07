@@ -419,12 +419,41 @@ class CrudServiceImplTest {
 
         String contentDisposition = URLUtil.decode(response.getHeader("Content-disposition"));
         assertThat(contentDisposition).contains("导出数据");
-        // 未回退时会拼成 "filename=_<时间戳>.xlsx"，以下划线紧邻 filename= 开头
+        // 名称为空时，时间戳会紧跟在 filename=_ 之后
         assertThat(contentDisposition).doesNotContain("filename=_");
     }
 
     /**
-     * 未上传文件名称时回退到默认名称。
+     * 未指定文件名称的三参导出与四参导出结果一致，均回退默认名称。
+     */
+    @Test
+    void shouldFallbackToDefaultFileNameWhenExportWithoutFileName() {
+        when(mapper.selectListByQuery(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, response);
+
+        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("导出数据");
+    }
+
+    /**
+     * 控制字符与引号不得进入 Content-Disposition 响应头。
+     */
+    @Test
+    void shouldNotWriteIllegalCharactersIntoContentDisposition() {
+        when(mapper.selectListByQuery(any())).thenReturn(List.of(createEntity(1L, "alice")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.export(null, null, "用户\n数据\"or\"1", response);
+
+        String contentDisposition = response.getHeader("Content-disposition");
+        assertThat(contentDisposition).doesNotContain("\n").doesNotContain("%0A")
+            .doesNotContain("%22");
+        assertThat(URLUtil.decode(contentDisposition)).contains("用户_数据");
+    }
+
+    /**
+     * 未指定文件名称时回退到默认名称。
      */
     @Test
     void shouldFallbackToDefaultFileNameWhenNull() {

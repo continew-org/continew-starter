@@ -292,6 +292,12 @@ public class UserController extends AbstractCrudController<UserService, UserResp
 
 `Api` 枚举支持的操作类型包括 `PAGE`（分页）、`LIST`（列表）、`TREE`（树列表）、`GET`（详情）、`CREATE`（创建）、`UPDATE`（修改）、`DELETE`（删除）、`BATCH_DELETE`（批量删除）、`EXPORT`（导出）、`DICT`（字典列表）、`TREE_DICT`（树型字典列表）。未显式指定 `api` 时，默认启用 `PAGE`、`GET`、`CREATE`、`UPDATE`、`BATCH_DELETE`、`EXPORT`、`DICT`（见 `CrudRequestMapping.java:50`）。
 
+导出 API（`GET /export`）支持可选查询参数 `fileName` 指定下载文件名称，适用于服务端定时导出、第三方系统调用等无法从响应头二次取名的场景。取值规则见 `ExportFileNameUtils` 与 `CrudConstants`：
+
+- 未传入或为空白时使用默认名称 `导出数据`
+- 已带的 `.xlsx` 后缀会被剥离（忽略大小写），后缀由 `ExcelUtils` 统一追加
+- 控制字符（含 CR/LF）、路径分隔符、Windows 保留字符与 `;` 替换为下划线，超过 100 个字符时截断，避免破坏 `Content-Disposition` 响应头
+
 ### 启用 CRUD
 
 在 Spring Boot 启动类添加 `@EnableCrudApi` 注解启用 CRUD 能力（该注解通过 `@Import` 引入 `CrudRequestMappingAutoConfiguration` 与 `CrudApiAutoConfiguration`，见 `EnableCrudApi.java:38`）。
@@ -353,6 +359,8 @@ public PageResp<UserResp> page(UserQuery query, PageQuery pageQuery) {
     return super.page(query, pageQuery);
 }
 ```
+
+导出有两个重载：`export(query, sortQuery, response)` 是接口中的抽象方法，`export(query, sortQuery, fileName, response)` 是默认方法（未重写时忽略文件名称并委托给三参方法）。未传入 `fileName` 时请求走三参重载，仅重写三参导出的实现依旧生效；需要自定义文件名称时，请重写四参重载。
 
 通过重写 `buildQueryWrapper` 方法自定义查询条件。
 

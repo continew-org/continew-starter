@@ -128,12 +128,12 @@ public interface CrudService<L, D, Q, C> {
      * @param sortQuery 排序查询条件
      * @param response  响应对象
      */
-    default void export(@Valid Q query, @Valid SortQuery sortQuery, HttpServletResponse response) {
-        this.export(query, sortQuery, null, response);
-    }
+    void export(@Valid Q query, @Valid SortQuery sortQuery, HttpServletResponse response);
 
     /**
      * 导出
+     * <p>
+     * 默认实现忽略文件名称并委托给 {@code export(query, sortQuery, response)}；仅重写三参导出的实现，需一并重写本方法自定义文件名称才会生效
      *
      * @param query     查询条件
      * @param sortQuery 排序查询条件
@@ -141,8 +141,10 @@ public interface CrudService<L, D, Q, C> {
      * @param response  响应对象
      * @since 3.1.0
      */
-    void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName,
-        HttpServletResponse response);
+    default void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
+        this.export(query, sortQuery, response);
+    }
 
     /**
      * 查询字典列表
