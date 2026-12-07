@@ -206,13 +206,7 @@ public class RefreshSessionStore {
         this.getIndex(CLIENT_INDEX_PREFIX + session.getClientId()).remove(session.getSessionId());
     }
 
-    /**
-     * 取出会话所属账号。
-     *
-     * @param session 会话记录
-     * @return 账号标识
-     */
-    public static AuthAccountId accountOf(RefreshSession session) {
+    private static AuthAccountId accountOf(RefreshSession session) {
         return new AuthAccountId(session.getAccountType(), session.getUserId());
     }
 

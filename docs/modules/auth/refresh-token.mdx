@@ -366,7 +366,7 @@ const socket = new WebSocket(`wss://${location.host}/websocket`, [
 
 一套后端同时服务后台账号和另一张用户表（例如外部会员）时，两张表的主键可能相同。会话索引、策略锁和安全版本如果只按用户 ID 区分，用户 1 登录会顶掉另一张表的用户 1，`invalidateUser(1L)` 也会同时撤销两边的会话。账号类型 `accountType` 用来区分这两种账号。
 
-`accountType` 为空表示默认账号体系，行为与之前完全一致：Sa-Token 登录标识是纯数字的用户 ID，Redis 键不变，存量会话不需要迁移。其他账号体系的登录标识是 `{accountType}-{userId}`，由 `AuthAccountId` 生成与解析。账号类型只能由字母、数字和下划线组成，且以字母开头，这样分隔符 `-` 在登录标识里只会出现一次。
+`accountType` 为空表示默认账号体系，行为与之前完全一致：Sa-Token 登录标识是纯数字的用户 ID，Redis 键不变，存量会话不需要迁移。其他账号体系的登录标识是 `{accountType}-{userId}`，由 `AuthAccountId` 生成与解析。账号类型只能由字母、数字和下划线组成，且以字母开头，不含分隔符 `-`，解析时按第一个 `-` 切分。
 
 ```java
 AuthAccountId account = new AuthAccountId("MEMBER", 1L);
@@ -392,7 +392,7 @@ sessionQueryService.listSessionsByUser("MEMBER", memberId);
 ```
 
 <Callout type="warn">
-Access Token 校验会拿令牌的登录标识与会话所属账号比对，所以 `AccessTokenClaimsReader.resolveLoginIdQuietly` 的返回值由 `Long` 改为 `String`，直接调用它的代码需要跟着改。
+Access Token 校验会拿令牌的登录标识与会话所属账号比对，所以 `AccessTokenClaimsReader.resolveLoginIdQuietly` 的返回值由 `Long` 改为 `String`，直接调用它的代码需要跟着改。`RefreshSessionStore` 中按用户读写的方法（`findByUser`、`lockUserPolicy`、`getSecurityVersion`、`incrementUserSecurityVersion`）改为接收 `AuthAccountId`，默认账号体系传 `AuthAccountId.of(userId)`。
 </Callout>
 
 ## 主要特性

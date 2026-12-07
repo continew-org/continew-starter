@@ -27,8 +27,8 @@ import java.util.regex.Pattern;
  * {@code {accountType}-{userId}}，会话索引、策略锁与安全版本都按该标识隔离，两张用户表中
  * 主键相同的账号不会互相踢下线或互相占用登录名额。</p>
  *
- * <p>账号类型限定为字母开头的字母、数字与下划线，保证分隔符 {@code -} 只出现一次，
- * 且不含 Sa-Token 禁止出现在登录标识中的冒号。</p>
+ * <p>账号类型限定为字母开头的字母、数字与下划线，不含分隔符 {@code -} 与冒号，解析时按第一个
+ * {@code -} 切分。</p>
  *
  * @param accountType 账号类型，空白按默认账号体系处理并规整为 {@code null}
  * @param userId      用户 ID，在同一账号类型内唯一
@@ -37,18 +37,18 @@ import java.util.regex.Pattern;
  */
 public record AuthAccountId(String accountType, Long userId) {
 
-    /**
-     * 账号类型与用户 ID 之间的分隔符。
-     */
-    public static final String SEPARATOR = "-";
+    private static final String SEPARATOR = "-";
 
     private static final Pattern ACCOUNT_TYPE_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
 
     public AuthAccountId {
-        Objects.requireNonNull(userId, "userId 不能为空");
-        accountType = normalizeAccountType(accountType);
+        Objects.requireNonNull(userId, "用户 ID 不能为空");
+        if (accountType != null && accountType.isBlank()) {
+            accountType = null;
+        }
         if (accountType != null && !ACCOUNT_TYPE_PATTERN.matcher(accountType).matches()) {
-            throw new IllegalArgumentException("账号类型只能由字母、数字和下划线组成，且以字母开头：" + accountType);
+            throw new IllegalArgumentException("账号类型 [" + accountType
+                + "] 只能由字母、数字和下划线组成，且以字母开头");
         }
     }
 
@@ -60,16 +60,6 @@ public record AuthAccountId(String accountType, Long userId) {
      */
     public static AuthAccountId of(Long userId) {
         return new AuthAccountId(null, userId);
-    }
-
-    /**
-     * 规整账号类型：空白视为默认账号体系。
-     *
-     * @param accountType 账号类型
-     * @return 规整后的账号类型，默认账号体系返回 {@code null}
-     */
-    public static String normalizeAccountType(String accountType) {
-        return accountType == null || accountType.isBlank() ? null : accountType;
     }
 
     /**
@@ -91,7 +81,7 @@ public record AuthAccountId(String accountType, Long userId) {
             return new AuthAccountId(loginId.substring(0, separatorIndex),
                 Long.parseLong(loginId.substring(separatorIndex + 1)));
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("登录标识格式非法：" + loginId, e);
+            throw new IllegalArgumentException("登录标识 [" + loginId + "] 格式非法", e);
         }
     }
 

@@ -27,7 +27,7 @@ import top.continew.starter.auth.refresh.token.api.AuthSessionConstants;
  * Access Token 声明读取器。
  *
  * <p>Access Token 由 Sa-Token 签发，本类是认证会话模块读取其声明的唯一入口：会话
- * 声明（{@code sid}）与登录主体 ID 都在此统一解析，过期、被篡改或格式非法的 Token
+ * 声明（{@code sid}）与登录标识都在此统一解析，过期、被篡改或格式非法的 Token
  * 一律静默降级为 {@code null}——会话已失效的热路径不应因解析异常冒泡成 500，且
  * Sa-Token 对无效 Token 的行为（返回 {@code null} 或抛 {@code NotLoginException}）
  * 取决于实现与版本，调用方不应各自假设。后续如需支持其它认证框架，只需替换本类。</p>

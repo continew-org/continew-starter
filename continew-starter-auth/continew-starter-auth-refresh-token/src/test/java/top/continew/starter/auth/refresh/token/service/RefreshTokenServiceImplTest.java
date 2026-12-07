@@ -198,6 +198,16 @@ class RefreshTokenServiceImplTest {
     }
 
     @Test
+    void shouldLockSessionAccountWhenRotatingNonDefaultAccount() {
+        session.setAccountType("MEMBER");
+
+        service.rotate(initialToken.rawToken(), response(), issuer("access-1"));
+
+        verify(sessionStore).lockUserPolicy(new AuthAccountId("MEMBER", 1L));
+        verify(sessionStore, never()).lockUserPolicy(AuthAccountId.of(1L));
+    }
+
+    @Test
     void shouldNotAdvanceAnotherGenerationInsideGracePeriod() {
         RefreshIssueResult first =
             service.rotate(initialToken.rawToken(), response(), issuer("access-1"));
@@ -706,38 +716,40 @@ class RefreshTokenServiceImplTest {
 
     @Test
     void shouldOnlyRevokeSameClientIdForCurrentClientIdPolicy() {
-        RefreshSession sameClient = session("old-web", "WEB", 1L);
-        RefreshSession otherClient = session("old-workbench", "WEB", 2L);
-        otherClient.setClientId("workbench");
+        RefreshSession sameClientSession = session("old-web", "WEB", 1L);
+        RefreshSession otherClientSession = session("old-workbench", "WEB", 2L);
+        otherClientSession.setClientId("workbench");
         when(sessionStore.findByUser(AuthAccountId.of(1L)))
-            .thenReturn(Set.of(sameClient.getSessionId(), otherClient.getSessionId()));
-        when(sessionStore.get(sameClient.getSessionId())).thenReturn(sameClient);
-        when(sessionStore.get(otherClient.getSessionId())).thenReturn(otherClient);
+            .thenReturn(
+                Set.of(sameClientSession.getSessionId(), otherClientSession.getSessionId()));
+        when(sessionStore.get(sameClientSession.getSessionId())).thenReturn(sameClientSession);
+        when(sessionStore.get(otherClientSession.getSessionId())).thenReturn(otherClientSession);
 
         RefreshClientPolicy client = client(false, SessionReplacementScope.CURRENT_CLIENT_ID, -1);
         service.executeLoginPolicy(1L, client.clientId(), 2L,
             version -> new LoginAttempt<>(1L, client, null, null, () -> null));
 
-        verify(sessionStore).delete(sameClient.getSessionId());
-        verify(sessionStore, never()).delete(otherClient.getSessionId());
+        verify(sessionStore).delete(sameClientSession.getSessionId());
+        verify(sessionStore, never()).delete(otherClientSession.getSessionId());
     }
 
     @Test
     void shouldRevokeEverySameTypeClientForCurrentClientTypePolicy() {
-        RefreshSession sameClient = session("old-web", "WEB", 1L);
-        RefreshSession otherClient = session("old-workbench", "WEB", 2L);
-        otherClient.setClientId("workbench");
+        RefreshSession sameClientSession = session("old-web", "WEB", 1L);
+        RefreshSession otherClientSession = session("old-workbench", "WEB", 2L);
+        otherClientSession.setClientId("workbench");
         when(sessionStore.findByUser(AuthAccountId.of(1L)))
-            .thenReturn(Set.of(sameClient.getSessionId(), otherClient.getSessionId()));
-        when(sessionStore.get(sameClient.getSessionId())).thenReturn(sameClient);
-        when(sessionStore.get(otherClient.getSessionId())).thenReturn(otherClient);
+            .thenReturn(
+                Set.of(sameClientSession.getSessionId(), otherClientSession.getSessionId()));
+        when(sessionStore.get(sameClientSession.getSessionId())).thenReturn(sameClientSession);
+        when(sessionStore.get(otherClientSession.getSessionId())).thenReturn(otherClientSession);
 
         RefreshClientPolicy client = client(false, SessionReplacementScope.CURRENT_CLIENT_TYPE, -1);
         service.executeLoginPolicy(1L, client.clientId(), 2L,
             version -> new LoginAttempt<>(1L, client, null, null, () -> null));
 
-        verify(sessionStore).delete(sameClient.getSessionId());
-        verify(sessionStore).delete(otherClient.getSessionId());
+        verify(sessionStore).delete(sameClientSession.getSessionId());
+        verify(sessionStore).delete(otherClientSession.getSessionId());
     }
 
     @Test
@@ -837,67 +849,21 @@ class RefreshTokenServiceImplTest {
 
     @Test
     void shouldPersistAccountTypeFromPrincipalAndIndexByIt() {
+        RefreshSessionPrincipal principal = mock(RefreshSessionPrincipal.class);
+        when(principal.getAccountType()).thenReturn("MEMBER");
+        when(principal.getUserId()).thenReturn(1L);
         RefreshClientPolicy client = new RefreshClientPolicy("web", "WEB", 2592000L,
             RefreshTokenModeEnum.BODY, true, null, -1, LogoutReasonEnum.REPLACED);
 
-        service.issue(codec.newSessionId(), principal("MEMBER", 1L), client,
-            new AuthSecurityVersion(0, 0, 0), response());
+        service.issue(codec.newSessionId(), principal, client, new AuthSecurityVersion(0, 0, 0),
+            response());
 
-        ArgumentCaptor<RefreshSession> saved = ArgumentCaptor.forClass(RefreshSession.class);
-        verify(sessionStore).save(saved.capture());
-        assertEquals("MEMBER", saved.getValue().getAccountType());
-        assertEquals(1L, saved.getValue().getUserId());
-        verify(sessionStore).index(saved.getValue());
-    }
-
-    private RefreshSessionPrincipal principal(String accountType, Long userId) {
-        return new RefreshSessionPrincipal() {
-
-            @Override
-            public Long getUserId() {
-                return userId;
-            }
-
-            @Override
-            public String getAccountType() {
-                return accountType;
-            }
-
-            @Override
-            public String getUsername() {
-                return "member";
-            }
-
-            @Override
-            public String getNickname() {
-                return "member";
-            }
-
-            @Override
-            public Long getTenantId() {
-                return 2L;
-            }
-
-            @Override
-            public String getIp() {
-                return "127.0.0.1";
-            }
-
-            @Override
-            public String getAddress() {
-                return null;
-            }
-
-            @Override
-            public String getBrowser() {
-                return null;
-            }
-
-            @Override
-            public String getOs() {
-                return null;
-            }
-        };
+        ArgumentCaptor<RefreshSession> sessionCaptor =
+            ArgumentCaptor.forClass(RefreshSession.class);
+        verify(sessionStore).save(sessionCaptor.capture());
+        assertEquals("MEMBER", sessionCaptor.getValue().getAccountType());
+        assertEquals(1L, sessionCaptor.getValue().getUserId());
+        verify(sessionStore).index(sessionCaptor.getValue());
     }
 
     private String secretOf(String rawToken) {

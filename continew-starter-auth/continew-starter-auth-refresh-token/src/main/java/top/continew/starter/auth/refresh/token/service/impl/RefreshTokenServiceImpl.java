@@ -172,9 +172,8 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     private <T> void requireValidLoginAttempt(AuthAccountId account, String clientId,
         LoginAttempt<T> attempt) {
         if (attempt == null || attempt.clientPolicy() == null || attempt.issuer() == null
-            || !Objects.equals(account.userId(), attempt.userId())
-            || !Objects.equals(account.accountType(), AuthAccountId.normalizeAccountType(attempt
-                .accountType()))
+            || attempt.userId() == null
+            || !account.equals(new AuthAccountId(attempt.accountType(), attempt.userId()))
             || !Objects.equals(clientId, attempt.clientPolicy().clientId())) {
             throw new IllegalStateException("登录状态复查结果与认证锁范围不一致");
         }
@@ -228,7 +227,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         if (candidateSession == null) {
             throw this.invalidToken();
         }
-        AuthAccountId account = RefreshSessionStore.accountOf(candidateSession);
+        AuthAccountId account = accountOf(candidateSession);
         List<Supplier<AuthPolicyLock>> lockSuppliers = new ArrayList<>(3);
         lockSuppliers.add(() -> sessionStore.lockUserPolicy(account));
         if (candidateSession.getTenantId() != null) {
@@ -499,8 +498,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
         List<RefreshSession> sessions = this.listActiveSessions(new AuthAccountId(accountType,
             userId));
-        sessions.sort(Comparator.comparingLong(RefreshSession::getCreatedAt)
-            .reversed()
+        sessions.sort(Comparator.comparingLong(RefreshSession::getCreatedAt).reversed()
             .thenComparing(RefreshSession::getSessionId));
         return sessions;
     }
@@ -548,7 +546,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         boolean invalid = session == null
             || session.getExpiresAt() <= System.currentTimeMillis()
             || !sessionStore.isSecurityVersionCurrent(session)
-            || !Objects.equals(RefreshSessionStore.accountOf(session).toLoginId(), loginId);
+            || !Objects.equals(accountOf(session).toLoginId(), loginId);
         if (!invalid) {
             accessSessionCache.markValid(claimedSessionId);
             return null;
@@ -734,7 +732,7 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         List<RefreshSession> sessions = new ArrayList<>();
         for (String sessionId : sessionStore.findByUser(account)) {
             RefreshSession session = sessionStore.get(sessionId);
-            if (session == null || !account.equals(RefreshSessionStore.accountOf(session))) {
+            if (session == null || !account.equals(accountOf(session))) {
                 continue;
             }
             boolean expired = session.getExpiresAt() <= System.currentTimeMillis()
@@ -748,6 +746,10 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         sessions.sort(Comparator.comparingLong(RefreshSession::getCreatedAt)
             .thenComparing(RefreshSession::getSessionId));
         return sessions;
+    }
+
+    private static AuthAccountId accountOf(RefreshSession session) {
+        return new AuthAccountId(session.getAccountType(), session.getUserId());
     }
 
     /**

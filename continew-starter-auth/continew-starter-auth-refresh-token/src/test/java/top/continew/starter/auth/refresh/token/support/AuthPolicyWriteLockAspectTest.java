@@ -34,7 +34,7 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * {@link AuthPolicyWriteLockAspect} 单元测试。
+ * 认证策略写锁切面按账号登录标识加锁测试。
  *
  * @author KAI
  * @since 3.1.0

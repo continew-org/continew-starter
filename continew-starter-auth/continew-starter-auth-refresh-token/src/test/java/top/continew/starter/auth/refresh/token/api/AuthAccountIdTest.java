@@ -21,12 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
-
-import java.util.Arrays;
-import java.util.List;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * {@link AuthAccountId} 单元测试。
+ * 账号登录标识的生成与解析测试。
  *
  * @author KAI
  * @since 3.1.0
@@ -55,19 +55,28 @@ class AuthAccountIdTest {
         assertEquals(account, AuthAccountId.parse("MEMBER-12"));
     }
 
-    @Test
-    void shouldRejectAccountTypeThatBreaksLoginIdFormat() {
-        for (String accountType : List.of("a-b", "a:b", "1abc", "会员")) {
-            assertThrows(IllegalArgumentException.class,
-                () -> new AuthAccountId(accountType, 1L));
-        }
+    @ParameterizedTest
+    @ValueSource(strings = {"9", "-5", "MEMBER--5", "Partner_2-7"})
+    void shouldKeepCanonicalLoginIdUnchangedAfterParsing(String loginId) {
+        assertEquals(loginId, AuthAccountId.parse(loginId).toLoginId());
     }
 
     @Test
-    void shouldRejectMalformedLoginId() {
-        for (String loginId : Arrays.asList(null, "", " ", "abc", "MEMBER-abc", "MEMBER-")) {
-            assertThrows(IllegalArgumentException.class, () -> AuthAccountId.parse(loginId));
-        }
+    void shouldRejectMissingUserId() {
+        assertThrows(NullPointerException.class, () -> new AuthAccountId("MEMBER", null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a-b", "a:b", "1abc", "会员"})
+    void shouldRejectAccountTypeThatBreaksLoginIdFormat(String accountType) {
+        assertThrows(IllegalArgumentException.class, () -> new AuthAccountId(accountType, 1L));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "abc", "MEMBER-abc", "MEMBER-"})
+    void shouldRejectMalformedLoginId(String loginId) {
+        assertThrows(IllegalArgumentException.class, () -> AuthAccountId.parse(loginId));
     }
 
     @Test
