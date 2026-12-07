@@ -360,7 +360,7 @@ public PageResp<UserResp> page(UserQuery query, PageQuery pageQuery) {
 }
 ```
 
-导出有两个重载：`export(query, sortQuery, response)` 是接口中的抽象方法，`export(query, sortQuery, fileName, response)` 是默认方法（未重写时忽略文件名称并委托给三参方法）。未传入 `fileName` 时请求走三参重载，仅重写三参导出的实现依旧生效；需要自定义文件名称时，请重写四参重载。
+导出有两个重载：`export(query, sortQuery, response)` 是接口中的抽象方法，`export(query, sortQuery, fileName, response)` 是默认方法（未重写时忽略文件名称并委托给三参方法）。未传入 `fileName` 时请求走三参重载，仅重写三参导出的实现依旧生效；显式传入 `fileName` 时请求走四参重载，仅重写三参导出的实现不会被调用。要在自定义导出逻辑的同时支持文件名称，请重写四参重载。
 
 通过重写 `buildQueryWrapper` 方法自定义查询条件。
 
