@@ -24,6 +24,7 @@ description: WebSocket 服务端封装，自动注册端点（默认 /websocket�
 |:-------|:-----|:-------|
 | `enabled` | 是否启用（设为 `false` 可关闭自动配置） | `true` |
 | `path` | WebSocket 端点路径 | `/websocket` |
+| `allowed-origin-patterns` | 允许跨域的域名模式列表（支持通配符，如 `https://*.example.com`；与 `allowed-origins` 互斥，配置后仅本项生效） | `[]` |
 | `allowed-origins` | 允许跨域的域名列表 | `['*']` |
 | `client-id-key` | 握手解析出的客户端 ID 存入会话 attributes 的键名 | `CLIENT_ID` |
 
@@ -33,10 +34,18 @@ continew-starter:
     websocket:
       enabled: true
       path: /websocket
+      # 允许跨域的域名（默认：*）；与 allowed-origin-patterns 二者择一
       allowed-origins:
         - '*'
+      # 需子域/端口通配符时改为配置 allowed-origin-patterns（配置后仅本项生效）
+      # allowed-origin-patterns:
+      #   - https://*.example.com
       client-id-key: CLIENT_ID
 ```
+
+<Callout type="info">
+多租户动态子域名等需要通配符匹配的场景，推荐使用 `allowed-origin-patterns`（如 `https://*.example.com`）。当 `allowed-origin-patterns` 配置了有效模式时，优先调用 Spring 的 `setAllowedOriginPatterns`，不会叠加 `allowed-origins` 默认值 `*`；两者均未配置有效项时仅允许同源连接。
+</Callout>
 
 ## 实现客户端身份接入
 
