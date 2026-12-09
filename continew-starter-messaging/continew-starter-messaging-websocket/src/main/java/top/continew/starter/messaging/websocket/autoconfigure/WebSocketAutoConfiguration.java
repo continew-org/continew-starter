@@ -25,6 +25,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.util.StringUtils;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
@@ -39,6 +40,7 @@ import top.continew.starter.messaging.websocket.dao.DefaultWebSocketSessionDao;
 import top.continew.starter.messaging.websocket.dao.WebSocketSessionDao;
 
 import jakarta.annotation.PostConstruct;
+import java.util.List;
 
 /**
  * WebSocket 自动配置
@@ -74,12 +76,32 @@ public class WebSocketAutoConfiguration {
         return registry -> {
             WebSocketHandlerRegistration registration =
                 registry.addHandler(handler, properties.getPath())
-                    .addInterceptors(interceptor)
-                    .setAllowedOrigins(properties.getAllowedOrigins().toArray(String[]::new));
+                    .addInterceptors(interceptor);
+            String[] allowedOriginPatterns = normalizeOrigins(
+                properties.getAllowedOriginPatterns());
+            if (allowedOriginPatterns.length > 0) {
+                registration.setAllowedOriginPatterns(allowedOriginPatterns);
+            } else {
+                String[] allowedOrigins = normalizeOrigins(properties.getAllowedOrigins());
+                if (allowedOrigins.length > 0) {
+                    registration.setAllowedOrigins(allowedOrigins);
+                }
+            }
             if (endpointFactory != null) {
                 registration.setHandshakeHandler(endpointFactory.createHandshakeHandler());
             }
         };
+    }
+
+    private static String[] normalizeOrigins(List<String> origins) {
+        if (origins == null || origins.isEmpty()) {
+            return new String[0];
+        }
+        return origins.stream()
+            .filter(StringUtils::hasText)
+            .map(String::trim)
+            .distinct()
+            .toArray(String[]::new);
     }
 
     @Bean
