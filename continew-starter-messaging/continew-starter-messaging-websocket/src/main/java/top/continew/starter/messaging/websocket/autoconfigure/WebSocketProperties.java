@@ -46,6 +46,11 @@ public class WebSocketProperties {
     private String path = StringConstants.SLASH + "websocket";
 
     /**
+     * 允许跨域的域名（通配符模式，配置后仅本项生效）
+     */
+    private List<String> allowedOriginPatterns = new ArrayList<>();
+
+    /**
      * 允许跨域的域名
      */
     private List<String> allowedOrigins = new ArrayList<>(ALL);
@@ -69,6 +74,26 @@ public class WebSocketProperties {
 
     public void setPath(String path) {
         this.path = path;
+    }
+
+    /**
+     * 获取允许跨域的域名模式列表
+     *
+     * @return 允许跨域的域名模式列表
+     * @since 3.1.0
+     */
+    public List<String> getAllowedOriginPatterns() {
+        return allowedOriginPatterns;
+    }
+
+    /**
+     * 设置允许跨域的域名模式列表
+     *
+     * @param allowedOriginPatterns 允许跨域的域名模式列表
+     * @since 3.1.0
+     */
+    public void setAllowedOriginPatterns(List<String> allowedOriginPatterns) {
+        this.allowedOriginPatterns = allowedOriginPatterns;
     }
 
     public List<String> getAllowedOrigins() {
