@@ -218,9 +218,10 @@ class DefaultDataPermissionHandlerTest {
         DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
             new TestUserDataProvider(true, DEPT_USER_DATA));
 
+        String statementId = ConflictingChildMapper.class.getName() + ".selectAll";
+
         assertThrows(DataPermissionException.class,
-            () -> handler.getSqlSegment(null,
-                ConflictingChildMapper.class.getName() + ".selectAll"));
+            () -> handler.getSqlSegment(null, statementId));
     }
 
     @Test
@@ -295,16 +296,18 @@ class DefaultDataPermissionHandlerTest {
         Set<RoleData> allFirst = new LinkedHashSet<>();
         allFirst.add(new RoleData(100L, DataScope.ALL));
         allFirst.add(new RoleData(101L, null));
-        assertThrows(DataPermissionException.class, () -> new DefaultDataPermissionHandler(
-            new TestUserDataProvider(true, new UserData(1L, 10L, allFirst)))
-            .getSqlSegment(null, ANNOTATED_STATEMENT));
+        DefaultDataPermissionHandler allFirstHandler = new DefaultDataPermissionHandler(
+            new TestUserDataProvider(true, new UserData(1L, 10L, allFirst)));
+        assertThrows(DataPermissionException.class,
+            () -> allFirstHandler.getSqlSegment(null, ANNOTATED_STATEMENT));
 
         Set<RoleData> invalidFirst = new LinkedHashSet<>();
         invalidFirst.add(new RoleData(101L, null));
         invalidFirst.add(new RoleData(100L, DataScope.ALL));
-        assertThrows(DataPermissionException.class, () -> new DefaultDataPermissionHandler(
-            new TestUserDataProvider(true, new UserData(1L, 10L, invalidFirst)))
-            .getSqlSegment(null, ANNOTATED_STATEMENT));
+        DefaultDataPermissionHandler invalidFirstHandler = new DefaultDataPermissionHandler(
+            new TestUserDataProvider(true, new UserData(1L, 10L, invalidFirst)));
+        assertThrows(DataPermissionException.class,
+            () -> invalidFirstHandler.getSqlSegment(null, ANNOTATED_STATEMENT));
     }
 
     @Test
@@ -334,9 +337,10 @@ class DefaultDataPermissionHandlerTest {
         DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
             new TestUserDataProvider(true, DEPT_USER_DATA));
 
+        String statementId = ConflictingOverloadMapper.class.getName() + ".selectList";
+
         assertThrows(DataPermissionException.class,
-            () -> handler
-                .isFilterRequired(ConflictingOverloadMapper.class.getName() + ".selectList"));
+            () -> handler.isFilterRequired(statementId));
     }
 
     private static void assertInvalidUserData(UserData userData) {

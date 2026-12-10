@@ -109,11 +109,10 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
                 throw conflictingAnnotations(mappedStatementId, resolution.conflictReason());
             }
             return buildDataScopeFilter(resolution.annotation(), where);
-        } catch (DataPermissionException e) {
-            LOGGER.error("Data permission handler build data scope filter occurred an error: {}.",
-                e.getMessage(), e);
-            throw e;
         } catch (Exception e) {
+            if (e instanceof DataPermissionException dataPermissionException) {
+                throw dataPermissionException;
+            }
             LOGGER.error("Data permission handler build data scope filter occurred an error: {}.",
                 e.getMessage(), e);
             throw new DataPermissionException(
@@ -193,51 +192,74 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
      * @return 解析结果
      */
     private static MethodResolution resolveMethod(List<Method> methods) {
+        List<String> details = new ArrayList<>();
+        Set<DataPermission> resolvedAnnotations = new LinkedHashSet<>();
+        boolean hasUnannotated = false;
+        boolean conflict = false;
+        for (Map.Entry<String, List<Method>> entry : groupBySignature(methods).entrySet()) {
+            SignatureResolution resolution = resolveSignature(entry.getKey(), entry.getValue());
+            details.add(resolution.detail());
+            conflict = conflict || resolution.conflict();
+            hasUnannotated = hasUnannotated || resolution.unannotated();
+            resolvedAnnotations.addAll(resolution.declaredAnnotations());
+        }
+        if (conflict || resolvedAnnotations.size() > 1
+            || (hasUnannotated && !resolvedAnnotations.isEmpty())) {
+            return MethodResolution.conflict(details.toString());
+        }
+        return resolvedAnnotations.isEmpty()
+            ? MethodResolution.unannotated()
+            : MethodResolution.annotated(resolvedAnnotations.iterator().next());
+    }
+
+    /**
+     * 按签名分组，保证解析顺序与反射返回顺序无关
+     *
+     * @param methods 同一方法名的候选声明
+     * @return 以签名排序的声明分组
+     */
+    private static Map<String, List<Method>> groupBySignature(List<Method> methods) {
         Map<String, List<Method>> declarationsBySignature = new LinkedHashMap<>();
         methods.stream()
             .sorted(Comparator.comparing(DefaultDataPermissionHandler::signature))
             .forEach(method -> declarationsBySignature
                 .computeIfAbsent(signature(method), key -> new ArrayList<>())
                 .add(method));
-        Set<DataPermission> annotations = new LinkedHashSet<>();
-        boolean hasUnannotated = false;
-        boolean conflict = false;
-        List<String> details = new ArrayList<>();
-        for (Map.Entry<String, List<Method>> entry : declarationsBySignature.entrySet()) {
-            Set<DataPermission> groupAnnotations = new LinkedHashSet<>();
-            for (Method method : entry.getValue()) {
-                DataPermission annotation = method.getAnnotation(DataPermission.class);
-                if (annotation != null) {
-                    groupAnnotations.add(annotation);
-                }
+        return declarationsBySignature;
+    }
+
+    /**
+     * 解析同一签名下的声明：以最具体的声明为准，全部声明注解不一致视为冲突
+     *
+     * @param signature 方法签名
+     * @param methods   同一签名的候选声明
+     * @return 签名解析结果
+     */
+    private static SignatureResolution resolveSignature(String signature, List<Method> methods) {
+        Set<DataPermission> groupAnnotations = new LinkedHashSet<>();
+        for (Method method : methods) {
+            DataPermission annotation = method.getAnnotation(DataPermission.class);
+            if (annotation != null) {
+                groupAnnotations.add(annotation);
             }
-            if (groupAnnotations.size() > 1) {
-                conflict = true;
-            }
-            Set<DataPermission> declared = new LinkedHashSet<>();
-            boolean unannotatedDeclaration = false;
-            for (Method method : mostSpecific(entry.getValue())) {
-                DataPermission annotation = method.getAnnotation(DataPermission.class);
-                if (annotation == null) {
-                    unannotatedDeclaration = true;
-                } else {
-                    declared.add(annotation);
-                }
-            }
-            details.add(entry.getKey() + "=" + describe(groupAnnotations, unannotatedDeclaration));
-            if (declared.size() > 1 || (unannotatedDeclaration && !declared.isEmpty())) {
-                conflict = true;
-            } else if (declared.isEmpty()) {
-                hasUnannotated = true;
+        }
+        Set<DataPermission> declaredAnnotations = new LinkedHashSet<>();
+        boolean unannotatedDeclaration = false;
+        for (Method method : mostSpecific(methods)) {
+            DataPermission annotation = method.getAnnotation(DataPermission.class);
+            if (annotation == null) {
+                unannotatedDeclaration = true;
             } else {
-                annotations.addAll(declared);
+                declaredAnnotations.add(annotation);
             }
         }
-        if (conflict || annotations.size() > 1 || (hasUnannotated && !annotations.isEmpty())) {
-            return MethodResolution.conflict(details.toString());
-        }
-        return annotations.isEmpty() ? MethodResolution.unannotated() : MethodResolution
-            .annotated(annotations.iterator().next());
+        boolean conflict = groupAnnotations.size() > 1 || declaredAnnotations.size() > 1
+            || (unannotatedDeclaration && !declaredAnnotations.isEmpty());
+        String detail = signature + "=" + describe(groupAnnotations, unannotatedDeclaration);
+        return new SignatureResolution(detail,
+            declaredAnnotations,
+            declaredAnnotations.isEmpty(),
+            conflict);
     }
 
     /**
@@ -593,6 +615,20 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
             + ". MyBatis statement IDs only contain the mapper class and method name, so overloads "
             + "and overrides cannot define different data permission rules; keep them identical or "
             + "rename the methods");
+    }
+
+    /**
+     * 同一方法签名的注解解析结果
+     *
+     * @param detail              签名解析描述，用于冲突诊断
+     * @param declaredAnnotations 最具体声明携带的注解
+     * @param unannotated         最具体声明未携带注解
+     * @param conflict            签名内存在不一致声明
+     */
+    private record SignatureResolution(String detail,
+        Set<DataPermission> declaredAnnotations,
+        boolean unannotated,
+        boolean conflict) {
     }
 
     /**

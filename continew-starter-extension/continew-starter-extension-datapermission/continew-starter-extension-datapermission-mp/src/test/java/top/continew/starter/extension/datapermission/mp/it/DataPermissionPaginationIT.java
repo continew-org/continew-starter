@@ -31,7 +31,6 @@ import top.continew.starter.extension.datapermission.enums.DataScope;
 import top.continew.starter.extension.datapermission.exception.DataPermissionException;
 import top.continew.starter.extension.datapermission.model.RoleData;
 import top.continew.starter.extension.datapermission.model.UserData;
-import top.continew.starter.extension.datapermission.mp.it.MySqlSupport.QueryRecord;
 import top.continew.starter.extension.datapermission.mp.it.entity.ItDpUser;
 import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpIgnoredUserMapper;
 import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpUserMapper;
