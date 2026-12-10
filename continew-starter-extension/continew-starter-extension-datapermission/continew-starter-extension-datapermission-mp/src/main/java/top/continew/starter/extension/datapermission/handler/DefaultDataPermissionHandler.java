@@ -35,6 +35,14 @@ import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.select.ParenthesedSelect;
 import net.sf.jsqlparser.statement.select.PlainSelect;
 import net.sf.jsqlparser.statement.select.SelectItem;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.DeleteProvider;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.InsertProvider;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.SelectProvider;
+import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.annotations.UpdateProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import top.continew.starter.core.constant.StringConstants;
@@ -49,7 +57,15 @@ import top.continew.starter.extension.datapermission.model.UserData;
 import top.continew.starter.extension.datapermission.provider.DataPermissionUserDataProvider;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -70,7 +86,7 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
     /**
      * Mapper类中所有方法数据权限注解缓存
      */
-    private final Map<String, Map<String, DataPermission>> annotationCache =
+    private final Map<String, Map<String, MethodResolution>> annotationCache =
         new ConcurrentHashMap<>();
 
     public DefaultDataPermissionHandler(
@@ -81,11 +97,22 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
     @Override
     public Expression getSqlSegment(Expression where, String mappedStatementId) {
         try {
-            DataPermission dataPermission = findDataPermissionAnnotation(mappedStatementId);
-            if (dataPermission != null && dataPermissionUserDataProvider.isFilter()) {
-                return buildDataScopeFilter(dataPermission, where);
+            MethodResolution resolution = findDataPermissionAnnotation(mappedStatementId);
+            if (resolution == null || (resolution.annotation() == null
+                && resolution.conflictReason() == null)) {
+                return where;
             }
-            return where;
+            if (!dataPermissionUserDataProvider.isFilter()) {
+                return where;
+            }
+            if (resolution.conflictReason() != null) {
+                throw conflictingAnnotations(mappedStatementId, resolution.conflictReason());
+            }
+            return buildDataScopeFilter(resolution.annotation(), where);
+        } catch (DataPermissionException e) {
+            LOGGER.error("Data permission handler build data scope filter occurred an error: {}.",
+                e.getMessage(), e);
+            throw e;
         } catch (Exception e) {
             LOGGER.error("Data permission handler build data scope filter occurred an error: {}.",
                 e.getMessage(), e);
@@ -95,51 +122,242 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
     }
 
     /**
+     * 判断指定 Mapper 方法在当前上下文是否需要进行数据权限过滤
+     *
+     * @param mappedStatementId Mapper 方法 ID
+     * @return true：需要过滤；false：无需过滤
+     */
+    boolean isFilterRequired(String mappedStatementId) {
+        MethodResolution resolution = findDataPermissionAnnotation(mappedStatementId);
+        if (resolution == null || (resolution.annotation() == null
+            && resolution.conflictReason() == null)) {
+            return false;
+        }
+        if (!dataPermissionUserDataProvider.isFilter()) {
+            return false;
+        }
+        if (resolution.conflictReason() != null) {
+            throw conflictingAnnotations(mappedStatementId, resolution.conflictReason());
+        }
+        return true;
+    }
+
+    /**
      * 查找数据权限注解
      *
      * @param mappedStatementId Mapper 方法 ID
-     * @return 数据权限注解
+     * @return 方法解析结果，Mapper 中不存在同名方法时返回 null
      */
-    private DataPermission findDataPermissionAnnotation(String mappedStatementId) {
+    private MethodResolution findDataPermissionAnnotation(String mappedStatementId) {
+        int lastDotIndex = mappedStatementId.lastIndexOf(StringConstants.DOT);
+        if (lastDotIndex == -1) {
+            return null;
+        }
+
+        String className = mappedStatementId.substring(0, lastDotIndex);
+        String methodName = mappedStatementId.substring(lastDotIndex + 1);
+        Map<String, MethodResolution> methodResolutions = annotationCache
+            .computeIfAbsent(className, this::resolveMapperMethods);
+        return methodResolutions.get(methodName);
+    }
+
+    /**
+     * 解析 Mapper 全部方法的注解，结果按方法名索引
+     *
+     * @param className Mapper 类名
+     * @return 以方法名为键的解析结果
+     */
+    private Map<String, MethodResolution> resolveMapperMethods(String className) {
+        Class<?> mapperClass;
         try {
-            int lastDotIndex = mappedStatementId.lastIndexOf(StringConstants.DOT);
-            if (lastDotIndex == -1) {
-                return null;
-            }
+            mapperClass = Class.forName(className);
+        } catch (ClassNotFoundException e) {
+            throw DataPermissionException.methodNotFound(className);
+        }
+        Map<String, List<Method>> methodsByName = new HashMap<>();
+        this.collectMapperMethods(mapperClass, methodsByName, new LinkedHashSet<>());
+        Map<String, MethodResolution> result = new HashMap<>();
+        methodsByName
+            .forEach((methodName, methods) -> result.put(methodName, resolveMethod(methods)));
+        return Map.copyOf(result);
+    }
 
-            String className = mappedStatementId.substring(0, lastDotIndex);
-            String methodName = mappedStatementId.substring(lastDotIndex + 1);
-
-            // 先根据类名从缓存获取，如果methodAnnotations不为空，则说明该类中的所有方法都已缓存， 只是值为null。
-            Map<String, DataPermission> methodAnnotations = annotationCache.get(className);
-            if (methodAnnotations != null) {
-                // methodName 可能是 ** 或者 **_COUNT
-                return methodAnnotations.getOrDefault(methodName, methodAnnotations
-                    .get(methodName + DataPermissionConstants.COUNT_METHOD_SUFFIX));
-            }
-
-            // 缓存未命中，执行反射操作
-            Class<?> clazz = Class.forName(className);
-            Method[] methods = clazz.getMethods();
-
-            // 创建新的缓存映射
-            Map<String, DataPermission> newMethodAnnotations = new ConcurrentHashMap<>();
-
-            // 缓存所有带@DataPermission注解的方法
-            for (Method method : methods) {
-                String name = method.getName();
+    /**
+     * 解析同名方法的注解
+     *
+     * <p>statement ID 无法区分重载与签名，不同参数签名必须解析出相同注解，带注解与未带注解
+     * 混用视为冲突。同一签名以最具体的声明为准：覆盖方法未重复注解时按未保护处理，与
+     * MyBatis 实际调用的方法声明一致。</p>
+     *
+     * @param methods 同一方法名的候选声明
+     * @return 解析结果
+     */
+    private static MethodResolution resolveMethod(List<Method> methods) {
+        Map<String, List<Method>> declarationsBySignature = new LinkedHashMap<>();
+        methods.stream()
+            .sorted(Comparator.comparing(DefaultDataPermissionHandler::signature))
+            .forEach(method -> declarationsBySignature
+                .computeIfAbsent(signature(method), key -> new ArrayList<>())
+                .add(method));
+        Set<DataPermission> annotations = new LinkedHashSet<>();
+        boolean hasUnannotated = false;
+        boolean conflict = false;
+        List<String> details = new ArrayList<>();
+        for (Map.Entry<String, List<Method>> entry : declarationsBySignature.entrySet()) {
+            Set<DataPermission> groupAnnotations = new LinkedHashSet<>();
+            for (Method method : entry.getValue()) {
                 DataPermission annotation = method.getAnnotation(DataPermission.class);
                 if (annotation != null) {
-                    newMethodAnnotations.put(name, annotation);
+                    groupAnnotations.add(annotation);
                 }
             }
-            // 存入缓存
-            annotationCache.put(className, newMethodAnnotations);
-
-            return newMethodAnnotations.get(methodName);
-        } catch (ClassNotFoundException e) {
-            throw DataPermissionException.methodNotFound(mappedStatementId);
+            if (groupAnnotations.size() > 1) {
+                conflict = true;
+            }
+            Set<DataPermission> declared = new LinkedHashSet<>();
+            boolean unannotatedDeclaration = false;
+            for (Method method : mostSpecific(entry.getValue())) {
+                DataPermission annotation = method.getAnnotation(DataPermission.class);
+                if (annotation == null) {
+                    unannotatedDeclaration = true;
+                } else {
+                    declared.add(annotation);
+                }
+            }
+            details.add(entry.getKey() + "=" + describe(groupAnnotations, unannotatedDeclaration));
+            if (declared.size() > 1 || (unannotatedDeclaration && !declared.isEmpty())) {
+                conflict = true;
+            } else if (declared.isEmpty()) {
+                hasUnannotated = true;
+            } else {
+                annotations.addAll(declared);
+            }
         }
+        if (conflict || annotations.size() > 1 || (hasUnannotated && !annotations.isEmpty())) {
+            return MethodResolution.conflict(details.toString());
+        }
+        return annotations.isEmpty() ? MethodResolution.unannotated() : MethodResolution
+            .annotated(annotations.iterator().next());
+    }
+
+    /**
+     * 收集可被 MyBatis 映射为 statement 的方法声明
+     *
+     * @param type    当前类型
+     * @param target  方法名与候选声明的映射
+     * @param visited 已处理的类型
+     */
+    private void collectMapperMethods(Class<?> type,
+        Map<String, List<Method>> target,
+        Set<Class<?>> visited) {
+        if (type == null || type == Object.class || !visited.add(type)) {
+            return;
+        }
+        for (Method method : type.getDeclaredMethods()) {
+            if (isMapperMethod(method)) {
+                target.computeIfAbsent(method.getName(), name -> new ArrayList<>()).add(method);
+            }
+        }
+        this.collectMapperMethods(type.getSuperclass(), target, visited);
+        for (Class<?> interfaceType : type.getInterfaces()) {
+            this.collectMapperMethods(interfaceType, target, visited);
+        }
+    }
+
+    /**
+     * 判断方法是否可能被 MyBatis 映射：默认方法、桥接方法、合成方法及私有方法不会生成
+     * statement。
+     *
+     * <p>public static 方法会在携带 MyBatis statement 注解（如 {@code @Select}）时由注解构建器
+     * 注册为 statement，因此参与解析；未携带 statement 注解的静态方法仅为接口辅助方法。</p>
+     *
+     * @param method 方法声明
+     * @return true：参与映射；false：忽略
+     */
+    private static boolean isMapperMethod(Method method) {
+        int modifiers = method.getModifiers();
+        if (!Modifier.isPublic(modifiers) || method.isDefault() || method.isBridge()
+            || method.isSynthetic()) {
+            return false;
+        }
+        return !Modifier.isStatic(modifiers) || hasStatementAnnotation(method);
+    }
+
+    /**
+     * 判断方法是否声明了 MyBatis statement 注解
+     *
+     * @param method 方法声明
+     * @return true：注解构建器会为其注册 statement
+     */
+    private static boolean hasStatementAnnotation(Method method) {
+        return method.isAnnotationPresent(Select.class)
+            || method.isAnnotationPresent(Update.class)
+            || method.isAnnotationPresent(Insert.class)
+            || method.isAnnotationPresent(Delete.class)
+            || method.isAnnotationPresent(SelectProvider.class)
+            || method.isAnnotationPresent(UpdateProvider.class)
+            || method.isAnnotationPresent(InsertProvider.class)
+            || method.isAnnotationPresent(DeleteProvider.class);
+    }
+
+    /**
+     * 保留同一签名中最具体的声明，关联接口的重复声明全部保留。
+     *
+     * @param methods 同一签名的声明
+     * @return 最具体的声明
+     */
+    private static List<Method> mostSpecific(List<Method> methods) {
+        return methods.stream()
+            .filter(method -> methods.stream()
+                .noneMatch(other -> other != method
+                    && method.getDeclaringClass() != other.getDeclaringClass()
+                    && method.getDeclaringClass().isAssignableFrom(other.getDeclaringClass())))
+            .toList();
+    }
+
+    /**
+     * 生成方法签名描述
+     *
+     * @param method 方法声明
+     * @return 方法名与参数类型
+     */
+    private static String signature(Method method) {
+        return method.getName() + Arrays.toString(method.getParameterTypes());
+    }
+
+    /**
+     * 描述声明解析结果，用于冲突诊断
+     *
+     * @param annotations   注解集合
+     * @param unannotated   是否存在未注解声明
+     * @return 解析结果描述
+     */
+    private static String describe(Set<DataPermission> annotations, boolean unannotated) {
+        if (annotations.isEmpty()) {
+            return "unannotated";
+        }
+        String described = String
+            .join(", ", annotations.stream().map(DefaultDataPermissionHandler::describe).sorted()
+                .toList());
+        return unannotated ? described + ", unannotated" : described;
+    }
+
+    /**
+     * 描述数据权限注解配置，用于冲突诊断
+     *
+     * @param annotation 数据权限注解
+     * @return 注解配置描述
+     */
+    private static String describe(DataPermission annotation) {
+        return ("@DataPermission(tableAlias=\"%s\", id=\"%s\", deptId=\"%s\", userId=\"%s\", "
+            + "roleId=\"%s\", deptTableAlias=\"%s\", roleDeptTableAlias=\"%s\")")
+            .formatted(annotation.tableAlias(),
+                annotation.id(),
+                annotation.deptId(),
+                annotation.userId(),
+                annotation.roleId(),
+                annotation.deptTableAlias(),
+                annotation.roleDeptTableAlias());
     }
 
     /**
@@ -151,19 +369,23 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
      */
     private Expression buildDataScopeFilter(DataPermission dataPermission, Expression where) {
         UserData userData = dataPermissionUserDataProvider.getUserData();
-        if (userData == null || !userData.isValid()) {
-            throw DataPermissionException.invalidUserData("User data is null or invalid");
+        if (userData == null) {
+            throw DataPermissionException.invalidUserData("User data is null");
+        }
+        if (!userData.isValid()) {
+            throw DataPermissionException.invalidUserData(
+                "User data requires a non-null userId, a non-null deptId and at least one role");
+        }
+
+        List<RoleData> roles = this.validateRoles(userData.getRoles());
+        // ALL 不构造过滤条件，但查询仍受租户插件约束
+        if (roles.stream().anyMatch(role -> DataScope.ALL.equals(role.getDataScope()))) {
+            return where;
         }
 
         Expression expression = null;
-        Set<RoleData> roles = userData.getRoles();
-
         for (RoleData roleData : roles) {
             DataScope dataScope = roleData.getDataScope();
-            if (DataScope.ALL.equals(dataScope)) {
-                return where;
-            }
-
             expression = switch (dataScope) {
                 case DEPT_AND_CHILD ->
                     buildDeptAndChildExpression(dataPermission, userData, expression);
@@ -176,6 +398,34 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
 
         return where != null ? new AndExpression(where, new ParenthesedExpressionList<>(expression))
             : expression;
+    }
+
+    /**
+     * 校验并整理角色数据
+     *
+     * <p>所有非法角色都在构造条件前统一拒绝，避免 ALL 角色与非法角色的遍历顺序影响最终结果。</p>
+     *
+     * @param roles 角色数据集合
+     * @return 已校验的角色列表
+     */
+    private List<RoleData> validateRoles(Set<RoleData> roles) {
+        List<RoleData> validatedRoles = new ArrayList<>(roles.size());
+        for (RoleData roleData : roles) {
+            if (roleData == null) {
+                throw DataPermissionException.invalidUserData("Role data is null");
+            }
+            DataScope dataScope = roleData.getDataScope();
+            if (dataScope == null) {
+                throw DataPermissionException.invalidUserData(
+                    "Role " + roleData.getRoleId() + " has no data scope");
+            }
+            if (DataScope.CUSTOM.equals(dataScope) && roleData.getRoleId() == null) {
+                throw DataPermissionException.invalidUserData(
+                    "CUSTOM data scope requires a non-null role id");
+            }
+            validatedRoles.add(roleData);
+        }
+        return validatedRoles;
     }
 
     /**
@@ -327,5 +577,59 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
             return new Column("%s.%s".formatted(tableAlias, columnName));
         }
         return new Column(columnName);
+    }
+
+    /**
+     * 构造注解冲突异常
+     *
+     * @param mappedStatementId Mapper 方法 ID
+     * @param detail            冲突声明描述
+     * @return 数据权限异常
+     */
+    private static DataPermissionException conflictingAnnotations(String mappedStatementId,
+        String detail) {
+        return new DataPermissionException("Conflicting @DataPermission for '" + mappedStatementId
+            + "': " + detail
+            + ". MyBatis statement IDs only contain the mapper class and method name, so overloads "
+            + "and overrides cannot define different data permission rules; keep them identical or "
+            + "rename the methods");
+    }
+
+    /**
+     * Mapper 方法数据权限解析结果
+     *
+     * @param annotation     解析出的注解，未注解或冲突时为 null
+     * @param conflictReason 冲突诊断，非冲突时为 null
+     */
+    private record MethodResolution(DataPermission annotation, String conflictReason) {
+
+        /**
+         * 注解一致的解析结果
+         *
+         * @param annotation 数据权限注解
+         * @return 解析结果
+         */
+        static MethodResolution annotated(DataPermission annotation) {
+            return new MethodResolution(annotation, null);
+        }
+
+        /**
+         * 未声明数据权限注解的解析结果
+         *
+         * @return 解析结果
+         */
+        static MethodResolution unannotated() {
+            return new MethodResolution(null, null);
+        }
+
+        /**
+         * 注解冲突的解析结果
+         *
+         * @param conflictReason 冲突诊断
+         * @return 解析结果
+         */
+        static MethodResolution conflict(String conflictReason) {
+            return new MethodResolution(null, conflictReason);
+        }
     }
 }
