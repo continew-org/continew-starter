@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import top.continew.starter.extension.datapermission.handler.DefaultDataPermissionInterceptor;
 import top.continew.starter.extension.datapermission.provider.DataPermissionUserDataProvider;
 import top.continew.starter.test.support.AutoConfigurationImportsAssert;
 
@@ -61,6 +62,8 @@ class DataPermissionAutoConfigurationContractTest {
     void shouldRegisterBeansByDefault() {
         this.contextRunner.run(context -> {
             assertThat(context).hasSingleBean(DataPermissionInterceptor.class);
+            assertThat(context.getBean(DataPermissionInterceptor.class))
+                .isInstanceOf(DefaultDataPermissionInterceptor.class);
             assertThat(context).hasSingleBean(DataPermissionHandler.class);
         });
     }
@@ -86,8 +89,11 @@ class DataPermissionAutoConfigurationContractTest {
     void shouldKeepUserDataPermissionHandlerWhenPresent() {
         DataPermissionHandler userHandler = mock(DataPermissionHandler.class);
         this.contextRunner.withBean(DataPermissionHandler.class, () -> userHandler)
-            .run(context -> assertThat(context.getBean(DataPermissionHandler.class))
-                .isSameAs(userHandler));
+            .run(context -> {
+                assertThat(context.getBean(DataPermissionHandler.class)).isSameAs(userHandler);
+                assertThat(context.getBean(DataPermissionInterceptor.class))
+                    .isInstanceOf(DefaultDataPermissionInterceptor.class);
+            });
     }
 
     /**

@@ -17,14 +17,30 @@
 package top.continew.starter.extension.datapermission.mp.it;
 
 import cn.hutool.extra.spring.SpringUtil;
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import com.mysql.cj.jdbc.Driver;
+import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.expression.LongValue;
+import org.apache.ibatis.cache.CacheKey;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.executor.Executor;
 import org.apache.ibatis.logging.nologging.NoLoggingImpl;
+import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.BeforeAll;
@@ -38,6 +54,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import top.continew.starter.extension.datapermission.autoconfigure.DataPermissionAutoConfiguration;
 import top.continew.starter.extension.datapermission.model.UserData;
+import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpIgnoredUserMapper;
 import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpUserMapper;
 import top.continew.starter.extension.datapermission.provider.DataPermissionUserDataProvider;
 import top.continew.starter.test.support.ContainerImages;
@@ -48,6 +65,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,6 +95,7 @@ abstract class MySqlSupport {
           username VARCHAR(64) NOT NULL,
           dept_id BIGINT DEFAULT NULL,
           create_user BIGINT DEFAULT NULL,
+          tenant_id BIGINT NOT NULL DEFAULT 1,
           PRIMARY KEY (id)
         ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
         DROP TABLE IF EXISTS dp_it_dept;
@@ -95,8 +114,11 @@ abstract class MySqlSupport {
 
     private static final MySQLContainer MYSQL =
         new MySQLContainer(DockerImageName.parse(ContainerImages.MYSQL_IMAGE));
+    private static final List<QueryRecord> EXECUTED_QUERIES =
+        Collections.synchronizedList(new ArrayList<>());
     private static volatile DataSource sharedDataSource;
     private static volatile boolean filterEnabled;
+    private static volatile boolean tenantFilterEnabled;
     private static volatile UserData userData;
 
     /**
@@ -124,6 +146,26 @@ abstract class MySqlSupport {
         executeUpdate("DELETE FROM dp_it_dept");
         executeUpdate("DELETE FROM dp_it_role_dept");
         applyUserData(false, null);
+        tenantFilterEnabled = false;
+        EXECUTED_QUERIES.clear();
+    }
+
+    /**
+     * 在标准插件链中追加租户行级隔离插件。
+     */
+    static void enableTenantFilter() {
+        tenantFilterEnabled = true;
+    }
+
+    /**
+     * 获取最近一次上下文执行过的查询语句。
+     *
+     * @return 语句 ID 与 SQL
+     */
+    static List<QueryRecord> executedQueries() {
+        synchronized (EXECUTED_QUERIES) {
+            return new ArrayList<>(EXECUTED_QUERIES);
+        }
     }
 
     /**
@@ -255,19 +297,31 @@ abstract class MySqlSupport {
         }
 
         @Bean
+        RecordingInterceptor recordingInterceptor() {
+            return new RecordingInterceptor();
+        }
+
+        @Bean
         MybatisPlusInterceptor mybatisPlusInterceptor(
             DataPermissionInterceptor dataPermissionInterceptor) {
             MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
             interceptor.addInnerInterceptor(dataPermissionInterceptor);
+            if (tenantFilterEnabled) {
+                interceptor.addInnerInterceptor(new TenantLineInnerInterceptor(
+                    new FixedTenantLineHandler()));
+            }
+            interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.MYSQL));
             return interceptor;
         }
 
         @Bean
         SqlSessionFactory sqlSessionFactory(DataSource dataSource,
-            MybatisPlusInterceptor interceptor) {
+            MybatisPlusInterceptor interceptor,
+            RecordingInterceptor recordingInterceptor) {
             MybatisConfiguration configuration = new MybatisConfiguration();
             configuration
                 .setEnvironment(new Environment("dp-it", new JdbcTransactionFactory(), dataSource));
+            configuration.addInterceptor(recordingInterceptor);
             configuration.addInterceptor(interceptor);
             configuration.setLogImpl(NoLoggingImpl.class);
             return new MybatisSqlSessionFactoryBuilder().build(configuration);
@@ -277,6 +331,12 @@ abstract class MySqlSupport {
         ItDpUserMapper itDpUserMapper(SqlSessionFactory sqlSessionFactory) {
             sqlSessionFactory.getConfiguration().addMapper(ItDpUserMapper.class);
             return sqlSessionFactory.openSession(true).getMapper(ItDpUserMapper.class);
+        }
+
+        @Bean
+        ItDpIgnoredUserMapper itDpIgnoredUserMapper(SqlSessionFactory sqlSessionFactory) {
+            sqlSessionFactory.getConfiguration().addMapper(ItDpIgnoredUserMapper.class);
+            return sqlSessionFactory.openSession(true).getMapper(ItDpIgnoredUserMapper.class);
         }
     }
 
@@ -296,6 +356,53 @@ abstract class MySqlSupport {
         @Override
         public UserData getUserData() {
             return userData;
+        }
+    }
+
+    /**
+     * 固定租户处理器：当前租户为 1，部门与角色部门表不参与租户隔离。
+     */
+    private static final class FixedTenantLineHandler implements TenantLineHandler {
+
+        @Override
+        public Expression getTenantId() {
+            return new LongValue(1L);
+        }
+
+        @Override
+        public boolean ignoreTable(String tableName) {
+            return "dp_it_dept".equalsIgnoreCase(tableName) || "dp_it_role_dept"
+                .equalsIgnoreCase(tableName);
+        }
+    }
+
+    /**
+     * 记录 Executor 实际执行的查询语句。
+     */
+    @Intercepts({
+        @Signature(type = Executor.class, method = "query", args = {MappedStatement.class,
+            Object.class, RowBounds.class, ResultHandler.class, CacheKey.class, BoundSql.class})})
+    static final class RecordingInterceptor implements Interceptor {
+
+        @Override
+        public Object intercept(Invocation invocation) throws Throwable {
+            MappedStatement mappedStatement = (MappedStatement) invocation.getArgs()[0];
+            BoundSql boundSql = (BoundSql) invocation.getArgs()[5];
+            EXECUTED_QUERIES.add(new QueryRecord(mappedStatement.getId(), boundSql));
+            return invocation.proceed();
+        }
+    }
+
+    /**
+     * 已执行的查询语句。
+     *
+     * @param id       statement ID
+     * @param boundSql 执行时的 SQL
+     */
+    record QueryRecord(String id, BoundSql boundSql) {
+
+        String sql() {
+            return boundSql.getSql();
         }
     }
 }

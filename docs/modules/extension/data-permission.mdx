@@ -142,6 +142,66 @@ public interface DataPermissionMapper<T> extends BaseMapper<T> {
 | `deptTableAlias` | 部门表别名 | `sys_dept` |
 | `roleDeptTableAlias` | 角色和部门关联表别名 | `sys_role_dept` |
 
+### 分页与计数
+
+分页插件注册在数据权限插件之后时，查询 SQL 在构造 count 语句前已完成改写，自动 count 会继承相同的数据范围条件。MyBatis Plus 为自动 count 生成的 statement ID 为 `<原 statementId>_mpCount`。
+
+```java
+Page<User> page = new Page<>(1, 10);
+mapper.selectPage(page, queryWrapper);
+// SELECT COUNT(*) AS total ... WHERE dept_id = ? 与列表使用同一数据范围
+```
+
+`IPage.countId` 指向自定义 count 方法时，分页插件直接执行该方法，跳过数据权限拦截链；count 方法本身带 `@DataPermission` 也不会被改写。
+
+在标准装配下，默认拦截器 `DefaultDataPermissionInterceptor` 会在自定义 count 执行前拒绝受保护查询：
+
+- 数据权限拦截器与处理器均未被自定义 Bean 替换，即实际生效的是 `DefaultDataPermissionInterceptor` 与 `DefaultDataPermissionHandler`。
+- 数据权限拦截器位于分页插件之前。
+- 当前语句未被 `@InterceptorIgnore(dataPermission = "true")`（方法级或接口级）或线程级全局忽略豁免。
+
+满足上述条件时，受保护查询设置 `countId` 会在 count 执行前抛出 `DataPermissionException`。
+
+```java
+Page<User> page = new Page<>(1, 10);
+page.setCountId("countUsers"); // 标准装配下，受保护查询使用自定义 count 会失败
+```
+
+替换默认实现时，守卫不介入，自定义 count 的过滤由实现自行负责：
+
+- 自定义 `DataPermissionHandler`：`DefaultDataPermissionInterceptor` 只对 `DefaultDataPermissionHandler` 生效，自定义处理器下不会拒绝受保护查询的自定义 count。
+- 自定义 `DataPermissionInterceptor` 或自行组装 `MybatisPlusInterceptor` 且未注册默认拦截器：不存在守卫，需要自行处理自定义 count。
+- 自定义 count 语句由分页插件直接执行，任何处理器都不会改写它。
+
+迁移方式二选一：
+
+- 移除 `countId`，使用自动 count，总数与列表采用同一数据范围。
+- 设置 `page.setSearchCount(false)`，不再自动统计，另行通过受保护语句查询总数。
+
+无 `@DataPermission` 注解、`isFilter()` 返回 false 或被忽略标记豁免的方法不受此限制，可以继续使用自定义 count。
+
+标准装配由 `continew-starter-data-mp` 的 `MybatisPlusAutoConfiguration` 完成，数据权限与租户插件先于分页插件注册。自行组装 `MybatisPlusInterceptor` 时，请保持数据权限、租户插件位于分页插件之前，否则自动 count 无法继承对应条件。
+
+### 数据权限忽略
+
+`@InterceptorIgnore(dataPermission = "true")` 可声明在 Mapper 方法或接口上，命中后数据权限插件既不拒绝也不改写该语句，自定义 count 同样不受数据范围保护。
+
+```java
+@InterceptorIgnore(dataPermission = "true")
+IPage<User> selectPage(IPage<User> page);
+```
+
+MyBatis Plus 未提供全局忽略的配置键。线程级全局忽略通过 `InterceptorIgnoreHelper.execute(IgnoreStrategy.builder().dataPermission(true).build(), ...)` 或 `InterceptorIgnoreHelper.handle(...)` 设置，作用范围为当前线程。
+
+### 同名重载与接口继承
+
+MyBatis 的 statement ID 由 Mapper 接口全限定名与方法名组成，不包含参数签名，同名重载共用一个 ID。默认处理器按方法名汇总整个接口层级的声明：
+
+- 不同参数签名的注解必须相同，解析结果按签名排序，与反射顺序无关。
+- 同一签名以最具体的声明为准。子接口覆盖父接口方法后未重复注解时，该方法按未保护处理，与 MyBatis 实际调用的声明一致；需要保护时在覆盖方法上重新标注 `@DataPermission`。
+- 启用数据权限过滤时，带注解与未带注解的签名混用、注解值不一致，或关联接口的同签名声明冲突会抛出 `DataPermissionException` 并中断查询。
+- 带 `@Select`、`@Insert`、`@Update`、`@Delete` 等 statement 注解的 public static 方法会被 MyBatis 注解构建器注册为 statement，参与解析；未携带 statement 注解的静态方法、默认方法、私有方法与桥接方法不参与解析。
+
 ### 自定义权限处理器
 
 如果不想使用默认数据权限处理器，但仍想基于 MyBatis Plus 数据权限插件实现数据权限处理，可自行实现 `com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler` 并将 Bean 注入 Spring 容器，组件会自动识别加载（自动配置上的 `@ConditionalOnMissingBean` 保证自定义 Bean 优先，见 `DataPermissionAutoConfiguration.java:65-70`）。
