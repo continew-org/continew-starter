@@ -68,11 +68,13 @@ public class LogFilter extends OncePerRequestFilter {
         RepeatReadRequestWrapper wrappedRequest =
             request instanceof RepeatReadRequestWrapper wrapped
                 ? wrapped
-                : new RepeatReadRequestWrapper(request);
+                : new RepeatReadRequestWrapper(request,
+                    logProperties.getMaxRequestBodyCacheBytes());
         RepeatReadResponseWrapper wrappedResponse =
             response instanceof RepeatReadResponseWrapper wrapped
                 ? wrapped
-                : new RepeatReadResponseWrapper(response);
+                : new RepeatReadResponseWrapper(response,
+                    logProperties.getMaxResponseBodyCacheBytes());
         filterChain.doFilter(wrappedRequest, wrappedResponse);
 
         // 响应内容已在写入时同步推送到原始响应流，这里仅刷新缓冲确保数据（尤其 PrintWriter 缓冲）全部写出
