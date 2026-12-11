@@ -16,6 +16,7 @@
 
 package top.continew.starter.license.manager;
 
+import cn.hutool.core.util.StrUtil;
 import de.schlichtherle.license.CipherParam;
 import de.schlichtherle.license.DefaultCipherParam;
 import de.schlichtherle.license.DefaultLicenseParam;
@@ -40,12 +41,12 @@ import top.continew.starter.license.model.CustomKeyStoreParam;
 import top.continew.starter.license.model.LicenseExtraModel;
 import top.continew.starter.license.util.ServerInfoUtils;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Objects;
 import java.util.prefs.Preferences;
 
 /**
@@ -63,7 +64,7 @@ public class CustomLicenseManager extends LicenseManager {
 
     private final LicenseVerifyProperties properties;
 
-    private CustomLicenseManager(LicenseVerifyProperties properties) {
+    CustomLicenseManager(LicenseVerifyProperties properties) {
         this.properties = properties;
         // 初始化服务信息
         initServerExtraModel();
@@ -71,19 +72,31 @@ public class CustomLicenseManager extends LicenseManager {
         extractZip();
         // 获取配置文件
         ConfigParam configParam = getConfigParam();
+        if (configParam == null || StrUtil.isBlank(configParam.getSubject()) || StrUtil.isBlank(
+            configParam.getPublicAlias()) || StrUtil.isBlank(configParam.getStorePass())) {
+            throw new LicenseException("客户端证书配置缺失或无效");
+        }
         // 安装证书
         Preferences preferences = Preferences.userNodeForPackage(LicenseInstallerBean.class);
         CipherParam cipherParam = new DefaultCipherParam(configParam.getStorePass());
+        String publicKeyStorePath = Paths.get(properties.getStorePath(), "clientLicense",
+            "publicCerts.keystore").toString();
         KeyStoreParam publicKeyStoreParam = new CustomKeyStoreParam(LicenseInstallerBean.class,
-            properties
-                .getStorePath() + File.separator + "clientLicense/publicCerts.keystore",
-            configParam
-                .getPublicAlias(),
-            configParam.getStorePass(), null);
-        LicenseParam licenseParam = new DefaultLicenseParam(configParam
-            .getSubject(), preferences, publicKeyStoreParam, cipherParam);
+            publicKeyStorePath, configParam.getPublicAlias(), configParam.getStorePass(), null);
+        LicenseParam licenseParam = new DefaultLicenseParam(configParam.getSubject(), preferences,
+            publicKeyStoreParam, cipherParam);
 
         super.setLicenseParam(licenseParam);
+    }
+
+    CustomLicenseManager(LicenseParam licenseParam, LicenseExtraModel extraModel) {
+        super(licenseParam);
+        this.properties = null;
+        this.extraModel = extraModel;
+    }
+
+    void setCachedCertificate(GenericCertificate certificate) {
+        super.setCertificate(certificate);
     }
 
     public static CustomLicenseManager getInstance(LicenseVerifyProperties properties) {
@@ -125,12 +138,12 @@ public class CustomLicenseManager extends LicenseManager {
      * @return {@link ConfigParam }
      */
     private ConfigParam getConfigParam() {
-        Path configPath =
-            Paths.get(properties.getStorePath(), "clientLicense", "clientConfig.json");
+        Path configPath = Paths.get(properties.getStorePath(), "clientLicense",
+            "clientConfig.json");
 
         if (!Files.exists(configPath)) {
             LOGGER.warn("配置文件不存在: {}", configPath);
-            return null;
+            throw new LicenseException("客户端证书配置文件不存在: " + configPath);
         }
 
         try (InputStream inputStream = Files.newInputStream(configPath)) {
@@ -138,7 +151,7 @@ public class CustomLicenseManager extends LicenseManager {
             return mapper.readValue(inputStream, ConfigParam.class);
         } catch (IOException | JacksonException e) {
             LOGGER.error("读取配置文件失败: {}", e.getMessage(), e);
-            return null;
+            throw new LicenseException("读取客户端证书配置文件失败", e);
         }
     }
 
@@ -155,16 +168,17 @@ public class CustomLicenseManager extends LicenseManager {
         // 验证自定义参数
         Object o = content.getExtra();
         if (extraModel != null && o instanceof LicenseExtraModel contentExtraModel) {
-            if (!contentExtraModel.getCpuSerial().equals(extraModel.getCpuSerial())) {
-                throw new LicenseException("CPU核数不匹配");
+            if (!Objects.equals(contentExtraModel.getCpuSerial(), extraModel.getCpuSerial())) {
+                throw new LicenseException("CPU序列号不匹配");
             }
-            if (!contentExtraModel.getMainBoardSerial().equals(extraModel.getMainBoardSerial())) {
+            if (!Objects.equals(contentExtraModel.getMainBoardSerial(), extraModel
+                .getMainBoardSerial())) {
                 throw new LicenseException("主板序列号不匹配");
             }
-            if (!contentExtraModel.getIpAddress().equals(extraModel.getIpAddress())) {
+            if (!Objects.equals(contentExtraModel.getIpAddress(), extraModel.getIpAddress())) {
                 throw new LicenseException("IP地址不匹配");
             }
-            if (!contentExtraModel.getMacAddress().equals(extraModel.getMacAddress())) {
+            if (!Objects.equals(contentExtraModel.getMacAddress(), extraModel.getMacAddress())) {
                 throw new LicenseException("MAC地址不匹配");
             }
         } else {
@@ -205,7 +219,9 @@ public class CustomLicenseManager extends LicenseManager {
     protected synchronized LicenseContent verify(LicenseNotary notary) throws Exception {
         GenericCertificate certificate = getCertificate();
         if (certificate != null) {
-            return (LicenseContent) certificate.getContent();
+            LicenseContent content = (LicenseContent) certificate.getContent();
+            this.validate(content);
+            return content;
         }
         byte[] licenseKey = getLicenseKey();
         if (licenseKey == null) {

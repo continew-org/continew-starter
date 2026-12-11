@@ -17,11 +17,17 @@
 package top.continew.starter.license.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+
+import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 /**
  * {@link ExecCmdUtil} 命令执行测试，仅使用无写入、无网络行为的只读命令。
@@ -71,5 +77,61 @@ class ExecCmdUtilTest {
     void shouldCreate3rdSessionTokenWithFixedLengthOnLinux() throws Exception {
         String token = ExecCmdUtil.create3rdSessionToken();
         assertThat(token.trim()).hasSize(168).matches("[A-Za-z0-9]+");
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("execCommand 直接以参数数组执行，不解释 shell 元字符")
+    void shouldNotInterpretShellMetaCharactersInExecCommand() throws Exception {
+        String payload = "safe; echo injected $(id)";
+        String output = ExecCmdUtil.execCommand(List.of("echo", payload));
+        assertThat(output).isEqualTo(payload);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("execCommand 在进程返回非 0 退出码时抛出 IOException")
+    void shouldThrowWhenExecCommandExitsNonZero() {
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand("sh", "-c", "echo fail >&2; exit 2"))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("exitCode=2")
+            .hasMessageContaining("fail");
+    }
+
+    @Test
+    @DisplayName("execCommand 与 exec 在空参数时抛出 IllegalArgumentException")
+    void shouldRejectEmptyCommand() {
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(Collections.emptyList())).isInstanceOf(
+            IllegalArgumentException.class);
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand()).isInstanceOf(
+            IllegalArgumentException.class);
+        assertThatThrownBy(ExecCmdUtil::exec).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("exec 在大量 stderr 输出时不发生管道死锁")
+    void shouldDrainLargeStderrWithoutDeadlock() throws Exception {
+        String output = ExecCmdUtil.exec(
+            "awk 'BEGIN{for(i=0;i<10000;i++) print \"errline\" i > \"/dev/stderr\"; "
+                + "print \"ok\"}'");
+        assertThat(output).startsWith("ok ").contains("errline9999");
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("execCommand 支持通过环境变量传递敏感参数")
+    void shouldPassEnvironmentVariablesInExecCommand() throws Exception {
+        String output = ExecCmdUtil.execCommand(List.of("sh", "-c", "printf '%s' \"$TEST_SECRET\""),
+            Map.of("TEST_SECRET", "s3cr3t;val"));
+        assertThat(output).isEqualTo("s3cr3t;val");
     }
 }

@@ -17,6 +17,7 @@
 package top.continew.starter.license.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -30,8 +31,15 @@ import top.continew.starter.license.model.LicenseExtraModel;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * {@link ServerInfoUtils} 服务器信息采集测试，断言不绑定具体平台与网络环境特征。
@@ -147,15 +155,19 @@ class ServerInfoUtilsTest {
     }
 
     @Test
-    @DisplayName("getCpuSerial 采集失败时返回空串而非 null")
+    @DisplayName("getCpuSerial 采集失败时返回空串而非 null 或 stderr 报错")
     void shouldReturnNonNullCpuSerial() {
-        assertThat(ServerInfoUtils.getCpuSerial()).isNotNull();
+        String serial = ServerInfoUtils.getCpuSerial();
+        assertThat(serial).isNotNull().doesNotContain("not found").doesNotContain(
+            "Permission denied");
     }
 
     @Test
-    @DisplayName("getMainBoardSerial 采集失败时返回空串而非 null")
+    @DisplayName("getMainBoardSerial 采集失败时返回空串而非 null 或 stderr 报错")
     void shouldReturnNonNullMainBoardSerial() {
-        assertThat(ServerInfoUtils.getMainBoardSerial()).isNotNull();
+        String serial = ServerInfoUtils.getMainBoardSerial();
+        assertThat(serial).isNotNull().doesNotContain("not found").doesNotContain(
+            "Permission denied");
     }
 
     @Test
@@ -171,7 +183,7 @@ class ServerInfoUtilsTest {
     }
 
     @Test
-    @DisplayName("getServerInfos 二次调用命中静态缓存，各校验信息集合为同一引用")
+    @DisplayName("getServerInfos 二次调用命中静态缓存，各校验信息集合为同一引用且不可变")
     void shouldReuseCachedServerInfos() {
         LicenseExtraModel first = ServerInfoUtils.getServerInfos();
         LicenseExtraModel second = ServerInfoUtils.getServerInfos();
@@ -180,5 +192,45 @@ class ServerInfoUtilsTest {
         assertThat(second.getMacAddress()).isSameAs(first.getMacAddress());
         assertThat(second.getCpuSerial()).isSameAs(first.getCpuSerial());
         assertThat(second.getMainBoardSerial()).isSameAs(first.getMainBoardSerial());
+        assertThatThrownBy(() -> first.getIpAddress().add("127.0.0.1")).isInstanceOf(
+            UnsupportedOperationException.class);
+    }
+
+    @Test
+    @DisplayName("getServerInfos 冷启动多线程并发调用返回一致的缓存快照")
+    void shouldReturnConsistentSnapshotConcurrently() throws Exception {
+        ServerInfoUtils.clearCache();
+
+        int threads = 8;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Callable<LicenseExtraModel>> tasks = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                tasks.add(() -> {
+                    ready.countDown();
+                    start.await();
+                    return ServerInfoUtils.getServerInfos();
+                });
+            }
+            List<Future<LicenseExtraModel>> futures = new ArrayList<>();
+            for (Callable<LicenseExtraModel> task : tasks) {
+                futures.add(pool.submit(task));
+            }
+            ready.await();
+            start.countDown();
+
+            LicenseExtraModel baseline = futures.get(0).get();
+            for (Future<LicenseExtraModel> future : futures) {
+                LicenseExtraModel current = future.get();
+                assertThat(current.getIpAddress()).isSameAs(baseline.getIpAddress());
+                assertThat(current.getMacAddress()).isSameAs(baseline.getMacAddress());
+                assertThat(current.getCpuSerial()).isSameAs(baseline.getCpuSerial());
+                assertThat(current.getMainBoardSerial()).isSameAs(baseline.getMainBoardSerial());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }
