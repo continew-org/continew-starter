@@ -16,11 +16,13 @@
 
 package top.continew.starter.data.datapermission;
 
-import org.aspectj.lang.annotation.After;
-import org.aspectj.lang.annotation.AfterThrowing;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
-import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.annotation.Pointcut;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 /**
  * 数据权限切面
@@ -31,30 +33,67 @@ import org.aspectj.lang.annotation.Pointcut;
 @Aspect
 public class DataPermissionAspect {
 
-    // ThreadLocal用于存储注解信息
-    private static final ThreadLocal<DataPermission> THREAD_LOCAL = new ThreadLocal<>();
+    // 栈式 ThreadLocal 维护嵌套调用的 @DataPermission 上下文，栈空时立即清理避免线程复用泄漏
+    private static final ThreadLocal<Deque<DataPermission>> THREAD_LOCAL = new ThreadLocal<>();
 
+    /**
+     * 数据权限注解切点
+     *
+     * @param dataPermission 数据权限注解
+     */
     @Pointcut("@annotation(dataPermission)")
     public void dataPermissionPointcut(DataPermission dataPermission) {
     }
 
-    @Before("dataPermissionPointcut(dataPermission)")
-    public void beforeMethod(DataPermission dataPermission) {
-        THREAD_LOCAL.set(dataPermission);
+    /**
+     * 环绕维护嵌套 {@link DataPermission} 上下文栈
+     *
+     * @param joinPoint      连接点
+     * @param dataPermission 数据权限注解
+     * @return 方法返回值
+     * @throws Throwable 目标方法抛出的异常
+     * @since 3.1.0
+     */
+    @Around("dataPermissionPointcut(dataPermission)")
+    public Object aroundMethod(ProceedingJoinPoint joinPoint, DataPermission dataPermission)
+        throws Throwable {
+        push(dataPermission);
+        try {
+            return joinPoint.proceed();
+        } finally {
+            pop();
+        }
     }
 
-    @AfterThrowing(pointcut = "dataPermissionPointcut(dataPermission)")
-    public void afterThrowingMethod(DataPermission dataPermission) {
-        THREAD_LOCAL.remove();
-    }
-
-    @After("dataPermissionPointcut(dataPermission)")
-    public void afterMethod(DataPermission dataPermission) {
-        THREAD_LOCAL.remove();
-    }
-
+    /**
+     * 获取当前线程栈顶的数据权限注解
+     *
+     * @return 当前数据权限注解，未处于注解作用域内时返回 {@code null}
+     * @since 3.1.0
+     */
     public static DataPermission currentDataPermission() {
-        return THREAD_LOCAL.get();
+        Deque<DataPermission> stack = THREAD_LOCAL.get();
+        return stack == null ? null : stack.peekFirst();
+    }
+
+    static void push(DataPermission dataPermission) {
+        Deque<DataPermission> stack = THREAD_LOCAL.get();
+        if (stack == null) {
+            stack = new ArrayDeque<>();
+            THREAD_LOCAL.set(stack);
+        }
+        stack.push(dataPermission);
+    }
+
+    static void pop() {
+        Deque<DataPermission> stack = THREAD_LOCAL.get();
+        if (stack == null) {
+            return;
+        }
+        stack.pollFirst();
+        if (stack.isEmpty()) {
+            THREAD_LOCAL.remove();
+        }
     }
 
 }

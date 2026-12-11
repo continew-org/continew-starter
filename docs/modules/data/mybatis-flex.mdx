@@ -158,15 +158,8 @@ public class DataPermissionFilterImpl implements DataPermissionFilter {
 ```
 
 <Callout type="warn">
-- 开启数据权限（`data-permission.enabled: true`）后，**必须**提供 `DataPermissionFilter` 实现 Bean：自动配置类通过 `@Resource` 注入它并向 `DialectFactory` 注册方言（当前仅注册了 `DbType.MYSQL`），缺失该 Bean 会导致启动失败（`MybatisFlexAutoConfiguration.java:54-63`）。
-- 源码中 `DataPermissionAspect`（负责将方法上的 `@DataPermission` 注解信息传递给方言）未注册为 Spring Bean，需要在使用方项目中自行声明，例如：
-
-```java
-@Bean
-public DataPermissionAspect dataPermissionAspect() {
-    return new DataPermissionAspect();
-}
-```
+- 开启数据权限（`mybatis-flex.extension.data-permission.enabled: true`）后，**必须**提供 `DataPermissionFilter` 实现 Bean，缺失会导致启动失败。方言按 `mybatis-flex.extension.pagination.db-type` 注册（默认 `DbType.MYSQL`，当前仅支持 `DbType.MYSQL` 与 `DbType.POSTGRE_SQL`；其他类型会在启动时直接报错）。
+- `DataPermissionAspect`（负责把方法上的 `@DataPermission` 注解信息传递给方言）已由自动配置注册，无需在业务项目中声明；如需自定义，声明同类型 Bean 即可覆盖默认实现。
 </Callout>
 
 <Callout type="info">

@@ -23,16 +23,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import top.continew.starter.data.datapermission.DataPermissionAspect;
 import top.continew.starter.data.datapermission.DataPermissionFilter;
 import top.continew.starter.test.support.AutoConfigurationImportsAssert;
 
 /**
  * MyBatis Flex 自动配置契约测试。
  *
- * <p>固化装配契约：开关（mybatis-flex.extension.enabled）默认关闭须显式开启、
- * DataPermissionFilter 为字段注入的硬前置（缺失时启动失败而非静默跳过）、代表性配置属性
- * 绑定。DataPermissionFilter 以 Mockito mock 提供，仅验证装配条件；方言注册为全局静态
- * 状态（DialectFactory），不影响容器装配断言。</p>
+ * <p>固化装配契约：开关（mybatis-flex.extension.enabled）默认关闭须显式开启、未启用数据权限
+ * 时无需提供 DataPermissionFilter 即可正常装配、显式启用数据权限且缺少过滤器时快速失败、提供
+ * 过滤器时自动装配 DataPermissionAspect、代表性配置属性绑定。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -64,25 +64,54 @@ class MybatisFlexAutoConfigurationContractTest {
     }
 
     /**
-     * 显式开启且提供前置过滤器后装配：自动配置类注册且开关属性绑定生效。
+     * 显式开启但未启用数据权限且未提供过滤器时应正常装配，不强制要求 DataPermissionFilter。
      */
     @Test
-    void shouldRegisterWhenEnabledWithFilterPresent() {
+    void shouldRegisterWithoutFilterWhenDataPermissionNotEnabled() {
+        this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true")
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).hasSingleBean(MybatisFlexAutoConfiguration.class);
+                assertThat(context).doesNotHaveBean(DataPermissionAspect.class);
+            });
+    }
+
+    /**
+     * 显式开启且提供过滤器后自动装配配置类与数据权限切面。
+     */
+    @Test
+    void shouldRegisterAspectWhenEnabledWithFilterPresent() {
         this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true")
             .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
             .run(context -> {
                 assertThat(context).hasSingleBean(MybatisFlexAutoConfiguration.class);
+                assertThat(context).hasSingleBean(DataPermissionAspect.class);
                 assertThat(context.getBean(MyBatisFlexExtensionProperties.class).isEnabled())
                     .isTrue();
             });
     }
 
     /**
-     * 前置过滤器缺失时应快速失败暴露缺 Bean，而非静默注册一个不可用的配置类。
+     * 显式关闭数据权限时，即使存在 DataPermissionFilter 也不注册切面。
      */
     @Test
-    void shouldFailFastWhenFilterAbsent() {
-        this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true")
+    void shouldSkipAspectWhenDataPermissionDisabledEvenWithFilter() {
+        this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true",
+            "mybatis-flex.extension.data-permission.enabled=false")
+            .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(DataPermissionAspect.class);
+            });
+    }
+
+    /**
+     * 显式启用数据权限但缺少过滤器时应快速失败。
+     */
+    @Test
+    void shouldFailFastWhenDataPermissionEnabledWithoutFilter() {
+        this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true",
+            "mybatis-flex.extension.data-permission.enabled=true")
             .run(context -> {
                 assertThat(context).hasFailed();
                 assertThat(context.getStartupFailure())
@@ -96,13 +125,11 @@ class MybatisFlexAutoConfigurationContractTest {
     @Test
     void shouldBindPaginationProperties() {
         this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true")
-            .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
             .run(context -> assertThat(context.getBean(MyBatisFlexExtensionProperties.class)
                 .getPagination()).isNull());
         this.contextRunner
             .withPropertyValues("mybatis-flex.extension.enabled=true",
                 "mybatis-flex.extension.pagination.max-limit=100")
-            .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
             .run(context -> {
                 MyBatisFlexExtensionProperties properties = context
                     .getBean(MyBatisFlexExtensionProperties.class);
