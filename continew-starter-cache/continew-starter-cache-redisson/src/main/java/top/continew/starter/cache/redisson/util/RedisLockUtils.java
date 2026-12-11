@@ -67,14 +67,20 @@ public class RedisLockUtils implements AutoCloseable {
      * @return RedissonClient实例
      */
     private static RedissonClient getClient() {
-        if (client == null) {
+        RedissonClient current = client;
+        if (current == null || current.isShutdown() || current.isShuttingDown()) {
             synchronized (RedisLockUtils.class) {
-                if (client == null) {
-                    client = SpringUtils.getBean(RedissonClient.class, false);
+                current = client;
+                if (current == null || current.isShutdown() || current.isShuttingDown()) {
+                    current = SpringUtils.getBean(RedissonClient.class, false);
+                    if (current == null) {
+                        throw new IllegalStateException("RedissonClient bean is not available");
+                    }
+                    client = current;
                 }
             }
         }
-        return client;
+        return current;
     }
 
     /**

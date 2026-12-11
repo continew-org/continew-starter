@@ -28,13 +28,13 @@ spring:
       # Redis 部署模式：SINGLE（单机，默认）/ CLUSTER（集群）/ SENTINEL（哨兵）
       mode: SINGLE
       # 缓存键统一前缀（可选）
-      key-prefix: myapp
+      key-prefix: myapp:
 ```
 
 | 配置项 | 说明 | 默认值 |
 |:-------|:-----|:-------|
 | `spring.data.redisson.enabled` | 是否启用 Redisson 自动配置（不配即启用） | `true` |
-| `spring.data.redisson.mode` | 部署模式：`SINGLE` / `CLUSTER` / `SENTINEL` | `SINGLE` |
+| `spring.data.redisson.mode` | 部署模式：`SINGLE` / `CLUSTER` / `SENTINEL`；未配置时沿用 Redisson 官方自动配置依据 `spring.data.redis.cluster` / `sentinel` 推断出的模式，否则为单机；显式配置须与之一致，否则启动失败 | 自动推断 |
 | `spring.data.redisson.key-prefix` | 缓存键统一前缀，通过 `NameMapper` 实现 | 无 |
 | `spring.data.redisson.single-server-config` | Redisson 原生单机配置（`SingleServerConfig`） | 无 |
 | `spring.data.redisson.cluster-servers-config` | Redisson 原生集群配置（`ClusterServersConfig`） | 无 |
