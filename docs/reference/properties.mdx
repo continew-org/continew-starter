@@ -100,7 +100,7 @@ description: ContiNew Starter 各模块配置项一览表：配置前缀、配�
 |:-------|:-----|:-------|:-----|
 | `spring.data.redisson.enabled` | `boolean` | `true` | 是否启用 |
 | `spring.data.redisson.key-prefix` | `String` | — | 缓存键前缀 |
-| `spring.data.redisson.mode` | `Mode` | `SINGLE` | Redis 模式：`SINGLE`（单机）/ `CLUSTER`（集群）/ `SENTINEL`（哨兵） |
+| `spring.data.redisson.mode` | `Mode` | 自动推断 | Redis 模式：`SINGLE`（单机）/ `CLUSTER`（集群）/ `SENTINEL`（哨兵）；未配置时沿用 Redisson 官方自动配置依据 Redis 集群/哨兵配置推断出的模式，否则为单机 |
 | `spring.data.redisson.single-server-config` | `SingleServerConfig` | — | 单机服务配置（Redisson 原生配置对象） |
 | `spring.data.redisson.cluster-servers-config` | `ClusterServersConfig` | — | 集群服务配置（Redisson 原生配置对象） |
 | `spring.data.redisson.sentinel-servers-config` | `SentinelServersConfig` | — | 哨兵服务配置（Redisson 原生配置对象） |
@@ -338,6 +338,8 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `continew-starter.log.enabled` | `boolean` | `true` | 是否启用 |
 | `continew-starter.log.includes` | `Set<Include>` | `REQUEST_HEADERS`, `RESPONSE_HEADERS`, `REQUEST_PARAM`, `RESPONSE_PARAM` | 包含信息 |
 | `continew-starter.log.exclude-patterns` | `List<String>` | `[]` | 放行路由 |
+| `continew-starter.log.max-request-body-cache-bytes` | `int` | `10485760` | 请求体最大缓存字节数；超出后不缓存正文、直接透传，`0` 表示禁用缓存 |
+| `continew-starter.log.max-response-body-cache-bytes` | `int` | `1048576` | 响应体最大缓存字节数；超出后不缓存正文，`0` 表示禁用缓存 |
 | `continew-starter.log.access-log.enabled` | `boolean` | `false` | 是否打印访问日志（不记录请求日志也可单独开启） |
 | `continew-starter.log.access-log.print-request-param` | `boolean` | `false` | 是否打印请求参数（body/query/form） |
 | `continew-starter.log.access-log.long-param-truncate` | `boolean` | `false` | 是否自动截断超长参数值（如 base64、大文本） |

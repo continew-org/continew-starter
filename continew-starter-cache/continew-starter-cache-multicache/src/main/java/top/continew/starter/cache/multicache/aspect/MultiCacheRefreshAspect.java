@@ -22,12 +22,14 @@ import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.interceptor.KeyGenerator;
 import org.springframework.cache.interceptor.SimpleKeyGenerator;
@@ -41,8 +43,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
@@ -89,7 +93,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     /**
      * 刷新执行标记：刷新线程重放方法时不再注册新任务
      */
-    private static final ThreadLocal<Boolean> REFRESHING = ThreadLocal.withInitial(() -> false);
+    private static final ThreadLocal<Boolean> REFRESHING = new ThreadLocal<>();
 
     private final CacheManager cacheManager;
     private final ScheduledExecutorService scheduler;
@@ -99,24 +103,23 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     /**
      * 已注册的刷新任务（方法签名 → (任务键 → 任务)），按方法分组便于按方法限流与淘汰
      */
-    private final Map<String, Map<String, RefreshTask>> refreshTasks = new ConcurrentHashMap<>();
+    private final Map<String, Map<TaskKey, RefreshTask>> refreshTasks = new ConcurrentHashMap<>();
 
     /**
      * 已注册任务总数（与 {@link #refreshTasks} 同步维护，避免每次调用遍历统计）
      */
     private final AtomicInteger taskCount = new AtomicInteger();
+    private volatile boolean destroyed;
     private BeanFactory beanFactory;
 
     public MultiCacheRefreshAspect(CacheManager cacheManager) {
         this(cacheManager, Executors.newScheduledThreadPool(1, new RefreshThreadFactory()),
-            MAX_TASKS,
-            MAX_TASKS_PER_METHOD);
+            MAX_TASKS, MAX_TASKS_PER_METHOD);
     }
 
     MultiCacheRefreshAspect(CacheManager cacheManager, int maxTasks, int maxTasksPerMethod) {
         this(cacheManager, Executors.newScheduledThreadPool(1, new RefreshThreadFactory()),
-            maxTasks,
-            maxTasksPerMethod);
+            maxTasks, maxTasksPerMethod);
     }
 
     /**
@@ -144,7 +147,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     /**
      * 拦截标注 {@link MultiCacheRefresh} 的方法：正常返回后注册刷新任务，刷新线程内不重复注册
      *
-     * @param joinPoint          连接点
+     * @param joinPoint         连接点
      * @param multiCacheRefresh 刷新注解配置
      * @return 目标方法执行结果
      * @throws Throwable 目标方法抛出的异常
@@ -153,14 +156,23 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     public Object around(ProceedingJoinPoint joinPoint, MultiCacheRefresh multiCacheRefresh)
         throws Throwable {
         Object result = joinPoint.proceed();
-        if (!Boolean.TRUE.equals(REFRESHING.get())) {
-            registerRefreshTask(joinPoint, multiCacheRefresh);
+        boolean refreshing = Boolean.TRUE.equals(REFRESHING.get());
+        if (!refreshing) {
+            // 业务线程调用 get() 会创建空槽位，立即 remove 避免线程池复用时驻留 ThreadLocalMap
+            REFRESHING.remove();
+            if (!destroyed) {
+                registerRefreshTask(joinPoint, multiCacheRefresh);
+            }
         }
         return result;
     }
 
     private void registerRefreshTask(ProceedingJoinPoint joinPoint, MultiCacheRefresh annotation) {
-        Method method = ((MethodSignature) joinPoint.getSignature()).getMethod();
+        Method interfaceMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
+        Method method = joinPoint.getTarget() == null
+            ? interfaceMethod
+            : AopUtils.getMostSpecificMethod(interfaceMethod, AopUtils.getTargetClass(joinPoint
+                .getTarget()));
         Cacheable cacheable = AnnotatedElementUtils.findMergedAnnotation(method, Cacheable.class);
         if (cacheable == null) {
             LOGGER.warn("[ContiNew Starter] - @MultiCacheRefresh requires @Cacheable on the same "
@@ -178,13 +190,27 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
                 + "is not registered: {}", method);
             return;
         }
+        Class<?> ownerClass = joinPoint.getTarget() != null
+            ? AopUtils.getTargetClass(joinPoint.getTarget())
+            : method.getDeclaringClass();
+        CacheConfig cacheConfig = AnnotatedElementUtils.findMergedAnnotation(ownerClass,
+            CacheConfig.class);
         String[] cacheNames = cacheable.cacheNames().length > 0
             ? cacheable.cacheNames()
             : cacheable.value();
+        if (cacheNames.length == 0) {
+            cacheNames = cacheConfig != null ? cacheConfig.cacheNames() : new String[0];
+        }
+        if (cacheNames.length == 0) {
+            LOGGER.warn("[ContiNew Starter] - @Cacheable has no cache names, refresh task is "
+                + "not registered: {}", method);
+            return;
+        }
         String methodKey = joinPoint.getSignature().toLongString();
-        Object[] args = joinPoint.getArgs();
-        String taskKey = methodKey + "#" + Arrays.deepHashCode(args);
-        Map<String, RefreshTask> existingTasks = refreshTasks.get(methodKey);
+        Object[] rawArgs = joinPoint.getArgs();
+        Object[] args = rawArgs == null ? new Object[0] : rawArgs.clone();
+        TaskKey taskKey = new TaskKey(methodKey, args);
+        Map<TaskKey, RefreshTask> existingTasks = refreshTasks.get(methodKey);
         if (existingTasks != null) {
             RefreshTask registered = existingTasks.get(taskKey);
             if (registered != null) {
@@ -193,7 +219,9 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
                 return;
             }
         }
-        Object cacheKey = resolveKeyGenerator(cacheable.keyGenerator())
+        Object cacheKey = resolveKeyGenerator(StringUtils.hasText(cacheable.keyGenerator())
+            ? cacheable.keyGenerator()
+            : (cacheConfig != null ? cacheConfig.keyGenerator() : ""))
             .generate(joinPoint.getTarget(), method, args);
         Object proxy = joinPoint.getThis();
         // 代理对象上反射查找目标方法：多切面场景（如 @Transactional + @Cacheable + @MultiCacheRefresh）
@@ -210,8 +238,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         RefreshTask task = new RefreshTask(methodKey, taskKey, replayTarget, cacheNames, cacheKey,
             period, Math.max(annotation.timeUnit().toMillis(annotation.retryAfterFailure()), 1L));
         synchronized (this) {
+            if (destroyed) {
+                return;
+            }
             // 任务组在确认注册成功后才创建，JDK 动态代理等提前返回的路径不留空分组
-            Map<String, RefreshTask> methodTasks =
+            Map<TaskKey, RefreshTask> methodTasks =
                 refreshTasks.computeIfAbsent(methodKey, key -> new ConcurrentHashMap<>());
             if (methodTasks.get(taskKey) != null) {
                 return;
@@ -237,7 +268,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      *
      * @param methodTasks 该方法的任务表
      */
-    private void evictLeastRecentlyUsed(Map<String, RefreshTask> methodTasks) {
+    private void evictLeastRecentlyUsed(Map<TaskKey, RefreshTask> methodTasks) {
         RefreshTask victim = null;
         for (RefreshTask task : methodTasks.values()) {
             if (victim == null || task.lastAccessNanos < victim.lastAccessNanos) {
@@ -250,8 +281,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         cancelTask(victim);
         LOGGER.warn("[ContiNew Starter] - Cache refresh task limit per method ({}) reached, "
             + "evicted least recently used task: {}, period: {}ms", maxTasksPerMethod,
-            victim.taskKey,
-            victim.period);
+            victim.taskKey, victim.period);
     }
 
     /**
@@ -259,7 +289,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      */
     private void evictGlobalLeastRecentlyUsed() {
         RefreshTask victim = null;
-        for (Map<String, RefreshTask> methodTasks : refreshTasks.values()) {
+        for (Map<TaskKey, RefreshTask> methodTasks : refreshTasks.values()) {
             for (RefreshTask task : methodTasks.values()) {
                 if (victim == null || task.lastAccessNanos < victim.lastAccessNanos) {
                     victim = task;
@@ -269,7 +299,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         if (victim == null) {
             return;
         }
-        Map<String, RefreshTask> methodTasks = refreshTasks.get(victim.methodKey);
+        Map<TaskKey, RefreshTask> methodTasks = refreshTasks.get(victim.methodKey);
         if (methodTasks == null || methodTasks.remove(victim.taskKey) == null) {
             return;
         }
@@ -320,21 +350,32 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     /**
      * 单次调度、自续期：刷新成功按刷新周期续期，失败按重试间隔续期
      *
-     * @param task         刷新任务
-     * @param delayMillis  距下次执行的延迟（毫秒）
+     * @param task        刷新任务
+     * @param delayMillis 距下次执行的延迟（毫秒）
      */
     private void schedule(RefreshTask task, long delayMillis) {
-        if (task.cancelled) {
+        if (destroyed || task.cancelled) {
             return;
         }
-        ScheduledFuture<?> future = scheduler.schedule(() -> {
-            boolean success = executeRefresh(task);
-            schedule(task, success ? task.period : task.retryDelay);
-        }, delayMillis, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> future;
+        try {
+            future = scheduler.schedule(() -> {
+                boolean success = executeRefresh(task);
+                schedule(task, success ? task.period : task.retryDelay);
+            }, delayMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            LOGGER.warn("[ContiNew Starter] - Cache refresh scheduler rejected task, "
+                + "refresh stopped: {}", task.methodKey);
+            Map<TaskKey, RefreshTask> methodTasks = refreshTasks.get(task.methodKey);
+            if (methodTasks != null && methodTasks.remove(task.taskKey) != null) {
+                cancelTask(task);
+            }
+            return;
+        }
         task.currentFuture.set(future);
-        // 复查取消：cancelTask 可能恰在上面的 cancelled 检查后、本行赋值前执行，
+        // 复查取消：cancelTask 或 destroy 可能恰在上面的检查后、本行赋值前执行，
         // 彼时它读到旧的（或空的）currentFuture，新提交的 future 由这里兜住取消
-        if (task.cancelled) {
+        if (destroyed || task.cancelled) {
             future.cancel(false);
         }
     }
@@ -346,10 +387,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      * @return 刷新是否成功（失败后按重试间隔续期）
      */
     private boolean executeRefresh(RefreshTask task) {
-        if (task.cancelled) {
+        if (destroyed || task.cancelled) {
             return true;
         }
-        REFRESHING.set(true);
+        Boolean previous = REFRESHING.get();
+        REFRESHING.set(Boolean.TRUE);
         try {
             for (String cacheName : task.cacheNames) {
                 Cache cache = cacheManager.getCache(cacheName);
@@ -369,7 +411,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
                 cause.getMessage());
             return false;
         } finally {
-            REFRESHING.remove();
+            if (Boolean.TRUE.equals(previous)) {
+                REFRESHING.set(Boolean.TRUE);
+            } else {
+                REFRESHING.remove();
+            }
         }
     }
 
@@ -377,7 +423,8 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      * 停止全部刷新任务并关闭调度线程
      */
     @PreDestroy
-    public void destroy() {
+    public synchronized void destroy() {
+        destroyed = true;
         refreshTasks.values().forEach(methodTasks -> methodTasks.values().forEach(task -> {
             task.cancelled = true;
             ScheduledFuture<?> future = task.currentFuture.get();
@@ -397,6 +444,45 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      */
     public int getRefreshTaskCount() {
         return taskCount.get();
+    }
+
+    /**
+     * 值语义任务键（按方法签名与参数深度等值区分，避免 32 位哈希碰撞）
+     */
+    private static final class TaskKey {
+
+        private final String methodKey;
+        private final Object[] args;
+        private final int hashCode;
+
+        private TaskKey(String methodKey, Object[] args) {
+            this.methodKey = methodKey;
+            this.args = args;
+            this.hashCode = 31 * Objects.hashCode(methodKey) + Arrays.deepHashCode(args);
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof TaskKey other)) {
+                return false;
+            }
+            return Objects.equals(methodKey, other.methodKey) && Arrays.deepEquals(args,
+                other.args);
+        }
+
+        @Override
+        public int hashCode() {
+            return hashCode;
+        }
+
+        @Override
+        public String toString() {
+            // 仅输出散列，避免把方法实参（可能含密码、大对象）写入日志
+            return methodKey + "#" + Integer.toHexString(hashCode);
+        }
     }
 
     /**
@@ -428,7 +514,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     private static final class RefreshTask {
 
         final String methodKey;
-        final String taskKey;
+        final TaskKey taskKey;
         final ReplayTarget replayTarget;
         final String[] cacheNames;
         final Object cacheKey;
@@ -443,7 +529,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         volatile long lastAccessNanos;
 
         RefreshTask(String methodKey,
-            String taskKey,
+            TaskKey taskKey,
             ReplayTarget replayTarget,
             String[] cacheNames,
             Object cacheKey,

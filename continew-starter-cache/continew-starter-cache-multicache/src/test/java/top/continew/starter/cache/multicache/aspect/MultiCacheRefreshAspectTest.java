@@ -111,6 +111,20 @@ class MultiCacheRefreshAspectTest {
         }
     }
 
+    @Test
+    @DisplayName("32 位 hashCode 碰撞的不同参数应分别注册独立刷新任务")
+    void testHashCollidingArgumentsRegisterDistinctTasks() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(
+            TestConfig.class)) {
+            MultiCacheRefreshAspect aspect = context.getBean(MultiCacheRefreshAspect.class);
+            RefreshService service = context.getBean(RefreshService.class);
+            assertEquals("Aa".hashCode(), "BB".hashCode());
+            service.loadByKey("Aa");
+            service.loadByKey("BB");
+            assertEquals(2, aspect.getRefreshTaskCount());
+        }
+    }
+
     /**
      * 等待固定参数方法的刷新任务生效（缓存值被后台刷新改写）
      *

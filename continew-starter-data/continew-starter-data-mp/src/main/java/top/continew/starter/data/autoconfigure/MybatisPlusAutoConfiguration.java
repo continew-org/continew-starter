@@ -16,7 +16,6 @@
 
 package top.continew.starter.data.autoconfigure;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusPropertiesCustomizer;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.BlockAttackInnerInterceptor;
@@ -25,6 +24,7 @@ import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInt
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -39,7 +39,7 @@ import top.continew.starter.data.autoconfigure.idgenerator.MyBatisPlusIdGenerato
 import top.continew.starter.data.handler.CompositeBaseEnumTypeHandler;
 
 import jakarta.annotation.PostConstruct;
-import java.util.Map;
+import java.util.List;
 
 /**
  * MyBatis Plus 自动配置
@@ -50,8 +50,8 @@ import java.util.Map;
 @AutoConfiguration
 @EnableTransactionManagement(proxyTargetClass = true)
 @EnableConfigurationProperties(MyBatisPlusExtensionProperties.class)
-@ConditionalOnProperty(prefix = "mybatis-plus.extension", name = PropertiesConstants.ENABLED,
-    havingValue = "true")
+@ConditionalOnProperty(prefix = PropertiesConstants.MYBATIS_PLUS_EXTENSION,
+    name = PropertiesConstants.ENABLED, havingValue = "true")
 @PropertySource(value = "classpath:default-data-mybatis-plus.yml",
     factory = GeneralPropertySourceFactory.class)
 @Import({MyBatisPlusIdGeneratorConfiguration.class})
@@ -73,33 +73,43 @@ public class MybatisPlusAutoConfiguration {
 
     /**
      * MyBatis Plus 插件配置
+     *
+     * @param properties        MyBatis Plus 扩展配置属性
+     * @param innerInterceptors 容器中注册的内部拦截器（按 {@code @Order}/{@code Ordered} 排序）
+     * @return MyBatis Plus 拦截器链
      */
     @Bean
     @ConditionalOnMissingBean
     public MybatisPlusInterceptor mybatisPlusInterceptor(
-        MyBatisPlusExtensionProperties properties) {
+        MyBatisPlusExtensionProperties properties,
+        ObjectProvider<InnerInterceptor> innerInterceptors) {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
-        // 其他拦截器
-        Map<String, InnerInterceptor> innerInterceptors =
-            SpringUtil.getBeansOfType(InnerInterceptor.class);
-        if (!innerInterceptors.isEmpty()) {
-            innerInterceptors.values().forEach(interceptor::addInnerInterceptor);
-        }
+        // 按 @Order / Ordered 顺序注册外部扩展拦截器（如租户、数据权限插件）
+        List<InnerInterceptor> customInterceptors = innerInterceptors.orderedStream().toList();
+        customInterceptors.forEach(interceptor::addInnerInterceptor);
         // 分页插件
         MyBatisPlusExtensionProperties.PaginationProperties paginationProperties =
             properties.getPagination();
-        if (paginationProperties != null && paginationProperties.isEnabled()) {
+        if (paginationProperties != null && paginationProperties.isEnabled()
+            && !containsInterceptor(customInterceptors, PaginationInnerInterceptor.class)) {
             interceptor.addInnerInterceptor(this.paginationInnerInterceptor(paginationProperties));
         }
         // 乐观锁插件
-        if (properties.isOptimisticLockerEnabled()) {
+        if (properties.isOptimisticLockerEnabled()
+            && !containsInterceptor(customInterceptors, OptimisticLockerInnerInterceptor.class)) {
             interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
         }
         // 防全表更新与删除插件
-        if (properties.isBlockAttackPluginEnabled()) {
+        if (properties.isBlockAttackPluginEnabled()
+            && !containsInterceptor(customInterceptors, BlockAttackInnerInterceptor.class)) {
             interceptor.addInnerInterceptor(new BlockAttackInnerInterceptor());
         }
         return interceptor;
+    }
+
+    private boolean containsInterceptor(List<InnerInterceptor> interceptors,
+        Class<? extends InnerInterceptor> targetType) {
+        return interceptors.stream().anyMatch(targetType::isInstance);
     }
 
     /**

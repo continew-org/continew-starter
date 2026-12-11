@@ -105,5 +105,18 @@ class SqlInjectionUtilsTest {
         assertTrue(SqlInjectionUtils.check("chr(65)"));
         assertTrue(SqlInjectionUtils.check("user()"));
         assertTrue(SqlInjectionUtils.check("show tables"));
+        assertTrue(SqlInjectionUtils.check("abc\nsleep(5)"));
+        assertTrue(SqlInjectionUtils.check("char(65)"));
+        assertFalse(SqlInjectionUtils.check("varchar(255)"));
+    }
+
+    /**
+     * 修正拼写后的 performance_schema 应检出，含空段的自定义关键字不应误判正常值。
+     */
+    @Test
+    void shouldDetectPerformanceSchemaAndIgnoreEmptyCustomKeywordSegments() {
+        assertTrue(SqlInjectionUtils.check("performance_schema.threads"));
+        assertFalse(SqlInjectionUtils.check("normal_value", "secret||other|"));
+        assertTrue(SqlInjectionUtils.check("hello SECRET world", "secret||other"));
     }
 }

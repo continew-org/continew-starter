@@ -31,6 +31,7 @@ import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 import top.continew.starter.cache.multicache.autoconfigure.MultiLevelCacheProperties;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -322,6 +323,81 @@ class MultiLevelCacheTest {
         assertEquals(Duration.ofMinutes(10), cacheWriter.lastTtl.get());
         // 关闭空值缓存后写入 null 应拒绝（与 RedisCache 语义一致）
         assertThrows(IllegalArgumentException.class, () -> cache.put("nullKey", null));
+    }
+
+    @Test
+    @DisplayName("全局关闭空值时，单 spec 显式开启可生效，仅配 TTL 时继续继承全局关闭")
+    void testSpecRemoteCacheNullValuesOverrideAndInheritance() {
+        properties.getRemote().setCacheNullValues(false);
+
+        MultiLevelCacheProperties.CacheSpec enabledSpec = new MultiLevelCacheProperties.CacheSpec();
+        MultiLevelCacheProperties.Remote enabledRemote = new MultiLevelCacheProperties.Remote();
+        enabledRemote.setCacheNullValues(true);
+        enabledSpec.setRemote(enabledRemote);
+        properties.getSpecs().put("ALLOW_NULL:", enabledSpec);
+
+        MultiLevelCacheProperties.CacheSpec ttlOnlySpec = new MultiLevelCacheProperties.CacheSpec();
+        MultiLevelCacheProperties.Remote ttlOnlyRemote = new MultiLevelCacheProperties.Remote();
+        ttlOnlyRemote.setExpireAfterWrite(Duration.ofMinutes(5));
+        ttlOnlySpec.setRemote(ttlOnlyRemote);
+        properties.getSpecs().put("TTL_ONLY:", ttlOnlySpec);
+
+        MultiLevelCacheManager manager = new MultiLevelCacheManager(cacheWriter,
+            redisCacheConfiguration, properties, publisher, List.of("ALLOW_NULL:", "TTL_ONLY:"));
+        manager.afterPropertiesSet();
+
+        Cache allowNullCache = manager.getCache("ALLOW_NULL:");
+        allowNullCache.put("k", null);
+        assertNotNull(allowNullCache.get("k"));
+
+        Cache ttlOnlyCache = manager.getCache("TTL_ONLY:");
+        assertThrows(IllegalArgumentException.class, () -> ttlOnlyCache.put("k", null));
+    }
+
+    @Test
+    @DisplayName("spec 开启空值时保留自定义 Key 前缀、TTL 与 time-to-idle")
+    void testAllowNullValuesPreservesCustomConfiguration() {
+        redisCacheConfiguration = RedisCacheConfiguration.defaultCacheConfig()
+            .serializeKeysWith(RedisSerializationContext.SerializationPair
+                .fromSerializer(new StringRedisSerializer()))
+            .computePrefixWith(cacheName -> "custom:" + cacheName)
+            .entryTtl(Duration.ofMinutes(7))
+            .enableTimeToIdle();
+
+        properties.getRemote().setCacheNullValues(false);
+        MultiLevelCacheProperties.CacheSpec spec = new MultiLevelCacheProperties.CacheSpec();
+        MultiLevelCacheProperties.Remote remote = new MultiLevelCacheProperties.Remote();
+        remote.setCacheNullValues(true);
+        spec.setRemote(remote);
+        properties.getSpecs().put("ALLOW_NULL:", spec);
+
+        MultiLevelCacheManager manager = new MultiLevelCacheManager(cacheWriter,
+            redisCacheConfiguration, properties, publisher, List.of("ALLOW_NULL:"));
+        manager.afterPropertiesSet();
+
+        RedisCacheConfiguration config = ((MultiLevelCache) manager.getCache("ALLOW_NULL:"))
+            .getNativeCache()
+            .getCacheConfiguration();
+        assertTrue(config.getAllowCacheNullValues());
+        assertTrue(config.usePrefix());
+        assertEquals("custom:ALLOW_NULL:", config.getKeyPrefixFor("ALLOW_NULL:"));
+        assertTrue(config.isTimeToIdleEnabled());
+        assertEquals(Duration.ofMinutes(7), config.getTtlFunction().getTimeToLive("k", "v"));
+    }
+
+    @Test
+    @DisplayName("广播失效键为 ~ 时仅移除该键，不误清整个 L1 缓存")
+    void testBroadcastTildeKeyDoesNotClearEntireLocalCache() {
+        Cache cache = cacheManager.getCache(CACHE_NAME);
+        cache.put("~", "tildeVal");
+        cache.put("keep", "keepVal");
+        // 模拟另一节点仅失效键 "~"
+        publisher.onMessage(new FakeMessage("other-node|false|" + CACHE_NAME + "|~"), null);
+        // "keep" 仍在 L1，即使 L2 已移除也能读到；"~" 已从 L1 移除
+        cacheWriter.remove(CACHE_NAME, (CACHE_NAME + "::keep").getBytes(StandardCharsets.UTF_8));
+        assertEquals("keepVal", cache.get("keep").get());
+        cacheWriter.remove(CACHE_NAME, (CACHE_NAME + "::~").getBytes(StandardCharsets.UTF_8));
+        assertNull(cache.get("~"));
     }
 
     /**

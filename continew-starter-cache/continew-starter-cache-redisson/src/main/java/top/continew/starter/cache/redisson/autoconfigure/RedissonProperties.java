@@ -45,7 +45,7 @@ public class RedissonProperties {
     /**
      * Redis 模式
      */
-    private Mode mode = Mode.SINGLE;
+    private Mode mode;
 
     /**
      * 单机服务配置

@@ -103,18 +103,19 @@ class FileUploadUtilsTest {
     }
 
     @Test
-    @DisplayName("按文件下载设置响应头并写出内容")
+    @DisplayName("按文件下载设置 Content-Length 与响应头并写出内容")
     void shouldDownloadFile(@TempDir Path tempDir) throws IOException {
         File file = tempDir.resolve("report.txt").toFile();
-        Files.write(file.toPath(), "download-content".getBytes(StandardCharsets.UTF_8));
+        byte[] content = "download-content".getBytes(StandardCharsets.UTF_8);
+        Files.write(file.toPath(), content);
         MockHttpServletResponse response = new MockHttpServletResponse();
         FileUploadUtils.download(response, file);
         assertThat(response.getCharacterEncoding()).isEqualTo(StandardCharsets.UTF_8.name());
         assertThat(response.getContentType()).startsWith(MediaType.APPLICATION_OCTET_STREAM_VALUE);
+        assertThat(response.getContentLengthLong()).isEqualTo(content.length);
         assertThat(response.getHeader(HttpHeaders.CONTENT_DISPOSITION))
             .isEqualTo("attachment; filename=report.txt");
-        assertThat(response.getContentAsByteArray())
-            .isEqualTo("download-content".getBytes(StandardCharsets.UTF_8));
+        assertThat(response.getContentAsByteArray()).isEqualTo(content);
     }
 
     @Test
@@ -130,11 +131,40 @@ class FileUploadUtilsTest {
     }
 
     @Test
-    @DisplayName("文件不存在时按文件下载抛出 IOException")
+    @DisplayName("文件不存在时按文件下载抛出 IOException 且不污染响应头")
     void shouldThrowWhenDownloadMissingFile(@TempDir Path tempDir) {
         File missing = tempDir.resolve("missing.txt").toFile();
         MockHttpServletResponse response = new MockHttpServletResponse();
         assertThatThrownBy(() -> FileUploadUtils.download(response, missing))
             .isInstanceOf(IOException.class);
+        assertThat(response.getHeader(HttpHeaders.CONTENT_DISPOSITION)).isNull();
+        assertThat(response.getContentType()).isNull();
+    }
+
+    @Test
+    @DisplayName("无扩展名、空文件名与点文件名上传不产生尾部点或 null 字面量")
+    void shouldHandleNoExtensionAndBlankFilenamesOnUpload(@TempDir Path tempDir) {
+        MockMultipartFile noExt = new MockMultipartFile("file", "README",
+            MediaType.TEXT_PLAIN_VALUE, "hello".getBytes(StandardCharsets.UTF_8));
+        File noExtDest = FileUploadUtils.upload(noExt, tempDir.toString(), true);
+        assertThat(noExtDest).isNotNull();
+        assertThat(noExtDest.getName()).matches("^README-\\d{17}$");
+
+        MockMultipartFile blankName = new MockMultipartFile("file", "",
+            MediaType.APPLICATION_OCTET_STREAM_VALUE, "hello".getBytes(StandardCharsets.UTF_8));
+        File blankDest = FileUploadUtils.upload(blankName, tempDir.toString(), false);
+        assertThat(blankDest).isNotNull();
+        assertThat(blankDest.getName()).matches("^[0-9a-f]{32}$");
+
+        MockMultipartFile dotName = new MockMultipartFile("file", "..",
+            MediaType.TEXT_PLAIN_VALUE, "hello".getBytes(StandardCharsets.UTF_8));
+        File dotDest = FileUploadUtils.upload(dotName, tempDir.toString(), true);
+        assertThat(dotDest).isNotNull().hasParent(tempDir.toFile());
+        assertThat(dotDest.getName()).doesNotStartWith(".");
+
+        assertThatThrownBy(() -> FileUploadUtils.upload(null, tempDir.toString(), false))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> FileUploadUtils.upload(noExt, " ", false))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

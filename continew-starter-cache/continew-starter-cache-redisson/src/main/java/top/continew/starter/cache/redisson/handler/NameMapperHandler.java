@@ -35,7 +35,8 @@ public class NameMapperHandler implements NameMapper {
 
     @Override
     public String map(String name) {
-        if (CharSequenceUtil.isNotBlank(name) && !name.startsWith(keyPrefix)) {
+        if (CharSequenceUtil.isNotBlank(keyPrefix) && CharSequenceUtil.isNotBlank(name) && !name
+            .startsWith(keyPrefix)) {
             return keyPrefix + name;
         }
         return name;
@@ -43,7 +44,8 @@ public class NameMapperHandler implements NameMapper {
 
     @Override
     public String unmap(String name) {
-        if (CharSequenceUtil.isNotBlank(name) && name.startsWith(keyPrefix)) {
+        if (CharSequenceUtil.isNotBlank(keyPrefix) && CharSequenceUtil.isNotBlank(name) && name
+            .startsWith(keyPrefix)) {
             return name.substring(keyPrefix.length());
         }
         return name;

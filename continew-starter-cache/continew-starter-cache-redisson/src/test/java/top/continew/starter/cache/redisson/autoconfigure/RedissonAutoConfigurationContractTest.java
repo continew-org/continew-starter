@@ -17,6 +17,7 @@
 package top.continew.starter.cache.redisson.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
 import org.redisson.config.Config;
@@ -110,5 +111,63 @@ class RedissonAutoConfigurationContractTest {
             .withPropertyValues("spring.data.redisson.key-prefix=continew:cache:pre:")
             .run(context -> assertThat(context.getBean(RedissonProperties.class).getKeyPrefix())
                 .isEqualTo("continew:cache:pre:"));
+    }
+
+    /**
+     * 单机自定义 database 不被 spring.data.redis 默认库号覆盖，未显式配置时保留既有库号。
+     */
+    @Test
+    void shouldPreserveCustomOrExistingDatabaseInSingleMode() {
+        this.contextRunner
+            .withPropertyValues("spring.data.redisson.single-server-config.database=3")
+            .run(context -> {
+                RedissonAutoConfigurationCustomizer customizer = context
+                    .getBean(RedissonAutoConfigurationCustomizer.class);
+                Config config = new Config();
+                customizer.customize(config);
+                assertThat(config.useSingleServer().getDatabase()).isEqualTo(3);
+            });
+
+        this.contextRunner
+            .withPropertyValues("spring.data.redisson.single-server-config.connection-pool-size=32")
+            .run(context -> {
+                RedissonAutoConfigurationCustomizer customizer = context
+                    .getBean(RedissonAutoConfigurationCustomizer.class);
+                Config config = new Config();
+                config.useSingleServer().setDatabase(5);
+                customizer.customize(config);
+                assertThat(config.useSingleServer().getDatabase()).isEqualTo(5);
+            });
+    }
+
+    /**
+     * 集群与哨兵模式缺失节点配置时应明确抛出 IllegalStateException 而非 NPE。
+     */
+    @Test
+    void shouldFailFastWhenClusterOrSentinelNodesMissing() {
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster").run(context -> {
+            RedissonAutoConfigurationCustomizer customizer = context
+                .getBean(RedissonAutoConfigurationCustomizer.class);
+            Config config = new Config();
+            assertThatThrownBy(() -> customizer.customize(config))
+                .isInstanceOf(IllegalStateException.class);
+        });
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=sentinel").run(context -> {
+            RedissonAutoConfigurationCustomizer customizer = context
+                .getBean(RedissonAutoConfigurationCustomizer.class);
+            Config config = new Config();
+            assertThatThrownBy(() -> customizer.customize(config))
+                .isInstanceOf(IllegalStateException.class);
+        });
+    }
+
+    /**
+     * NameMapperHandler 空前缀应保持原样，不做前缀拼接或截断。
+     */
+    @Test
+    void shouldGuardBlankKeyPrefix() {
+        NameMapperHandler blankMapper = new NameMapperHandler(null);
+        assertThat(blankMapper.map("k")).isEqualTo("k");
+        assertThat(blankMapper.unmap("k")).isEqualTo("k");
     }
 }

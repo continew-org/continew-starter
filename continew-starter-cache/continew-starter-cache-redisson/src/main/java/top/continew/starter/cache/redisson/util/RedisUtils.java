@@ -33,6 +33,7 @@ import org.redisson.api.options.KeysScanOptions;
 import top.continew.starter.core.constant.StringConstants;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +47,9 @@ import java.util.function.Consumer;
  */
 public class RedisUtils {
 
-    private static final RedissonClient CLIENT = SpringUtil.getBean(RedissonClient.class);
+    // 双重检查锁定的单例引用，volatile 保证可见性与有序性；RedissonClient 自身线程安全（S3077 保守误报）
+    @SuppressWarnings("java:S3077")
+    private static volatile RedissonClient client;
 
     private RedisUtils() {
     }
@@ -57,30 +60,40 @@ public class RedisUtils {
      * @return Redisson 客户端实例
      */
     public static RedissonClient getClient() {
-        return CLIENT;
+        RedissonClient current = client;
+        if (current == null || current.isShutdown() || current.isShuttingDown()) {
+            synchronized (RedisUtils.class) {
+                current = client;
+                if (current == null || current.isShutdown() || current.isShuttingDown()) {
+                    current = SpringUtil.getBean(RedissonClient.class);
+                    client = current;
+                }
+            }
+        }
+        return current;
     }
 
     /**
      * 设置缓存
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      */
     public static <T> void set(String key, T value) {
-        CLIENT.getBucket(key).set(value);
+        getClient().getBucket(key).set(value);
     }
 
     /**
      * 设置缓存
      *
-     * @param <T> 缓存值类型
+     * @param <T>      缓存值类型
      * @param key      键
      * @param value    值
      * @param duration 过期时间
      */
     public static <T> void set(String key, T value, Duration duration) {
-        CLIENT.getBucket(key).set(value, duration);
+        getClient().getBucket(key).set(value, duration);
     }
 
     /**
@@ -88,14 +101,14 @@ public class RedisUtils {
      *
      * <p>如果键已存在，则不设置</p>
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @return true：设置成功；false：设置失败
      * @since 2.10.0
      */
     public static <T> boolean setIfAbsent(String key, T value) {
-        return CLIENT.getBucket(key).setIfAbsent(value);
+        return getClient().getBucket(key).setIfAbsent(value);
     }
 
     /**
@@ -103,7 +116,7 @@ public class RedisUtils {
      *
      * <p>如果键已存在，则不设置</p>
      *
-     * @param <T> 缓存值类型
+     * @param <T>      缓存值类型
      * @param key      键
      * @param value    值
      * @param duration 过期时间
@@ -111,28 +124,28 @@ public class RedisUtils {
      * @since 2.10.0
      */
     public static <T> boolean setIfAbsent(String key, T value, Duration duration) {
-        return CLIENT.getBucket(key).setIfAbsent(value, duration);
+        return getClient().getBucket(key).setIfAbsent(value, duration);
     }
 
     /**
      * 设置缓存
      * <p>如果键不存在，则不设置</p>
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @return true：设置成功；false：设置失败
      * @since 2.10.0
      */
     public static <T> boolean setIfExists(String key, T value) {
-        return CLIENT.getBucket(key).setIfExists(value);
+        return getClient().getBucket(key).setIfExists(value);
     }
 
     /**
      * 设置缓存
      * <p>如果键不存在，则不设置</p>
      *
-     * @param <T> 缓存值类型
+     * @param <T>      缓存值类型
      * @param key      键
      * @param value    值
      * @param duration 过期时间
@@ -140,7 +153,7 @@ public class RedisUtils {
      * @since 2.10.0
      */
     public static <T> boolean setIfExists(String key, T value, Duration duration) {
-        return CLIENT.getBucket(key).setIfExists(value, duration);
+        return getClient().getBucket(key).setIfExists(value, duration);
     }
 
     /**
@@ -151,14 +164,14 @@ public class RedisUtils {
      * @return 值
      */
     public static <T> T get(String key) {
-        RBucket<T> bucket = CLIENT.getBucket(key);
+        RBucket<T> bucket = getClient().getBucket(key);
         return bucket.get();
     }
 
     /**
      * 查询指定缓存，若不存在则返回默认值
      *
-     * @param <T> 缓存值类型
+     * @param <T>          缓存值类型
      * @param key          键
      * @param defaultValue 默认值
      * @return 值
@@ -169,29 +182,29 @@ public class RedisUtils {
     }
 
     /**
-     * 设置缓存（List 集合）
+     * 设置缓存（List 集合，追加到现有元素之后）
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @since 2.1.1
      */
     public static <T> void setList(String key, List<T> value) {
-        RList<T> list = CLIENT.getList(key);
+        RList<T> list = getClient().getList(key);
         list.addAll(value);
     }
 
     /**
-     * 设置缓存（List 集合）
+     * 设置缓存（List 集合，追加到现有元素之后）
      *
-     * @param <T> 缓存值类型
+     * @param <T>      缓存值类型
      * @param key      键
      * @param value    值
      * @param duration 过期时间
      * @since 2.1.1
      */
     public static <T> void setList(String key, List<T> value, Duration duration) {
-        RBatch batch = CLIENT.createBatch();
+        RBatch batch = getClient().createBatch();
         RListAsync<T> list = batch.getList(key);
         list.addAllAsync(value);
         list.expireAsync(duration);
@@ -207,7 +220,7 @@ public class RedisUtils {
      * @since 2.1.1
      */
     public static <T> List<T> getList(String key) {
-        RList<T> list = CLIENT.getList(key);
+        RList<T> list = getClient().getList(key);
         return list.readAll();
     }
 
@@ -218,7 +231,7 @@ public class RedisUtils {
      * @return true：设置成功；false：设置失败
      */
     public static boolean delete(String key) {
-        return CLIENT.getBucket(key).delete();
+        return getClient().getBucket(key).delete();
     }
 
     /**
@@ -227,7 +240,7 @@ public class RedisUtils {
      * @param pattern 键模式
      */
     public static void deleteByPattern(String pattern) {
-        CLIENT.getKeys().deleteByPattern(pattern);
+        getClient().getKeys().deleteByPattern(pattern);
     }
 
     /**
@@ -238,7 +251,7 @@ public class RedisUtils {
      * @since 2.0.1
      */
     public static long incr(String key) {
-        return CLIENT.getAtomicLong(key).incrementAndGet();
+        return getClient().getAtomicLong(key).incrementAndGet();
     }
 
     /**
@@ -249,7 +262,7 @@ public class RedisUtils {
      * @since 2.0.1
      */
     public static long decr(String key) {
-        return CLIENT.getAtomicLong(key).decrementAndGet();
+        return getClient().getAtomicLong(key).decrementAndGet();
     }
 
     /**
@@ -260,7 +273,7 @@ public class RedisUtils {
      * @return true：设置成功；false：设置失败
      */
     public static boolean expire(String key, Duration duration) {
-        return CLIENT.getBucket(key).expire(duration);
+        return getClient().getBucket(key).expire(duration);
     }
 
     /**
@@ -270,7 +283,7 @@ public class RedisUtils {
      * @return 缓存剩余过期时间（单位：毫秒）
      */
     public static long getTimeToLive(String key) {
-        return CLIENT.getBucket(key).remainTimeToLive();
+        return getClient().getBucket(key).remainTimeToLive();
     }
 
     /**
@@ -280,7 +293,7 @@ public class RedisUtils {
      * @return true：存在；false：不存在
      */
     public static boolean exists(String key) {
-        return CLIENT.getKeys().countExists(key) > 0;
+        return getClient().getKeys().countExists(key) > 0;
     }
 
     /**
@@ -292,34 +305,34 @@ public class RedisUtils {
     public static Collection<String> keys(String pattern) {
         KeysScanOptions options = KeysScanOptions.defaults();
         options.pattern(pattern);
-        return CLIENT.getKeys().getKeysStream(options).toList();
+        return getClient().getKeys().getKeysStream(options).toList();
     }
 
     /**
      * 设置 Hash 中指定字段的值
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   Hash 键
      * @param field 字段
      * @param value 值
      * @since 2.13.4
      */
     public static <T> void hSet(String key, String field, T value) {
-        RMap<String, T> map = CLIENT.getMap(key);
+        RMap<String, T> map = getClient().getMap(key);
         map.put(field, value);
     }
 
     /**
      * 获取 Hash 中指定字段的值
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   Hash 键
      * @param field 字段
      * @return 值
      * @since 2.13.4
      */
     public static <T> T hGet(String key, String field) {
-        RMap<String, T> map = CLIENT.getMap(key);
+        RMap<String, T> map = getClient().getMap(key);
         return map.get(field);
     }
 
@@ -332,7 +345,7 @@ public class RedisUtils {
      * @since 2.13.4
      */
     public static <T> Map<String, T> hGetAll(String key) {
-        RMap<String, T> map = CLIENT.getMap(key);
+        RMap<String, T> map = getClient().getMap(key);
         return map.readAllMap();
     }
 
@@ -345,7 +358,7 @@ public class RedisUtils {
      * @since 2.13.4
      */
     public static boolean hExists(String key, String field) {
-        RMap<String, ?> map = CLIENT.getMap(key);
+        RMap<String, ?> map = getClient().getMap(key);
         return map.containsKey(field);
     }
 
@@ -358,14 +371,14 @@ public class RedisUtils {
      * @since 2.13.4
      */
     public static long hDel(String key, String... fields) {
-        RMap<String, ?> map = CLIENT.getMap(key);
+        RMap<String, ?> map = getClient().getMap(key);
         return map.fastRemove(fields);
     }
 
     /**
      * 添加元素到 ZSet 中
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @param score 分数
@@ -373,35 +386,35 @@ public class RedisUtils {
      * @since 2.7.3
      */
     public static <T> boolean zAdd(String key, T value, double score) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.add(score, value);
     }
 
     /**
      * 查询 ZSet 中指定元素的分数
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @return 分数（null 表示元素不存在）
      * @since 2.7.3
      */
     public static <T> Double zScore(String key, T value) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.getScore(value);
     }
 
     /**
      * 查询 ZSet 中指定元素的排名
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @return 排名（从 0 开始，null 表示元素不存在）
      * @since 2.7.3
      */
     public static <T> Integer zRank(String key, T value) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.rank(value);
     }
 
@@ -414,21 +427,21 @@ public class RedisUtils {
      * @since 2.7.3
      */
     public static <T> int zSize(String key) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.size();
     }
 
     /**
      * 从 ZSet 中删除指定元素
      *
-     * @param <T> 缓存值类型
+     * @param <T>   缓存值类型
      * @param key   键
      * @param value 值
      * @return true：删除成功；false：删除失败
      * @since 2.7.3
      */
     public static <T> boolean zRemove(String key, T value) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.remove(value);
     }
 
@@ -443,7 +456,7 @@ public class RedisUtils {
      * @since 2.7.3
      */
     public static <T> int zRemoveRangeByScore(String key, double min, double max) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.removeRangeByScore(min, true, max, true);
     }
 
@@ -454,7 +467,7 @@ public class RedisUtils {
      * 索引从 0 开始。<code>-1</code> 表示最高分，<code>-2</code> 表示第二高分。
      * </p>
      *
-     * @param <T> 缓存值类型
+     * @param <T>        缓存值类型
      * @param key        键
      * @param startIndex 起始索引
      * @param endIndex   结束索引
@@ -462,7 +475,7 @@ public class RedisUtils {
      * @since 2.7.3
      */
     public static <T> int zRemoveRangeByRank(String key, int startIndex, int endIndex) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.removeRangeByRank(startIndex, endIndex);
     }
 
@@ -477,14 +490,14 @@ public class RedisUtils {
      * @since 2.7.3
      */
     public static <T> Collection<T> zRangeByScore(String key, double min, double max) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.valueRange(min, true, max, true);
     }
 
     /**
      * 根据分数范围查询 ZSet 中的元素列表
      *
-     * @param <T> 缓存值类型
+     * @param <T>    缓存值类型
      * @param key    键
      * @param min    最小分数（包含）
      * @param max    最大分数（包含）
@@ -495,7 +508,7 @@ public class RedisUtils {
      */
     public static <T> Collection<T> zRangeByScore(String key, double min, double max, int offset,
         int count) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.valueRange(min, true, max, true, offset, count);
     }
 
@@ -510,24 +523,23 @@ public class RedisUtils {
      * @since 2.7.3
      */
     public static <T> int zCountRangeByScore(String key, double min, double max) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         return zSet.count(min, true, max, true);
     }
 
     /**
-     * 计算 ZSet 中多个元素的分数之和
+     * 计算 ZSet 中多个元素的分数之和（使用 ZMSCORE 单次往返，要求 Redis 6.2 及以上）
      *
-     * @param <T> 缓存值类型
+     * @param <T>    缓存值类型
      * @param key    键
      * @param values 值列表
      * @return 分数之和
      * @since 2.7.3
      */
     public static <T> double zSum(String key, Collection<T> values) {
-        RScoredSortedSet<T> zSet = CLIENT.getScoredSortedSet(key);
+        RScoredSortedSet<T> zSet = getClient().getScoredSortedSet(key);
         double sum = 0;
-        for (T value : values) {
-            Double score = zSet.getScore(value);
+        for (Double score : zSet.getScore(new ArrayList<>(values))) {
             if (score != null) {
                 sum += score;
             }
@@ -559,7 +571,7 @@ public class RedisUtils {
      */
     public static boolean rateLimit(String key, RateType rateType, int rate,
         Duration rateInterval) {
-        RRateLimiter rateLimiter = CLIENT.getRateLimiter(key);
+        RRateLimiter rateLimiter = getClient().getRateLimiter(key);
         rateLimiter.trySetRate(rateType, rate, rateInterval);
         return rateLimiter.tryAcquire(1);
     }
@@ -567,14 +579,14 @@ public class RedisUtils {
     /**
      * 发布消息
      *
-     * @param <T> 缓存值类型
+     * @param <T>      缓存值类型
      * @param name     主题名称
      * @param msg      发送数据
      * @param consumer 自定义处理
      * @since 2.13.4
      */
     public static <T> void publish(String name, T msg, Consumer<T> consumer) {
-        RTopic topic = CLIENT.getTopic(name);
+        RTopic topic = getClient().getTopic(name);
         topic.publish(msg);
         consumer.accept(msg);
     }
@@ -582,27 +594,27 @@ public class RedisUtils {
     /**
      * 发布消息
      *
-     * @param <T> 缓存值类型
+     * @param <T>  缓存值类型
      * @param name 主题名称
      * @param msg  发送数据
      * @since 2.13.4
      */
     public static <T> void publish(String name, T msg) {
-        RTopic topic = CLIENT.getTopic(name);
+        RTopic topic = getClient().getTopic(name);
         topic.publish(msg);
     }
 
     /**
      * 订阅消息
      *
-     * @param <T> 缓存值类型
+     * @param <T>      缓存值类型
      * @param name     主题名称
      * @param clazz    消息类型
      * @param consumer 自定义处理
      * @since 2.13.4
      */
     public static <T> void subscribe(String name, Class<T> clazz, Consumer<T> consumer) {
-        RTopic topic = CLIENT.getTopic(name);
+        RTopic topic = getClient().getTopic(name);
         topic.addListener(clazz, (channel, msg) -> consumer.accept(msg));
     }
 

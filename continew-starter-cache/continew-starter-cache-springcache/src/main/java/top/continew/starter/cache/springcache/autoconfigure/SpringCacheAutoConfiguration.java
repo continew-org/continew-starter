@@ -16,13 +16,14 @@
 
 package top.continew.starter.cache.springcache.autoconfigure;
 
-import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import cn.hutool.crypto.digest.DigestUtil;
+import cn.hutool.json.JSONConfig;
 import cn.hutool.json.JSONUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.cache.autoconfigure.CacheProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cache.annotation.CachingConfigurer;
@@ -43,6 +44,7 @@ import jakarta.annotation.PostConstruct;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -63,6 +65,11 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
     private static final Logger LOGGER =
         LoggerFactory.getLogger(SpringCacheAutoConfiguration.class);
 
+    /**
+     * 保留 null 参数槽位，避免无参与 null 实参生成相同缓存键
+     */
+    private static final JSONConfig KEY_JSON_CONFIG = JSONConfig.create().setIgnoreNullValue(false);
+
     private final ObjectMapper objectMapper;
 
     public SpringCacheAutoConfiguration(ObjectMapper objectMapper) {
@@ -73,8 +80,12 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
      * Redis 缓存配置
      *
      * <p>解决 Spring Cache（@Cacheable）Jackson 解析缓存乱码问题</p>
+     *
+     * @param cacheProperties Spring Cache 配置属性
+     * @return Redis 缓存配置
      */
     @Bean
+    @ConditionalOnMissingBean(RedisCacheConfiguration.class)
     public RedisCacheConfiguration redisCacheConfiguration(CacheProperties cacheProperties) {
         // 基于容器 ObjectMapper 重建并启用默认多态类型信息，与 2.x GenericJackson2JsonRedisSerializer 行为保持一致。
         // 写入侧以 Object 为声明类型（见 RootTypedWriter），保证根值携带多态类型 id，与读取侧对称
@@ -97,8 +108,15 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
             redisCacheConfiguration =
                 redisCacheConfiguration.entryTtl(Objects.requireNonNull(timeToLive));
         }
+        if (redisCacheProperties.getKeyPrefix() != null) {
+            redisCacheConfiguration =
+                redisCacheConfiguration.prefixCacheNameWith(redisCacheProperties.getKeyPrefix());
+        }
         if (!redisCacheProperties.isCacheNullValues()) {
             redisCacheConfiguration = redisCacheConfiguration.disableCachingNullValues();
+        }
+        if (!redisCacheProperties.isUseKeyPrefix()) {
+            redisCacheConfiguration = redisCacheConfiguration.disableKeyPrefix();
         }
         return redisCacheConfiguration;
     }
@@ -109,17 +127,22 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
      * <p>
      * 如果 @Cacheable 不指定 key，则默认使用该策略
      * </p>
+     *
+     * @return 缓存键生成器
      */
     @Bean
     @Override
     public KeyGenerator keyGenerator() {
         return (target, method, params) -> {
-            String key = CharSequenceUtil.toUnderlineCase(method.getName()).toUpperCase();
-            Map<String, Object> paramsByIndex = MapUtil.newHashMap(params.length);
-            for (int i = 0; i < params.length; i++) {
+            String methodKey = CharSequenceUtil.toUnderlineCase(method.getName())
+                .toUpperCase(Locale.ROOT);
+            int paramCount = params == null ? 0 : params.length;
+            Map<String, Object> paramsByIndex = new LinkedHashMap<>(paramCount);
+            for (int i = 0; i < paramCount; i++) {
                 paramsByIndex.put(String.valueOf(i), params[i]);
             }
-            return "%s:%s".formatted(key, DigestUtil.sha256Hex(JSONUtil.toJsonStr(paramsByIndex)));
+            return "%s:%s".formatted(methodKey, DigestUtil
+                .sha256Hex(JSONUtil.toJsonStr(paramsByIndex, KEY_JSON_CONFIG)));
         };
     }
 

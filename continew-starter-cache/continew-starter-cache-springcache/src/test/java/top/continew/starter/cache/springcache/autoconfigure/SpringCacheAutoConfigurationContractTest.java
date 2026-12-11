@@ -28,6 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import top.continew.starter.test.support.AutoConfigurationImportsAssert;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 
 /**
@@ -79,5 +80,46 @@ class SpringCacheAutoConfigurationContractTest {
             .run(context -> assertThat(context.getBean(RedisCacheConfiguration.class)
                 .getTtlFunction()
                 .getTimeToLive("anyKey", "anyValue")).isEqualTo(Duration.ofSeconds(10)));
+    }
+
+    /**
+     * 默认 keyGenerator 应保留方法名与 null 参数槽位。
+     */
+    @Test
+    void shouldPreserveNullArgSlots() {
+        this.contextRunner.run(context -> {
+            KeyGenerator generator = context.getBean(KeyGenerator.class);
+            Method method = ServiceA.class.getMethod("find", String.class);
+
+            Object key = generator.generate(new ServiceA(), method, "1");
+            assertThat(key.toString()).startsWith("FIND:");
+
+            Object keySingle = generator.generate(new ServiceA(), method, "a");
+            Object keyWithNull = generator.generate(new ServiceA(), method, "a", null);
+            Object keyEmpty = generator.generate(new ServiceA(), method);
+            Object keyOnlyNull = generator.generate(new ServiceA(), method, new Object[] {null});
+            assertThat(keySingle).isNotEqualTo(keyWithNull);
+            assertThat(keyEmpty).isNotEqualTo(keyOnlyNull);
+        });
+    }
+
+    /**
+     * key-prefix 与 use-key-prefix 配置应作用于 RedisCacheConfiguration。
+     */
+    @Test
+    void shouldApplyKeyPrefixProperties() {
+        this.contextRunner.withPropertyValues("spring.cache.redis.key-prefix=app:")
+            .run(context -> assertThat(context.getBean(RedisCacheConfiguration.class)
+                .getKeyPrefixFor("USER")).isEqualTo("app:USER::"));
+        this.contextRunner.withPropertyValues("spring.cache.redis.use-key-prefix=false")
+            .run(context -> assertThat(context.getBean(RedisCacheConfiguration.class)
+                .usePrefix()).isFalse());
+    }
+
+    static class ServiceA {
+
+        public String find(String id) {
+            return id;
+        }
     }
 }

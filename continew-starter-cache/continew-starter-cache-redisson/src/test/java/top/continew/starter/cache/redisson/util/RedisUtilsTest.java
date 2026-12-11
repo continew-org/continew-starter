@@ -411,13 +411,10 @@ class RedisUtilsTest {
         @Test
         @DisplayName("zSum 累加各元素分数并跳过不存在元素")
         void shouldZSumSkippingNullScore() {
-            when(zSet.getScore("a")).thenReturn(2.0);
-            when(zSet.getScore("b")).thenReturn(null);
-            when(zSet.getScore("c")).thenReturn(5.5);
+            when(zSet.getScore(List.of("a", "b", "c"))).thenReturn(java.util.Arrays.asList(2.0,
+                null, 5.5));
             assertThat(RedisUtils.zSum("k", List.of("a", "b", "c"))).isEqualTo(7.5);
-            verify(zSet).getScore("a");
-            verify(zSet).getScore("b");
-            verify(zSet).getScore("c");
+            verify(zSet).getScore(List.of("a", "b", "c"));
         }
     }
 
