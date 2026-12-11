@@ -144,7 +144,7 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
     }
 
     private static Duration minTtl(Duration localTtl, Duration remoteTtl) {
-        if (localTtl == null) {
+        if (localTtl == null || localTtl.isNegative() || localTtl.isZero()) {
             return remoteTtl;
         }
         if (remoteTtl == null || remoteTtl.isNegative() || remoteTtl.isZero()) {
@@ -248,24 +248,32 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
 
     @Override
     public void evict(Object key) {
+        boolean remoteEvicted = false;
         try {
             redisCache.evict(key);
+            remoteEvicted = true;
         } catch (RuntimeException e) {
             handleRemoteFailure("evict", key, e);
         }
         evictLocal(key);
-        publishInvalidation(key, false);
+        if (remoteEvicted) {
+            publishInvalidation(key, false);
+        }
     }
 
     @Override
     public void clear() {
+        boolean remoteCleared = false;
         try {
             redisCache.clear();
+            remoteCleared = true;
         } catch (RuntimeException e) {
             handleRemoteFailure("clear", null, e);
         }
         clearLocal();
-        publishInvalidation(null, true);
+        if (remoteCleared) {
+            publishInvalidation(null, true);
+        }
     }
 
     /**

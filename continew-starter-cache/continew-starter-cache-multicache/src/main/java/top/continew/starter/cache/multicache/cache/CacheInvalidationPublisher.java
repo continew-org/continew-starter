@@ -44,7 +44,7 @@ public class CacheInvalidationPublisher implements MessageListener {
     private static final Logger LOGGER = LoggerFactory.getLogger(CacheInvalidationPublisher.class);
 
     private static final String SEPARATOR = "|";
-    private static final String NULL_KEY = "~";
+    private static final String EMPTY_KEY = "";
 
     private final StringRedisTemplate stringRedisTemplate;
     private final String topic;
@@ -70,16 +70,17 @@ public class CacheInvalidationPublisher implements MessageListener {
     }
 
     /**
-     * 发布失效消息（key 为 null 且 allEntries 为 true 时表示清空整个 cacheName）
+     * 发布失效消息（key 为 null 或 allEntries 为 true 时表示清空整个 cacheName）
      *
-     * @param cacheName   缓存名称
-     * @param key         缓存键（null 表示全部失效）
+     * @param cacheName  缓存名称
+     * @param key        缓存键（null 表示全部失效）
      * @param allEntries 是否清空整个 cacheName
      */
     public void publish(String cacheName, Object key, boolean allEntries) {
         try {
-            String message = nodeId + SEPARATOR + allEntries + SEPARATOR + cacheName + SEPARATOR
-                + (key == null ? NULL_KEY : String.valueOf(key));
+            boolean clearAll = allEntries || key == null;
+            String message = nodeId + SEPARATOR + clearAll + SEPARATOR + encodeCacheName(cacheName)
+                + SEPARATOR + (clearAll ? EMPTY_KEY : String.valueOf(key));
             stringRedisTemplate.convertAndSend(topic, message);
         } catch (RuntimeException e) {
             // 广播失败不影响主流程，其他节点 L1 会随本地 TTL 自然过期
@@ -101,15 +102,18 @@ public class CacheInvalidationPublisher implements MessageListener {
                 return;
             }
             boolean allEntries = Boolean.parseBoolean(parts[1]);
-            String cacheName = parts[2];
-            String key = NULL_KEY.equals(parts[3]) ? null : parts[3];
+            String cacheName = decodeCacheName(parts[2]);
+            String key = parts[3];
             MultiLevelCacheManager manager = cacheManagerRef.get();
             if (manager == null) {
                 return;
             }
+            if (!manager.getCacheNames().contains(cacheName)) {
+                return;
+            }
             Cache cache = manager.getCache(cacheName);
             if (cache instanceof MultiLevelCache multiLevelCache) {
-                if (allEntries || key == null) {
+                if (allEntries) {
                     multiLevelCache.clearLocal();
                 } else {
                     multiLevelCache.evictLocal(key);
@@ -122,5 +126,16 @@ public class CacheInvalidationPublisher implements MessageListener {
                 "[ContiNew Starter] - Failed to handle cache invalidation message. Cause: {}",
                 e.getMessage());
         }
+    }
+
+    private static String encodeCacheName(String cacheName) {
+        if (cacheName == null) {
+            return "";
+        }
+        return cacheName.replace("%", "%25").replace(SEPARATOR, "%7C");
+    }
+
+    private static String decodeCacheName(String encoded) {
+        return encoded.replace("%7C", SEPARATOR).replace("%25", "%");
     }
 }
