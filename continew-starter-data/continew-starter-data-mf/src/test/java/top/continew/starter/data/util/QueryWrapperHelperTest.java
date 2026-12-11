@@ -17,11 +17,25 @@
 package top.continew.starter.data.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
+import cn.hutool.extra.spring.SpringUtil;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Sort;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import top.continew.starter.core.exception.BadRequestException;
 import top.continew.starter.data.annotation.Query;
 import top.continew.starter.data.enums.LogicalRelation;
 import top.continew.starter.data.enums.QueryType;
+
+import jakarta.validation.Validator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * MyBatis Flex {@link QueryWrapperHelper} 多列逻辑关系离线单元测试。
@@ -33,7 +47,18 @@ import top.continew.starter.data.enums.QueryType;
  * @author Charles7c
  * @since 3.1.0
  */
+@SpringJUnitConfig(QueryWrapperHelperTest.ValidatorConfig.class)
 class QueryWrapperHelperTest {
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(SpringUtil.class)
+    static class ValidatorConfig {
+
+        @Bean
+        Validator jakartaValidator() {
+            return mock(Validator.class);
+        }
+    }
 
     /**
      * 多列未显式声明逻辑关系时默认 OR：两列条件以 OR 连接，且不出现跨列 AND。
@@ -78,6 +103,47 @@ class QueryWrapperHelperTest {
         String sql = QueryWrapperHelper.build(new DeptQuery(10L)).toSQL();
         assertThat(sql).contains("dept_id = 10").doesNotContain(" OR ")
             .doesNotContain(" AND ");
+    }
+
+    /**
+     * query 为 null 时仍应保留排序条件。
+     */
+    @Test
+    void shouldApplySortWhenQueryIsNull() {
+        String sql = QueryWrapperHelper.build(null, Sort.by(Sort.Order.desc("createTime")))
+            .toSQL();
+        assertThat(sql).contains("ORDER BY create_time DESC");
+    }
+
+    /**
+     * 基本类型数组与 Set 范围应正确解析，非法 BETWEEN 参数抛出 BadRequestException。
+     */
+    @Test
+    void shouldSupportPrimitiveArraySetAndRejectInvalidBetween() {
+        RangeAndArrayQuery query = new RangeAndArrayQuery();
+        query.ids = new int[] {1, 2};
+        query.range = new LinkedHashSet<>(List.of(10, 20));
+        String sql = QueryWrapperHelper.build(query).toSQL();
+        assertThat(sql.replaceAll("\\s+", " "))
+            .contains("id IN (1, 2)")
+            .contains("score BETWEEN 10 AND 20");
+
+        InvalidRangeQuery invalid = new InvalidRangeQuery();
+        invalid.range = "not-a-range";
+        assertThatThrownBy(() -> QueryWrapperHelper.build(invalid))
+            .isInstanceOf(BadRequestException.class);
+    }
+
+    /**
+     * IS_NULL / IS_NOT_NULL 传入 Boolean.FALSE 时不生成过滤条件。
+     */
+    @Test
+    void shouldSkipIsNullWhenBooleanFalse() {
+        NullFlagQuery falseQuery = new NullFlagQuery(Boolean.FALSE);
+        assertThat(QueryWrapperHelper.build(falseQuery).toSQL()).doesNotContain("IS NULL");
+
+        NullFlagQuery trueQuery = new NullFlagQuery(Boolean.TRUE);
+        assertThat(QueryWrapperHelper.build(trueQuery).toSQL()).contains("deleted_at IS NULL");
     }
 
     /**
@@ -169,6 +235,31 @@ class QueryWrapperHelperTest {
          */
         DeptQuery(Long deptId) {
             this.deptId = deptId;
+        }
+    }
+
+    private static final class RangeAndArrayQuery {
+
+        @Query(type = QueryType.IN, columns = {"id"})
+        private int[] ids;
+
+        @Query(type = QueryType.BETWEEN, columns = {"score"})
+        private Set<Integer> range;
+    }
+
+    private static final class InvalidRangeQuery {
+
+        @Query(type = QueryType.BETWEEN, columns = {"score"})
+        private String range;
+    }
+
+    private static final class NullFlagQuery {
+
+        @Query(type = QueryType.IS_NULL)
+        private final Boolean deletedAt;
+
+        private NullFlagQuery(Boolean deletedAt) {
+            this.deletedAt = deletedAt;
         }
     }
 }
