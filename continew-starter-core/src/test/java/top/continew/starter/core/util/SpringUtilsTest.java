@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.context.ApplicationContext;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.accept.ContentNegotiationManager;
@@ -38,6 +39,7 @@ import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.resource.ResourceHttpRequestHandler;
+import org.springframework.web.util.ServletRequestPathUtils;
 import org.springframework.web.util.UrlPathHelper;
 
 import jakarta.servlet.ServletContext;
@@ -262,6 +264,62 @@ class SpringUtilsTest {
             springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
             SpringUtils.deRegisterResourceHandler(Map.of("/absent", "/data/absent"));
             assertThat(mapping.getHandlerMap()).containsKey("/static/**");
+        }
+    }
+
+    @Test
+    @DisplayName("注册后带尾斜杠或无前导斜杠注销时同步清理 handlerMap 与 PathPattern 路由")
+    void shouldRegisterAndDeregisterAcrossTrailingAndLeadingSlashVariants() throws Exception {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = new GenericWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.getBeanFactory().registerSingleton("resourceHandlerMapping", mapping);
+            context.getBeanFactory().registerSingleton("mvcContentNegotiationManager",
+                new ContentNegotiationManager());
+            context.getBeanFactory().registerSingleton("mvcUrlPathHelper", new UrlPathHelper());
+            context.refresh();
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(Map.of("files///", "/data/files"));
+            assertThat(mapping.getHandlerMap()).containsKey("/files/**");
+
+            MockHttpServletRequest activeRequest = new MockHttpServletRequest("GET",
+                "/files/demo.png");
+            ServletRequestPathUtils.parseAndCache(activeRequest);
+            assertThat(mapping.getHandler(activeRequest)).isNotNull();
+
+            SpringUtils.deRegisterResourceHandler(Map.of("/files/", "/data/files"));
+            assertThat(mapping.getHandlerMap()).doesNotContainKey("/files/**");
+
+            MockHttpServletRequest removedRequest = new MockHttpServletRequest("GET",
+                "/files/demo.png");
+            ServletRequestPathUtils.parseAndCache(removedRequest);
+            assertThat(mapping.getHandler(removedRequest)).isNull();
+        }
+    }
+
+    @Test
+    @DisplayName("空映射或空白路径键被安全忽略，不误注册根通配符")
+    void shouldIgnoreEmptyAndBlankResourceHandlerEntries() {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = new GenericWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.getBeanFactory().registerSingleton("resourceHandlerMapping", mapping);
+            context.getBeanFactory().registerSingleton("mvcContentNegotiationManager",
+                new ContentNegotiationManager());
+            context.getBeanFactory().registerSingleton("mvcUrlPathHelper", new UrlPathHelper());
+            context.refresh();
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(null);
+            SpringUtils.registerResourceHandler(Map.of());
+            SpringUtils.registerResourceHandler(Map.of("  ", "/data/blank"));
+            SpringUtils.deRegisterResourceHandler(null);
+            SpringUtils.deRegisterResourceHandler(Map.of(" ", "/data/blank"));
+
+            assertThat(mapping.getHandlerMap()).isEmpty();
         }
     }
 }

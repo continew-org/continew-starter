@@ -28,6 +28,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerExecutionChain;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
+import org.springframework.web.servlet.handler.AbstractUrlHandlerMapping;
 import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.util.UrlPathHelper;
@@ -51,6 +52,7 @@ public class SpringUtils {
 
     private static final AntPathMatcher ANT_PATH_MATCHER = new AntPathMatcher();
     private static final PathPatternParser PATH_PATTERN_PARSER = PathPatternParser.defaultInstance;
+    private static final Object RESOURCE_HANDLER_LOCK = new Object();
 
     private SpringUtils() {
     }
@@ -158,17 +160,20 @@ public class SpringUtils {
      * @param handlerMap 静态资源映射
      */
     public static void deRegisterResourceHandler(Map<String, String> handlerMap) {
-        ApplicationContext applicationContext = SpringUtil.getApplicationContext();
-        // 获取已经注册的映射
-        final HandlerMapping resourceHandlerMapping = applicationContext
-            .getBean("resourceHandlerMapping", HandlerMapping.class);
-        final Map<String, Object> oldHandlersByPath = (Map<String, Object>) ReflectUtil
-            .getFieldValue(resourceHandlerMapping, "handlerMap");
-        // 移除之前注册的映射
-        for (Map.Entry<String, String> entry : handlerMap.entrySet()) {
-            String pathPattern =
-                CharSequenceUtil.appendIfMissing(entry.getKey(), StringConstants.PATH_PATTERN);
-            oldHandlersByPath.remove(pathPattern);
+        if (handlerMap == null || handlerMap.isEmpty()) {
+            return;
+        }
+        synchronized (RESOURCE_HANDLER_LOCK) {
+            ApplicationContext applicationContext = SpringUtil.getApplicationContext();
+            final HandlerMapping resourceHandlerMapping = applicationContext
+                .getBean("resourceHandlerMapping", HandlerMapping.class);
+            for (Map.Entry<String, String> entry : handlerMap.entrySet()) {
+                if (CharSequenceUtil.isBlank(entry.getKey())) {
+                    continue;
+                }
+                String pathPattern = normalizeResourcePattern(entry.getKey());
+                removeRegisteredHandler(resourceHandlerMapping, pathPattern);
+            }
         }
     }
 
@@ -178,37 +183,82 @@ public class SpringUtils {
      * @param handlerMap 静态资源映射
      */
     public static void registerResourceHandler(Map<String, String> handlerMap) {
-        ApplicationContext applicationContext = SpringUtil.getApplicationContext();
-        // 获取已经注册的映射
-        final HandlerMapping resourceHandlerMapping = applicationContext
-            .getBean("resourceHandlerMapping", HandlerMapping.class);
-        final Map<String, Object> oldHandlersByPath = (Map<String, Object>) ReflectUtil
-            .getFieldValue(resourceHandlerMapping, "handlerMap");
-        // 重新注册映射
-        final ServletContext servletContext = applicationContext.getBean(ServletContext.class);
-        final ContentNegotiationManager contentNegotiationManager = applicationContext
-            .getBean("mvcContentNegotiationManager", ContentNegotiationManager.class);
-        // mvcUrlPathHelper 在 Spring 7.0 标记 forRemoval，显式传递以保持相对路径编码语义，
-        // 随 Spring 移除该构造器时一并迁移
-        final UrlPathHelper urlPathHelper =
-            applicationContext.getBean("mvcUrlPathHelper", UrlPathHelper.class);
-        final ResourceHandlerRegistry resourceHandlerRegistry = new ResourceHandlerRegistry(
-            applicationContext, servletContext, contentNegotiationManager, urlPathHelper);
-        for (Map.Entry<String, String> entry : handlerMap.entrySet()) {
-            // 移除之前注册的映射
-            String pathPattern =
-                CharSequenceUtil.appendIfMissing(CharSequenceUtil.removeSuffix(entry
-                    .getKey(), StringConstants.SLASH), StringConstants.PATH_PATTERN);
-            oldHandlersByPath.remove(pathPattern);
-            // 重新注册映射
-            String resourceLocations =
-                CharSequenceUtil.appendIfMissing(entry.getValue(), StringConstants.SLASH);
-            resourceHandlerRegistry.addResourceHandler(pathPattern)
-                .addResourceLocations("file:" + resourceLocations);
+        if (handlerMap == null || handlerMap.isEmpty()) {
+            return;
         }
-        final Map<String, ?> additionalUrlsByPattern = ReflectUtil
-            .<SimpleUrlHandlerMapping>invoke(resourceHandlerRegistry, "getHandlerMapping")
-            .getUrlMap();
+        synchronized (RESOURCE_HANDLER_LOCK) {
+            ApplicationContext applicationContext = SpringUtil.getApplicationContext();
+            final HandlerMapping resourceHandlerMapping = applicationContext
+                .getBean("resourceHandlerMapping", HandlerMapping.class);
+            final ServletContext servletContext = applicationContext.getBean(ServletContext.class);
+            final ContentNegotiationManager contentNegotiationManager = applicationContext
+                .getBean("mvcContentNegotiationManager", ContentNegotiationManager.class);
+            // mvcUrlPathHelper 在 Spring 7.0 标记 forRemoval，显式传递以保持相对路径编码语义，
+            // 随 Spring 移除该构造器时一并迁移
+            final UrlPathHelper urlPathHelper =
+                applicationContext.getBean("mvcUrlPathHelper", UrlPathHelper.class);
+            final ResourceHandlerRegistry resourceHandlerRegistry = new ResourceHandlerRegistry(
+                applicationContext, servletContext, contentNegotiationManager, urlPathHelper);
+            boolean hasRegistration = false;
+            for (Map.Entry<String, String> entry : handlerMap.entrySet()) {
+                if (CharSequenceUtil.hasBlank(entry.getKey(), entry.getValue())) {
+                    continue;
+                }
+                String pathPattern = normalizeResourcePattern(entry.getKey());
+                String resourceLocations =
+                    CharSequenceUtil.appendIfMissing(entry.getValue().trim(),
+                        StringConstants.SLASH);
+                resourceHandlerRegistry.addResourceHandler(pathPattern)
+                    .addResourceLocations("file:" + resourceLocations);
+                hasRegistration = true;
+            }
+            if (!hasRegistration) {
+                return;
+            }
+            final SimpleUrlHandlerMapping additionalMapping = ReflectUtil
+                .<SimpleUrlHandlerMapping>invoke(resourceHandlerRegistry, "getHandlerMapping");
+            if (additionalMapping == null) {
+                return;
+            }
+            final Map<String, ?> additionalUrlsByPattern = additionalMapping.getUrlMap();
+            for (String pathPattern : additionalUrlsByPattern.keySet()) {
+                removeRegisteredHandler(resourceHandlerMapping, pathPattern);
+            }
+            registerHandlers(resourceHandlerMapping, additionalUrlsByPattern);
+        }
+    }
+
+    private static String normalizeResourcePattern(String rawPath) {
+        String normalized = rawPath.trim();
+        while (normalized.endsWith(StringConstants.SLASH)) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        normalized = CharSequenceUtil.prependIfMissing(normalized, StringConstants.SLASH);
+        if (StringConstants.SLASH.equals(normalized)) {
+            return StringConstants.PATH_PATTERN;
+        }
+        return CharSequenceUtil.appendIfMissing(normalized, StringConstants.PATH_PATTERN);
+    }
+
+    private static void removeRegisteredHandler(HandlerMapping resourceHandlerMapping,
+        String pathPattern) {
+        if (resourceHandlerMapping instanceof AbstractUrlHandlerMapping urlHandlerMapping) {
+            urlHandlerMapping.unregisterHandler(pathPattern);
+            return;
+        }
+        Map<?, ?> oldHandlersByPath = (Map<?, ?>) ReflectUtil
+            .getFieldValue(resourceHandlerMapping, "handlerMap");
+        if (oldHandlersByPath != null) {
+            oldHandlersByPath.remove(pathPattern);
+        }
+    }
+
+    private static void registerHandlers(HandlerMapping resourceHandlerMapping,
+        Map<String, ?> additionalUrlsByPattern) {
+        if (resourceHandlerMapping instanceof AbstractUrlHandlerMapping urlHandlerMapping) {
+            additionalUrlsByPattern.forEach(urlHandlerMapping::registerHandler);
+            return;
+        }
         ReflectUtil.<Void>invoke(resourceHandlerMapping, "registerHandlers",
             additionalUrlsByPattern);
     }

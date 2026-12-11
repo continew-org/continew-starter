@@ -219,7 +219,8 @@ public class ServletUtils extends JakartaServletUtil {
      * @since 2.15.1
      */
     public static boolean isMultipart(HttpServletRequest request) {
-        return StrUtil.startWithIgnoreCase(request.getContentType(), "multipart/");
+        return request != null
+            && StrUtil.startWithIgnoreCase(request.getContentType(), "multipart/");
     }
 
     /**
@@ -231,8 +232,9 @@ public class ServletUtils extends JakartaServletUtil {
      * @since 2.15.1
      */
     public static boolean isForm(HttpServletRequest request) {
-        return StrUtil.contains(request.getContentType(),
-            MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+        return request != null
+            && StrUtil.containsIgnoreCase(request.getContentType(),
+                MediaType.APPLICATION_FORM_URLENCODED_VALUE);
     }
 
     /**
@@ -244,6 +246,8 @@ public class ServletUtils extends JakartaServletUtil {
      * @since 2.15.1
      */
     public static boolean isStream(HttpServletResponse response) {
-        return StrUtil.contains(response.getContentType(), MediaType.TEXT_EVENT_STREAM_VALUE);
+        return response != null
+            && StrUtil.containsIgnoreCase(response.getContentType(),
+                MediaType.TEXT_EVENT_STREAM_VALUE);
     }
 }

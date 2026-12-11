@@ -19,6 +19,7 @@ package top.continew.starter.core.util;
 import cn.hutool.core.date.DatePattern;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.io.file.FileNameUtil;
+import cn.hutool.core.text.CharSequenceUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.URLUtil;
 import org.slf4j.Logger;
@@ -26,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
+import top.continew.starter.core.constant.StringConstants;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.File;
@@ -33,8 +35,11 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Objects;
 
 /**
  * 文件工具类
@@ -57,33 +62,45 @@ public class FileUploadUtils {
      * @param filePath               文件路径
      * @param isKeepOriginalFilename 是否保留原文件名
      * @return 目标文件对象
+     * @throws IllegalArgumentException 源文件为空或文件路径为空白
      */
     public static File upload(MultipartFile multipartFile, String filePath,
         boolean isKeepOriginalFilename) {
+        if (multipartFile == null) {
+            throw new IllegalArgumentException("multipartFile must not be null");
+        }
+        if (CharSequenceUtil.isBlank(filePath)) {
+            throw new IllegalArgumentException("filePath must not be blank");
+        }
         // 先剥离原始文件名中的任何目录成分（/、\），避免 ../../ 等路径穿越字符进入落盘文件名
         String originalFilename = FileNameUtil.getName(multipartFile.getOriginalFilename());
         String extensionName = FileNameUtil.extName(originalFilename);
+        String suffix = CharSequenceUtil.isNotBlank(extensionName)
+            ? StringConstants.DOT + extensionName
+            : StringConstants.EMPTY;
         String fileName;
         if (isKeepOriginalFilename) {
-            fileName = "%s-%s.%s".formatted(FileNameUtil.getPrefix(originalFilename),
+            String prefix = FileNameUtil.getPrefix(originalFilename);
+            if (CharSequenceUtil.isBlank(prefix) || StringConstants.DOT.equals(prefix)
+                || "..".equals(prefix)) {
+                prefix = IdUtil.fastSimpleUUID();
+            }
+            fileName = "%s-%s%s".formatted(prefix,
                 DateUtil.format(LocalDateTime
                     .now(ZoneId.systemDefault()), DatePattern.PURE_DATETIME_MS_PATTERN),
-                extensionName);
+                suffix);
         } else {
-            fileName = "%s.%s".formatted(IdUtil.fastSimpleUUID(), extensionName);
+            fileName = IdUtil.fastSimpleUUID() + suffix;
         }
         try {
-            // 规范化目标目录与目标文件后，校验目标文件仍位于目标目录内，从根本上阻断路径穿越
-            File baseDir = new File(filePath).getCanonicalFile();
-            File dest = new File(baseDir, fileName).getCanonicalFile();
-            if (!dest.toPath().startsWith(baseDir.toPath())) {
+            // 规范化目标目录与目标文件后，校验目标文件严格位于目标目录内，阻断路径穿越
+            Path basePath = new File(filePath).getCanonicalFile().toPath();
+            Path destPath = new File(basePath.toFile(), fileName).getCanonicalFile().toPath();
+            if (!destPath.startsWith(basePath) || destPath.equals(basePath)) {
                 throw new IOException("非法文件名: " + multipartFile.getOriginalFilename());
             }
-            // 如果父路径不存在，自动创建
-            if (!dest.getParentFile().exists() && (!dest.getParentFile().mkdirs())) {
-                LOGGER.error("Create upload file parent path failed.");
-            }
-            // 文件写入
+            Files.createDirectories(destPath.getParent());
+            File dest = destPath.toFile();
             multipartFile.transferTo(dest);
             return dest;
         } catch (Exception e) {
@@ -97,9 +114,15 @@ public class FileUploadUtils {
      *
      * @param response 响应对象
      * @param file     文件
+     * @throws IOException IO 异常
      */
     public static void download(HttpServletResponse response, File file) throws IOException {
-        download(response, new FileInputStream(file), file.getName());
+        Objects.requireNonNull(response, "response must not be null");
+        Objects.requireNonNull(file, "file must not be null");
+        try (InputStream inputStream = new FileInputStream(file)) {
+            response.setContentLengthLong(file.length());
+            download(response, inputStream, file.getName());
+        }
     }
 
     /**
@@ -108,17 +131,22 @@ public class FileUploadUtils {
      * @param response    响应对象
      * @param inputStream 文件流
      * @param fileName    文件名
+     * @throws IOException IO 异常
      * @since 2.5.0
      */
     public static void download(HttpServletResponse response,
         InputStream inputStream,
         String fileName) throws IOException {
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
-            "attachment; filename=" + URLUtil.encode(fileName));
-        try (inputStream; var outputStream = response.getOutputStream()) {
-            response.setContentLengthLong(inputStream.transferTo(outputStream));
+        Objects.requireNonNull(inputStream, "inputStream must not be null");
+        try (inputStream) {
+            Objects.requireNonNull(response, "response must not be null");
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=" + URLUtil.encode(CharSequenceUtil.nullToEmpty(fileName)));
+            try (var outputStream = response.getOutputStream()) {
+                inputStream.transferTo(outputStream);
+            }
         }
     }
 }
