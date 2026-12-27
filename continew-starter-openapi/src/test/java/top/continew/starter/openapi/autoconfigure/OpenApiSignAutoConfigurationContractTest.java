@@ -210,6 +210,12 @@ class OpenApiSignAutoConfigurationContractTest {
             "continew-starter.openapi.include-paths=/*.do")
             .run(context -> assertThat(context).hasFailed());
         this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=/open*")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=/api/v1*")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
             "continew-starter.openapi.include-paths=*")
             .run(context -> assertThat(context).hasFailed());
         this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
@@ -218,17 +224,18 @@ class OpenApiSignAutoConfigurationContractTest {
     }
 
     /**
-     * 拦截路径为 Servlet 合法通配（/*、*.do 与精确路径）时装配成功：合法根通配不得被误拒。
+     * 拦截路径为 Servlet 合法通配（/*、*.do、精确路径与根映射 /）时装配成功：合法根通配不得被误拒。
      */
     @Test
     void shouldAcceptServletLegalWildcardPatterns() {
         this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
-            "continew-starter.openapi.include-paths=/*,*.do,/open/api/order")
+            "continew-starter.openapi.include-paths=/*,*.do,/open/api/order,/")
             .run(context -> {
                 assertThat(context).hasNotFailed();
                 FilterRegistrationBean<?> bean =
                     context.getBean("openApiSignFilter", FilterRegistrationBean.class);
-                assertThat(bean.getUrlPatterns()).containsExactly("/*", "*.do", "/open/api/order");
+                assertThat(bean.getUrlPatterns()).containsExactly("/*", "*.do", "/open/api/order",
+                    "/");
             });
     }
 

@@ -102,6 +102,8 @@ public class OpenApiSignAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public ReplayGuard replayGuard() {
+        LOGGER.warn(
+            "[ContiNew Starter] - OpenApiSign 默认使用 JVM 内存重放防护，仅适用于单实例部署，多实例部署请提供集中式 ReplayGuard Bean");
         return new DefaultReplayGuard();
     }
 
