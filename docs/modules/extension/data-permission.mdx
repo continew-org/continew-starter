@@ -160,7 +160,7 @@ mapper.selectPage(page, queryWrapper);
 - 数据权限拦截器位于分页插件之前。
 - 当前语句未被 `@InterceptorIgnore(dataPermission = "true")`（方法级或接口级）或线程级全局忽略豁免。
 
-满足上述条件时，受保护查询设置 `countId` 会在 count 执行前抛出 `DataPermissionException`。
+满足上述条件时，受保护查询设置 `countId` 会在 count 执行前抛出 `DataPermissionException`。`countId` 指向不存在的语句时，分页插件原本会告警并回退到自动 count；守卫不区分有效与无效 `countId`，受保护查询配置任意非空 `countId` 一律失败关闭。
 
 ```java
 Page<User> page = new Page<>(1, 10);
@@ -198,7 +198,7 @@ MyBatis Plus 未提供全局忽略的配置键。线程级全局忽略通过 `In
 MyBatis 的 statement ID 由 Mapper 接口全限定名与方法名组成，不包含参数签名，同名重载共用一个 ID。默认处理器按方法名汇总整个接口层级的声明：
 
 - 不同参数签名的注解必须相同，解析结果按签名排序，与反射顺序无关。
-- 同一签名以最具体的声明为准。子接口覆盖父接口方法后未重复注解时，该方法按未保护处理，与 MyBatis 实际调用的声明一致；需要保护时在覆盖方法上重新标注 `@DataPermission`。
+- 同一签名以最具体的声明为准。子接口覆盖父接口方法后未重复注解时，该方法按未保护处理，与 MyBatis 实际调用的声明一致；需要保护时在覆盖方法上重新标注 `@DataPermission`。同一签名的父接口与子接口均带注解且值不同时视为冲突（不以后者覆盖）。
 - 启用数据权限过滤时，带注解与未带注解的签名混用、注解值不一致，或关联接口的同签名声明冲突会抛出 `DataPermissionException` 并中断查询。
 - 带 `@Select`、`@Insert`、`@Update`、`@Delete` 等 statement 注解的 public static 方法会被 MyBatis 注解构建器注册为 statement，参与解析；未携带 statement 注解的静态方法、默认方法、私有方法与桥接方法不参与解析。
 

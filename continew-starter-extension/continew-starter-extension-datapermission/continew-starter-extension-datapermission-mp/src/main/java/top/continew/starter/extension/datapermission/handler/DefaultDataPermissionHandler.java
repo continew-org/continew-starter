@@ -156,22 +156,24 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
         String className = mappedStatementId.substring(0, lastDotIndex);
         String methodName = mappedStatementId.substring(lastDotIndex + 1);
         Map<String, MethodResolution> methodResolutions = annotationCache
-            .computeIfAbsent(className, this::resolveMapperMethods);
+            .computeIfAbsent(className, key -> this.resolveMapperMethods(key, mappedStatementId));
         return methodResolutions.get(methodName);
     }
 
     /**
      * 解析 Mapper 全部方法的注解，结果按方法名索引
      *
-     * @param className Mapper 类名
+     * @param className         Mapper 类名
+     * @param mappedStatementId 触发解析的 Mapper 方法 ID，用于类加载失败的诊断
      * @return 以方法名为键的解析结果
      */
-    private Map<String, MethodResolution> resolveMapperMethods(String className) {
+    private Map<String, MethodResolution> resolveMapperMethods(String className,
+        String mappedStatementId) {
         Class<?> mapperClass;
         try {
             mapperClass = Class.forName(className);
         } catch (ClassNotFoundException e) {
-            throw DataPermissionException.methodNotFound(className);
+            throw DataPermissionException.methodNotFound(mappedStatementId);
         }
         Map<String, List<Method>> methodsByName = new HashMap<>();
         this.collectMapperMethods(mapperClass, methodsByName, new LinkedHashSet<>());

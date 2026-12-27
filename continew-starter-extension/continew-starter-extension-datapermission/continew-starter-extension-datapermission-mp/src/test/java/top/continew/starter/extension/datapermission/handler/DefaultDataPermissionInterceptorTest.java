@@ -24,9 +24,11 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.plugins.IgnoreStrategy;
 import com.baomidou.mybatisplus.core.plugins.InterceptorIgnoreHelper;
+import com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.session.ResultHandler;
 import org.apache.ibatis.session.RowBounds;
 import org.junit.jupiter.api.Test;
 import top.continew.starter.extension.datapermission.annotation.DataPermission;
@@ -41,10 +43,14 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 默认数据权限拦截器测试：自定义 count 守卫遵循 MyBatis Plus 的忽略标记。
+ * 默认数据权限拦截器测试：自定义 count 守卫的豁免边界与失败关闭。
  *
- * <p>忽略标记命中时，父类 {@code DataPermissionInterceptor} 跳过 SQL 改写；守卫也必须跳过
- * 拒绝，否则原本明确豁免的语句会因 countId 被拦截。全局忽略由
+ * <p>守卫条件与分页插件的 count 执行条件一致，命中任一豁免（忽略标记、自定义处理器、
+ * 无分页参数、负 pageSize、searchCount(false)、自定义 resultHandler、未配置 countId、
+ * isFilter() 为 false 或未注解语句）时不拒绝；
+ * 受保护查询配置任意非空 countId（含无法解析的语句）一律拒绝。忽略标记命中时，父类
+ * {@code DataPermissionInterceptor} 跳过 SQL 改写；守卫也必须跳过拒绝，否则原本明确
+ * 豁免的语句会因 countId 被拦截。全局忽略由
  * {@link InterceptorIgnoreHelper#execute(IgnoreStrategy, Runnable)} 设置线程级策略，
  * MyBatis Plus 3.5.18.1 未提供对应的配置键。</p>
  *
@@ -95,6 +101,110 @@ class DefaultDataPermissionInterceptorTest {
             () -> invoke(configuration, MethodIgnoredMapper.class, "selectProtected"));
     }
 
+    @Test
+    void shouldNotGuardForCustomDataPermissionHandler() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+        DataPermissionInterceptor interceptor = new DefaultDataPermissionInterceptor(
+            (where, mappedStatementId) -> where);
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "selectProtected", interceptor, pageWithCountId("countUsers"),
+            Executor.NO_RESULT_HANDLER));
+    }
+
+    @Test
+    void shouldAllowCustomCountForNegativePageSize() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+        Page<Object> page = new Page<>(1, -1);
+        page.setCountId("countUsers");
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "selectProtected", interceptorOf(new TestUserDataProvider()), page,
+            Executor.NO_RESULT_HANDLER));
+    }
+
+    @Test
+    void shouldAllowCustomCountWhenSearchCountDisabled() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+        Page<Object> page = new Page<>(1, 10);
+        page.setCountId("countUsers");
+        page.setSearchCount(false);
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "selectProtected", interceptorOf(new TestUserDataProvider()), page,
+            Executor.NO_RESULT_HANDLER));
+    }
+
+    @Test
+    void shouldAllowCustomCountForCustomResultHandler() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+        ResultHandler<Object> resultHandler = resultContext -> {
+        };
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "selectProtected", interceptorOf(new TestUserDataProvider()),
+            pageWithCountId("countUsers"), resultHandler));
+    }
+
+    @Test
+    void shouldAllowCustomCountWhenFilteringDisabled() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "selectProtected", interceptorOf(new TestUserDataProvider(false)),
+            pageWithCountId("countUsers"), Executor.NO_RESULT_HANDLER));
+    }
+
+    @Test
+    void shouldRejectUnresolvableCountId() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+
+        assertThrows(DataPermissionException.class, () -> invoke(configuration,
+            MethodIgnoredMapper.class, "selectProtected", interceptorOf(
+                new TestUserDataProvider()),
+            pageWithCountId("countMissingStatement"),
+            Executor.NO_RESULT_HANDLER));
+    }
+
+    @Test
+    void shouldAllowCustomCountWhenPageAbsent() throws SQLException {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+
+        interceptorOf(new TestUserDataProvider()).willDoQuery(null, configuration
+            .getMappedStatement(MethodIgnoredMapper.class.getName() + ".selectProtected"),
+            "notAPageParameter", RowBounds.DEFAULT, Executor.NO_RESULT_HANDLER, null);
+    }
+
+    @Test
+    void shouldAllowCustomCountWithoutCountId() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "selectProtected", interceptorOf(new TestUserDataProvider()),
+            new Page<>(1, 10), Executor.NO_RESULT_HANDLER));
+    }
+
+    @Test
+    void shouldAllowCustomCountForUnannotatedStatement() {
+        MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+
+        assertDoesNotThrow(() -> invoke(configuration, MethodIgnoredMapper.class,
+            "countUsers", interceptorOf(new TestUserDataProvider()),
+            pageWithCountId("countUsers"), Executor.NO_RESULT_HANDLER));
+    }
+
+    private static Page<Object> pageWithCountId(String countId) {
+        Page<Object> page = new Page<>(1, 10);
+        page.setCountId(countId);
+        return page;
+    }
+
+    private static DataPermissionInterceptor interceptorOf(
+        DataPermissionUserDataProvider provider) {
+        return new DefaultDataPermissionInterceptor(
+            new DefaultDataPermissionHandler(provider));
+    }
+
     private static MybatisConfiguration configurationOf(Class<?> mapperClass) {
         MybatisConfiguration configuration = new MybatisConfiguration();
         configuration.addMapper(mapperClass);
@@ -104,14 +214,21 @@ class DefaultDataPermissionInterceptorTest {
     private static void invoke(MybatisConfiguration configuration,
         Class<?> mapperClass,
         String methodName) {
-        Page<Object> page = new Page<>(1, 10);
-        page.setCountId("countUsers");
+        invoke(configuration, mapperClass, methodName, interceptorOf(
+            new TestUserDataProvider()), pageWithCountId("countUsers"),
+            Executor.NO_RESULT_HANDLER);
+    }
+
+    private static void invoke(MybatisConfiguration configuration,
+        Class<?> mapperClass,
+        String methodName,
+        DataPermissionInterceptor interceptor,
+        IPage<?> page,
+        ResultHandler<?> resultHandler) {
         try {
-            new DefaultDataPermissionInterceptor(new DefaultDataPermissionHandler(
-                new TestUserDataProvider()))
-                .willDoQuery(null, configuration
-                    .getMappedStatement(mapperClass.getName() + "." + methodName), page,
-                    RowBounds.DEFAULT, Executor.NO_RESULT_HANDLER, null);
+            interceptor.willDoQuery(null, configuration
+                .getMappedStatement(mapperClass.getName() + "." + methodName), page,
+                RowBounds.DEFAULT, resultHandler, null);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
@@ -142,9 +259,19 @@ class DefaultDataPermissionInterceptorTest {
 
     private static final class TestUserDataProvider implements DataPermissionUserDataProvider {
 
+        private final boolean filter;
+
+        private TestUserDataProvider() {
+            this(true);
+        }
+
+        private TestUserDataProvider(boolean filter) {
+            this.filter = filter;
+        }
+
         @Override
         public boolean isFilter() {
-            return true;
+            return filter;
         }
 
         @Override

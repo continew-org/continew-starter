@@ -52,6 +52,7 @@ public final class DefaultDataPermissionInterceptor extends DataPermissionInterc
      * {@code DataPermissionHandler} 时，守卫不介入，由实现自行保证 count 语句的数据范围。</p>
      *
      * @param dataPermissionHandler 数据权限处理器
+     * @since 3.1.0
      */
     public DefaultDataPermissionInterceptor(DataPermissionHandler dataPermissionHandler) {
         super(dataPermissionHandler);
@@ -75,6 +76,10 @@ public final class DefaultDataPermissionInterceptor extends DataPermissionInterc
      * <p>条件与分页插件的 count 执行条件一致：分页参数存在、允许计数、同步查询且配置了
      * countId。此时 count 语句将绕过数据权限单独执行。忽略标记命中时不拒绝，与父类跳过
      * 数据权限改写的语义一致。</p>
+     *
+     * <p>countId 无法解析到已有语句时，分页插件会告警并回退到自动 count；守卫不区分有效
+     * 与无效 countId，受保护查询配置任意非空 countId 一律失败关闭，避免依赖回退链路中的
+     * 查询改写保证。</p>
      *
      * @param mappedStatement 当前语句
      * @param parameter       查询参数

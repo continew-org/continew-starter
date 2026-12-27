@@ -74,9 +74,12 @@ class DefaultDataPermissionHandlerTest {
     void shouldRejectUnknownMapper() {
         DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
             new TestUserDataProvider(true, null));
+        String statementId = "example.missing.Mapper.selectList";
 
-        assertThrows(DataPermissionException.class,
-            () -> handler.getSqlSegment(null, "example.missing.Mapper.selectList"));
+        DataPermissionException exception = assertThrows(DataPermissionException.class,
+            () -> handler.getSqlSegment(null, statementId));
+
+        assertTrue(exception.getMessage().contains(statementId), exception.getMessage());
     }
 
     @Test
@@ -270,18 +273,23 @@ class DefaultDataPermissionHandlerTest {
     }
 
     @Test
-    void shouldKeepColdAndHotResolutionConsistent() {
-        DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
-            new TestUserDataProvider(true, DEPT_USER_DATA));
+    void shouldNotFallBackToCountSuffixAnnotation() {
+        CountingProvider provider = new CountingProvider(true, DEPT_USER_DATA);
+        DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(provider);
+        Expression where = new EqualsTo(new Column("id"), new LongValue(1));
+        String statementId = CountSuffixedMapper.class.getName() + ".selectPage";
+        String countStatementId = CountSuffixedMapper.class.getName() + ".selectPage_COUNT";
 
-        Expression first = handler.getSqlSegment(null, ANNOTATED_STATEMENT);
-        Expression unprotected = handler.getSqlSegment(null,
-            TestMapper.class.getName() + ".selectWithoutDataPermission");
-        Expression second = handler.getSqlSegment(null, ANNOTATED_STATEMENT);
+        Expression cold = handler.getSqlSegment(where, statementId);
+        Expression count = handler.getSqlSegment(where, countStatementId);
+        Expression hot = handler.getSqlSegment(where, statementId);
 
-        assertNotNull(first);
-        assertSame(null, unprotected);
-        assertEquals(first.toString(), second.toString());
+        assertSame(where, cold);
+        assertSame(where, hot);
+        assertNotNull(count);
+        assertTrue(count.toString().contains("dept_id"), count.toString());
+        assertEquals(1, provider.filterCalls);
+        assertEquals(1, provider.userDataCalls);
     }
 
     @Test
@@ -382,6 +390,15 @@ class DefaultDataPermissionHandlerTest {
         void selectList();
 
         void selectList(String id);
+    }
+
+    interface CountSuffixedMapper {
+
+        void selectPage();
+
+        @DataPermission
+        @SuppressWarnings({"checkstyle:MethodName", "checkstyle:AbbreviationAsWordInName"})
+        long selectPage_COUNT();
     }
 
     interface ParentMapper {
