@@ -18,6 +18,7 @@ package top.continew.starter.extension.datapermission.handler;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -161,17 +162,20 @@ class DefaultDataPermissionInterceptorTest {
         DataPermissionInterceptor interceptor = interceptorOf(new TestUserDataProvider());
         Page<Object> page = pageWithCountId("countMissingStatement");
 
-        assertThrows(DataPermissionException.class, () -> invoke(configuration,
-            MethodIgnoredMapper.class, "selectProtected", interceptor, page,
-            Executor.NO_RESULT_HANDLER));
+        DataPermissionException exception = assertThrows(DataPermissionException.class,
+            () -> invoke(configuration, MethodIgnoredMapper.class, "selectProtected",
+                interceptor, page, Executor.NO_RESULT_HANDLER));
+
+        assertTrue(exception.getMessage().contains("Remove countId from the page"),
+            exception.getMessage());
     }
 
     @Test
-    void shouldAllowCustomCountWhenPageAbsent() {
+    void shouldAllowCustomCountWhenPageAbsent() throws SQLException {
         MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
         DataPermissionInterceptor interceptor = interceptorOf(new TestUserDataProvider());
 
-        assertDoesNotThrow(() -> interceptor.willDoQuery(null, configuration
+        assertTrue(interceptor.willDoQuery(null, configuration
             .getMappedStatement(MethodIgnoredMapper.class.getName() + ".selectProtected"),
             "notAPageParameter", RowBounds.DEFAULT, Executor.NO_RESULT_HANDLER, null));
     }

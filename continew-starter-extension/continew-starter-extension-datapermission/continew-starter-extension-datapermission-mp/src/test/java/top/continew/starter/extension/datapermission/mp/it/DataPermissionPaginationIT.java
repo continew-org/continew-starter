@@ -42,7 +42,8 @@ import java.util.Set;
  * 数据权限与分页计数集成测试：自动 count 继承过滤条件，自定义 count 不能绕过数据范围。
  *
  * <p>种子用户：1、2 属部门 10，3 属部门 20，4 属部门 30，5 属部门 11（10 的子节点）；
- * 角色 100 关联部门 10 与 20，各范围期望行集互不相同。</p>
+ * 角色 100 关联部门 10 与 20，各范围期望行集互不相同。忽略与未保护用例以部门 20 构造用户
+ * 数据，使主查询被错误改写时的过滤首页（仅 3）与未过滤首页（1、2）可区分。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -153,7 +154,7 @@ class DataPermissionPaginationIT extends MySqlSupport {
         this.runner().run(context -> {
             ItDpUserMapper mapper = context.getBean(ItDpUserMapper.class);
             seedPermissionData();
-            applyUserData(true, deptUser(10L));
+            applyUserData(true, deptUser(20L));
 
             Page<ItDpUser> page = new Page<>(1, 2);
             page.addOrder(OrderItem.asc("id"));
@@ -173,7 +174,7 @@ class DataPermissionPaginationIT extends MySqlSupport {
         this.runner().run(context -> {
             ItDpIgnoredUserMapper mapper = context.getBean(ItDpIgnoredUserMapper.class);
             seedPermissionData();
-            applyUserData(true, deptUser(10L));
+            applyUserData(true, deptUser(20L));
 
             Page<ItDpUser> page = new Page<>(1, 2);
             page.addOrder(OrderItem.asc("id"));
@@ -193,7 +194,7 @@ class DataPermissionPaginationIT extends MySqlSupport {
         this.runner().run(context -> {
             ItDpUserMapper mapper = context.getBean(ItDpUserMapper.class);
             seedPermissionData();
-            applyUserData(true, deptUser(10L));
+            applyUserData(true, deptUser(20L));
 
             Page<ItDpUser> page = new Page<>(1, 2);
             page.addOrder(OrderItem.asc("id"));
@@ -272,7 +273,7 @@ class DataPermissionPaginationIT extends MySqlSupport {
         this.runner().run(context -> {
             ItDpUserMapper mapper = context.getBean(ItDpUserMapper.class);
             seedPermissionData();
-            applyUserData(true, deptUser(10L));
+            applyUserData(true, deptUser(20L));
 
             Page<ItDpUser> page = new Page<>(1, 2);
             page.addOrder(OrderItem.asc("id"));
@@ -302,9 +303,12 @@ class DataPermissionPaginationIT extends MySqlSupport {
 
             assertThat(page.getTotal()).isZero();
             assertThat(page.getRecords()).extracting(ItDpUser::getId).containsExactly(1L, 2L);
-            assertThat(executedQueries()).noneMatch(query -> query.sql()
-                .toUpperCase()
-                .contains("COUNT("));
+            assertThat(executedQueries())
+                .anySatisfy(query -> {
+                    assertThat(query.id()).endsWith(".selectPermissionUsersByPage");
+                    assertThat(query.sql()).contains("dept_id = 10");
+                })
+                .noneMatch(query -> query.sql().toUpperCase().contains("COUNT("));
         });
     }
 
