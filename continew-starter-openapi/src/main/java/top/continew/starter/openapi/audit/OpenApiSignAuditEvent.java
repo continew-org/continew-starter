@@ -21,8 +21,8 @@ import java.time.Instant;
 /**
  * 开放接口验签审计事件
  *
- * <p>按应用粒度记录验签结果。密钥不进入本对象，accessKey 以脱敏形式
- * （前 6 位 + **** + 后 4 位）携带；请求体原文不进入本对象。</p>
+ * <p>按应用粒度记录验签结果。密钥不进入本对象，accessKey 以
+ * {@link #maskAccessKey(String)} 脱敏形式携带；请求体原文不进入本对象。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -55,7 +55,7 @@ public class OpenApiSignAuditEvent {
     private final Long appId;
 
     /**
-     * 脱敏后的 accessKey（前 6 位 + **** + 后 4 位）
+     * 脱敏后的 accessKey（见 {@link #maskAccessKey(String)}）
      */
     private final String accessKey;
 
@@ -153,9 +153,10 @@ public class OpenApiSignAuditEvent {
     }
 
     /**
-     * accessKey 脱敏：保留前 6 位与后 4 位，中间以 **** 掩盖
+     * accessKey 脱敏：长度 12 及以上保留前 6 位与后 4 位，8 至 11 位保留前后各 3 位，
+     * 更短整体掩码
      *
-     * <p>长度不足以保留前后的密文整体掩盖为固定掩码，避免短值被局部展示后猜测。</p>
+     * <p>任何长度下展示的前缀加后缀字符数都小于密钥总长度，不会还原出完整密钥。</p>
      *
      * @param accessKey 原始 accessKey
      * @return 脱敏后的 accessKey
@@ -164,11 +165,14 @@ public class OpenApiSignAuditEvent {
         if (accessKey == null || accessKey.isEmpty()) {
             return "";
         }
-        int maskKeepLength = 10;
-        if (accessKey.length() < maskKeepLength) {
+        int length = accessKey.length();
+        if (length < 8) {
             return "****";
         }
-        return accessKey.substring(0, 6) + "****" + accessKey.substring(accessKey.length() - 4);
+        if (length < 12) {
+            return accessKey.substring(0, 3) + "****" + accessKey.substring(length - 3);
+        }
+        return accessKey.substring(0, 6) + "****" + accessKey.substring(length - 4);
     }
 
     /**

@@ -25,14 +25,15 @@ import top.continew.starter.openapi.exception.OpenApiSignException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
+import java.util.Locale;
 
 /**
  * 待签串与签名测试向量
  *
- * <p>向量以设计文档第 3 节协议契约为基准：body 摘要值（SHA-256("")、V2 body、F2 篡改 body）
- * 与设计文档逐字一致；签名值按测试 SK 字面量经 JDK 实现与 Node crypto 两个独立来源实算后
- * 固化，双源结果一致（设计文档中的签名值因生成时密钥占位符被替换而无法按披露的字面量复现，
- * 详情见模块文档测试向量一节）。</p>
+ * <p>向量固化 OCN1-HMAC-SHA256 协议契约：body 摘要值（SHA-256("")、V2 body、F2 篡改 body）
+ * 为逐字契约值；签名值按测试密钥字面量经 JDK 实现与 Node crypto 两个独立来源实算后固化，
+ * 双源结果一致（模块文档测试向量一节的签名值因生成时密钥占位符被替换而无法按披露的字面量
+ * 复现）。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -40,7 +41,7 @@ import java.util.HexFormat;
 class StringToSignVectorTest {
 
     /**
-     * 测试密钥（与设计文档 3.7 节披露的字面量一致，仅用于测试）
+     * 测试密钥（与模块文档测试向量披露的字面量一致，仅用于测试）
      */
     private static final String TEST_SECRET_KEY = "{{SECRET_c0c4usr9}}";
 
@@ -174,6 +175,28 @@ class StringToSignVectorTest {
     @Test
     void emptyBodyDigestShouldMatchContractValue() {
         assertThat(ContentDigest.emptySha256Hex()).isEqualTo(EMPTY_BODY_DIGEST);
+    }
+
+    /**
+     * 默认区域设置为土耳其语时待签串仍按 Locale.ROOT 规则生成：Digest 头小写不受 tr 点分
+     * 规则影响（否则会产出 x-ocn-content-dıgest），签名验算不受宿主区域设置影响
+     */
+    @Test
+    void stringToSignShouldBeLocaleInsensitive() {
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            String stringToSign = StringToSign.build("post", "/open/api/order/create", "", HOST,
+                OpenApiSignProtocol.DIGEST_ALGORITHM_PREFIX + V2_BODY_DIGEST, TIMESTAMP,
+                "nKq2mZp7Rs1TvWx4Yb6Hc");
+            assertThat(stringToSign).startsWith("OCN1-HMAC-SHA256\nPOST\n")
+                .contains("x-ocn-content-digest:sha-256=" + V2_BODY_DIGEST)
+                .doesNotContain("dıgest");
+            assertThat(SignatureVerifier.verify(TEST_SECRET_KEY, stringToSign, V2_SIGNATURE))
+                .isTrue();
+        } finally {
+            Locale.setDefault(original);
+        }
     }
 
     /**

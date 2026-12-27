@@ -37,8 +37,9 @@ import java.util.Optional;
  * 开放接口验签自动配置装配契约测试
  *
  * <p>固化两条契约：{@code continew-starter.openapi.enabled} 无 {@code matchIfMissing}，缺省视为
- * 关闭，使用方必须显式开启；三个扩展点（凭证查询、授权判定、重放防护）与审计接收均提供默认
- * Bean，使用方定义同名 Bean 后默认实现退位。</p>
+ * 关闭，使用方必须显式开启；四个 SPI（凭证查询、授权判定、重放防护、审计接收）均提供默认
+ * Bean，使用方定义同名 Bean 后默认实现退位。配置属性经 Bean Validation 在绑定期校验，
+ * 非法取值启动失败，模块关闭时不参与校验。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -65,6 +66,7 @@ class OpenApiSignAutoConfigurationContractTest {
         this.contextRunner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).doesNotHaveBean(OpenApiSignFilter.class);
+            assertThat(context).doesNotHaveBean(OpenApiSignProperties.class);
             assertThat(context).doesNotHaveBean(CredentialResolver.class);
             assertThat(context).doesNotHaveBean(AuthorizationChecker.class);
             assertThat(context).doesNotHaveBean(ReplayGuard.class);
@@ -97,7 +99,8 @@ class OpenApiSignAutoConfigurationContractTest {
     }
 
     /**
-     * 过滤器注册顺序为 OrderedConstants.Filter.OPENAPI_SIGN_FILTER，默认拦截路径为 /open/*。
+     * 过滤器注册顺序为 OrderedConstants.Filter.OPENAPI_SIGN_FILTER（链路追踪之后、XSS 之前，
+     * 验签须读取 XSS 清洗前的原始传输字节），默认拦截路径为 /open/*。
      */
     @Test
     void shouldRegisterFilterWithConfiguredOrderAndPaths() {
@@ -106,6 +109,8 @@ class OpenApiSignAutoConfigurationContractTest {
                 FilterRegistrationBean<?> bean =
                     context.getBean("openApiSignFilter", FilterRegistrationBean.class);
                 assertThat(bean.getOrder()).isEqualTo(OrderedConstants.Filter.OPENAPI_SIGN_FILTER);
+                assertThat(bean.getOrder()).isGreaterThan(OrderedConstants.Filter.TRACE_FILTER);
+                assertThat(bean.getOrder()).isLessThan(OrderedConstants.Filter.XSS_FILTER);
                 assertThat(bean.getUrlPatterns()).containsExactly("/open/*");
             });
     }
@@ -142,10 +147,85 @@ class OpenApiSignAutoConfigurationContractTest {
      * nonce 占位有效期非正数时装配失败：重放防护会静默失效，配置错误须在启动期拦截。
      */
     @Test
-    void shouldFailWhenNonceTtlIsNotPositive() {
+    void shouldFailWhenNonceTtlIsZeroOrNegative() {
         this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
             "continew-starter.openapi.replay.nonce-ttl=0")
             .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.replay.nonce-ttl=-1")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
+     * nonce 有效期小于时间戳窗口（含时钟偏差）两倍时装配失败：占位须活过合法窗口内的全部重试。
+     */
+    @Test
+    void shouldFailWhenNonceTtlBelowTwiceWindow() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.replay.nonce-ttl=599")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.clock-skew=60",
+            "continew-starter.openapi.replay.nonce-ttl=719")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
+     * body 上限非正数时装配失败：非正数使有界读取退化为无界，内存风险须在启动期拦截。
+     */
+    @Test
+    void shouldFailWhenMaxBodySizeIsNotPositive() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.max-body-size=0")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.max-body-size=-1")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
+     * 时间戳窗口或时钟偏差为负数时装配失败。
+     */
+    @Test
+    void shouldFailWhenWindowOrSkewIsNegative() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.timestamp-window=-1")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.clock-skew=-1")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
+     * 拦截路径含 Ant 风格 ** 或非法 url-pattern 时装配失败：模式静默失效即验签范围静默失效。
+     */
+    @Test
+    void shouldFailWhenIncludePathsContainInvalidPatterns() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=/open/**")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=open/*")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
+     * 模块关闭时非法配置不参与绑定与校验：不装配 Bean、不影响应用启动。
+     */
+    @Test
+    void shouldNotValidateWhenModuleDisabled() {
+        this.contextRunner
+            .withPropertyValues("continew-starter.openapi.sign.max-body-size=0",
+                "continew-starter.openapi.replay.nonce-ttl=0",
+                "continew-starter.openapi.include-paths=/open/**")
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(OpenApiSignFilter.class);
+                assertThat(context).doesNotHaveBean(OpenApiSignProperties.class);
+            });
     }
 
     /**
@@ -158,13 +238,14 @@ class OpenApiSignAutoConfigurationContractTest {
         ReplayGuard customGuard = new ReplayGuard() {
 
             @Override
-            public boolean tryAcquire(String nonceKey, Duration ttl) {
-                return true;
+            public Lease tryAcquire(String nonceKey, Duration ttl) {
+                return new Lease() {
+                };
             }
 
             @Override
-            public void release(String nonceKey) {
-                /* 测试桩固定占位成功，无占位可释放 */
+            public boolean release(Lease lease) {
+                return true;
             }
         };
         OpenApiSignAuditSink customSink = event -> {

@@ -21,8 +21,9 @@ import java.time.Duration;
 /**
  * 重放防护存储 SPI
  *
- * <p>以「原子占位 + 有效期」语义实现 nonce 一次性判定。占位成功后若验签后续步骤失败，
- * 过滤器会调用 {@link #release(String)} 释放占位，保证接入方可重试。
+ * <p>以「原子占位 + 有效期 + 租约所有权」语义实现 nonce 一次性判定。占位成功返回租约，
+ * 过滤器在进入业务链之前失败时调用 {@link #release(Lease)} 释放租约占位，保证接入方可重试；
+ * 释放仅租约持有者生效，占位过期被新请求重新占位后，旧请求的释放不会误删新占位。
  * 使用方定义同名 Bean 覆盖默认实现（多实例部署须覆盖为集中式存储版本）。</p>
  *
  * @author Charles7c
@@ -35,14 +36,24 @@ public interface ReplayGuard {
      *
      * @param nonceKey nonce 去重键
      * @param ttl      占位有效期
-     * @return 占位成功（首次出现）返回 true，键在有效期内已存在返回 false
+     * @return 占位成功（首次出现）返回租约（释放占位时须原样传回），键在有效期内已存在返回 {@code null}
      */
-    boolean tryAcquire(String nonceKey, Duration ttl);
+    Lease tryAcquire(String nonceKey, Duration ttl);
 
     /**
-     * 释放占位，删除去重键
+     * 释放租约占位（仅租约仍为键的持有者时生效）
      *
-     * @param nonceKey nonce 去重键
+     * @param lease 占位成功时获得的租约
+     * @return 释放成功返回 {@code true}，键已易主（如过期后被重新占位）或不存在返回 {@code false}
      */
-    void release(String nonceKey);
+    boolean release(Lease lease);
+
+    /**
+     * 占位租约（不透明令牌：内容由实现方定义，使用方仅在 {@link #release(Lease)} 原样传回）
+     *
+     * @author Charles7c
+     * @since 3.1.0
+     */
+    interface Lease {
+    }
 }

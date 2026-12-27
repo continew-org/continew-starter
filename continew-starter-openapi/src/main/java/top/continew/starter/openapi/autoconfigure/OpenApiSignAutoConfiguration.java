@@ -42,9 +42,10 @@ import java.util.Optional;
 /**
  * 开放接口验签自动配置
  *
- * <p>提供验签过滤器装配与三个扩展点的默认实现：凭证查询默认返回空（拒绝）、授权判定默认
- * 全部拒绝（安全默认）、重放防护默认为 JVM 内存实现（仅单实例）。使用方定义同名 Bean 即可
- * 覆盖默认实现，覆盖后默认 Bean 自动退位。</p>
+ * <p>提供验签过滤器装配与四个 SPI 的默认实现：凭证查询默认返回空（拒绝）、授权判定默认
+ * 全部拒绝（安全默认）、重放防护默认为 JVM 内存实现（仅单实例）、审计接收默认空操作。
+ * 使用方定义同名 Bean 即可覆盖默认实现，覆盖后默认 Bean 自动退位。配置属性经
+ * {@link OpenApiSignProperties} 的 Bean Validation 在绑定期校验，非法取值启动失败。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -61,33 +62,18 @@ public class OpenApiSignAutoConfiguration {
         LoggerFactory.getLogger(OpenApiSignAutoConfiguration.class);
 
     /**
-     * 开放接口验签过滤器（按 include-paths 限定拦截范围）
+     * 开放接口验签过滤器（按 include-paths 限定拦截范围，路径合法性由属性校验在绑定期保证）
      */
     @Bean
     public FilterRegistrationBean<OpenApiSignFilter> openApiSignFilter(
         OpenApiSignProperties properties,
         CredentialResolver credentialResolver, AuthorizationChecker authorizationChecker,
         ReplayGuard replayGuard, OpenApiSignAuditSink auditSink) {
-        // nonce 有效期非正数时重放防护静默失效，配置错误须在启动期拦截
-        if (properties.getReplay().getNonceTtl() <= 0) {
-            throw new IllegalStateException(
-                "continew-starter.openapi.replay.nonce-ttl 必须为正数（秒），否则 nonce 重放防护失效");
-        }
         FilterRegistrationBean<OpenApiSignFilter> registrationBean = new FilterRegistrationBean<>();
         registrationBean.setFilter(new OpenApiSignFilter(properties, credentialResolver,
             authorizationChecker, replayGuard, auditSink));
         registrationBean.setOrder(OrderedConstants.Filter.OPENAPI_SIGN_FILTER);
-        properties.getIncludePaths().forEach(pattern -> {
-            // Servlet url-pattern 不支持 Ant 风格，含 ** 的模式被容器接受但永不匹配，提示使用方改写
-            if (pattern.contains("**")) {
-                LOGGER
-                    .warn(
-                        "[ContiNew Starter] - Open API include-path '{}' uses Ant-style '**' which Servlet "
-                            + "url-pattern does not support and will never match, use '/xxx/*' instead",
-                        pattern);
-            }
-            registrationBean.addUrlPatterns(pattern);
-        });
+        registrationBean.addUrlPatterns(properties.getIncludePaths().toArray(String[]::new));
         registrationBean.setDispatcherTypes(DispatcherType.REQUEST);
         return registrationBean;
     }

@@ -17,13 +17,16 @@
 package top.continew.starter.openapi.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.util.StreamUtils;
 import top.continew.starter.core.wrapper.RepeatReadRequestWrapper;
 import top.continew.starter.openapi.audit.OpenApiSignAuditEvent;
+import top.continew.starter.openapi.audit.OpenApiSignAuditSink;
 import top.continew.starter.openapi.autoconfigure.OpenApiSignProperties;
 import top.continew.starter.openapi.constant.OpenApiSignErrorCodes;
 import top.continew.starter.openapi.context.OpenAppContext;
@@ -36,19 +39,26 @@ import top.continew.starter.openapi.protocol.SignatureVerifier;
 import top.continew.starter.openapi.protocol.StringToSign;
 import top.continew.starter.openapi.spi.DefaultReplayGuard;
 import top.continew.starter.openapi.spi.ReplayGuard;
+import top.continew.starter.security.xss.autoconfigure.XssProperties;
+import top.continew.starter.security.xss.filter.XssFilter;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 开放接口验签过滤器测试：覆盖 12 个错误码出口与 1 个放行路径
+ * 开放接口验签过滤器测试：覆盖 12 个错误码出口、放行路径与过滤器协作契约
  *
  * @author Charles7c
  * @since 3.1.0
@@ -56,7 +66,7 @@ import java.util.concurrent.atomic.AtomicReference;
 class OpenApiSignFilterTest {
 
     /**
-     * 测试密钥（与设计文档 3.7 节披露的字面量一致，仅用于测试）
+     * 测试密钥（与模块文档测试向量披露的字面量一致，仅用于测试）
      */
     private static final String TEST_SECRET_KEY = "{{SECRET_c0c4usr9}}";
 
@@ -102,7 +112,7 @@ class OpenApiSignFilterTest {
     }
 
     /**
-     * 头缺失（无 Authorization）按 E400 拒绝
+     * 头缺失（无 Authorization）按 E400 拒绝，业务链不被调用
      */
     @Test
     void missingAuthorizationShouldRejectWithHeaderInvalid() throws Exception {
@@ -111,11 +121,13 @@ class OpenApiSignFilterTest {
             System.currentTimeMillis() / 1000, NONCE);
         request.removeHeader(OpenApiSignProtocol.AUTHORIZATION_HEADER);
         MockHttpServletResponse response = new MockHttpServletResponse();
-        filter.doFilter(request, response, new MockFilterChain());
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(request, response, recordingChain(chainInvoked));
 
         assertThat(response.getStatus()).isEqualTo(400);
         assertThat(response.getContentAsString())
             .contains(OpenApiSignErrorCodes.SIGN_HEADER_INVALID.getCode());
+        assertThat(chainInvoked).isFalse();
     }
 
     /**
@@ -226,11 +238,60 @@ class OpenApiSignFilterTest {
         MockHttpServletRequest request = signedRequest("POST", PATH, oversizedBody, null,
             System.currentTimeMillis() / 1000, NONCE);
         MockHttpServletResponse response = new MockHttpServletResponse();
-        filter.doFilter(request, response, new MockFilterChain());
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(request, response, recordingChain(chainInvoked));
 
         assertThat(response.getStatus()).isEqualTo(413);
         assertThat(response.getContentAsString())
             .contains(OpenApiSignErrorCodes.BODY_TOO_LARGE.getCode());
+        assertThat(chainInvoked).isFalse();
+    }
+
+    /**
+     * chunked（Content-Length 缺失）body 超过上限按 E413 拒绝：有界拷贝兜底保护
+     */
+    @Test
+    void chunkedOversizedBodyShouldRejectWithTooLarge() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        byte[] oversizedBody = new byte[1048577];
+        MockHttpServletRequest original = signedRequest("POST", PATH, oversizedBody, null,
+            System.currentTimeMillis() / 1000, NONCE);
+        HttpServletRequest chunked = new HttpServletRequestWrapper(original) {
+
+            @Override
+            public int getContentLength() {
+                return -1;
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return -1;
+            }
+        };
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(chunked, response, new MockFilterChain());
+
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getContentAsString())
+            .contains(OpenApiSignErrorCodes.BODY_TOO_LARGE.getCode());
+    }
+
+    /**
+     * 上游已包装为可重复读的请求复用同一实例（早返回分支），不二次包装
+     */
+    @Test
+    void preWrappedRequestShouldBeReusedByFilter() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(original);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> requestInChain = new AtomicReference<>();
+        filter.doFilter(preWrapped, response, (req, res) -> requestInChain
+            .set((HttpServletRequest) req));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(requestInChain.get()).isSameAs(preWrapped);
     }
 
     /**
@@ -269,7 +330,7 @@ class OpenApiSignFilterTest {
     }
 
     /**
-     * 同一 nonce 第二次请求按 E409 NONCE_REPLAY 拒绝，且审计记录该拒绝
+     * 同一 nonce 第二次请求按 E409 NONCE_REPLAY 拒绝，且审计记录该拒绝、业务链不被调用
      */
     @Test
     void replayedNonceShouldReject() throws Exception {
@@ -282,13 +343,14 @@ class OpenApiSignFilterTest {
         assertThat(firstResponse.getStatus()).isEqualTo(200);
 
         MockHttpServletResponse secondResponse = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean();
         filter.doFilter(signedRequest("POST", PATH, body(), null, timestampSeconds, NONCE),
-            secondResponse,
-            new MockFilterChain());
+            secondResponse, recordingChain(chainInvoked));
         assertThat(secondResponse.getStatus()).isEqualTo(409);
         assertThat(secondResponse.getContentAsString())
             .contains(OpenApiSignErrorCodes.NONCE_REPLAY.getCode());
         assertThat(auditEvents.get(1).getEventType()).isEqualTo(OpenApiSignAuditEvent.SIGN_DENIED);
+        assertThat(chainInvoked).isFalse();
     }
 
     /**
@@ -315,6 +377,31 @@ class OpenApiSignFilterTest {
             thirdResponse, new MockFilterChain());
         assertThat(thirdResponse.getStatus()).isEqualTo(409);
         assertThat(thirdResponse.getContentAsString())
+            .contains(OpenApiSignErrorCodes.NONCE_REPLAY.getCode());
+    }
+
+    /**
+     * 业务链抛异常后 nonce 不被释放（同 nonce 重放仍 409），异常原样上抛不被包装为验签失败
+     */
+    @Test
+    void businessChainExceptionShouldNotReleaseNonceNorMisattribute() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        long timestampSeconds = System.currentTimeMillis() / 1000;
+        MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
+            timestampSeconds, NONCE);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertThatThrownBy(() -> filter.doFilter(request, response, (req, res) -> {
+            throw new ServletException("business boom");
+        })).isInstanceOf(ServletException.class)
+            .hasMessage("business boom")
+            .hasNoCause();
+
+        // 业务异常未触发 nonce 释放，同一 nonce 重放仍按 409 拒绝（而非再次进入业务链）
+        MockHttpServletResponse replayResponse = new MockHttpServletResponse();
+        filter.doFilter(signedRequest("POST", PATH, body(), null, timestampSeconds, NONCE),
+            replayResponse, new MockFilterChain());
+        assertThat(replayResponse.getStatus()).isEqualTo(409);
+        assertThat(replayResponse.getContentAsString())
             .contains(OpenApiSignErrorCodes.NONCE_REPLAY.getCode());
     }
 
@@ -394,7 +481,7 @@ class OpenApiSignFilterTest {
     }
 
     /**
-     * 服务端密钥与签名密钥不一致按 E401 SIGNATURE_MISMATCH 拒绝
+     * 服务端密钥与签名密钥不一致按 E401 SIGNATURE_MISMATCH 拒绝，业务链不被调用
      */
     @Test
     void wrongSignatureShouldRejectWithMismatch() throws Exception {
@@ -404,15 +491,17 @@ class OpenApiSignFilterTest {
         MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
             System.currentTimeMillis() / 1000, NONCE);
         MockHttpServletResponse response = new MockHttpServletResponse();
-        filter.doFilter(request, response, new MockFilterChain());
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(request, response, recordingChain(chainInvoked));
 
         assertThat(response.getStatus()).isEqualTo(401);
         assertThat(response.getContentAsString())
             .contains(OpenApiSignErrorCodes.SIGNATURE_MISMATCH.getCode());
+        assertThat(chainInvoked).isFalse();
     }
 
     /**
-     * 接口不在应用清单按 E403 APP_NO_PERMISSION 拒绝，审计事件类型为 APP_DENIED
+     * 接口不在应用清单按 E403 APP_NO_PERMISSION 拒绝，审计事件类型为 APP_DENIED、业务链不被调用
      */
     @Test
     void unauthorizedApiShouldRejectWithNoPermission() throws Exception {
@@ -420,12 +509,14 @@ class OpenApiSignFilterTest {
         MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
             System.currentTimeMillis() / 1000, NONCE);
         MockHttpServletResponse response = new MockHttpServletResponse();
-        filter.doFilter(request, response, new MockFilterChain());
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(request, response, recordingChain(chainInvoked));
 
         assertThat(response.getStatus()).isEqualTo(403);
         assertThat(response.getContentAsString())
             .contains(OpenApiSignErrorCodes.APP_NO_PERMISSION.getCode());
         assertThat(auditEvents.get(0).getEventType()).isEqualTo(OpenApiSignAuditEvent.APP_DENIED);
+        assertThat(chainInvoked).isFalse();
     }
 
     /**
@@ -443,19 +534,155 @@ class OpenApiSignFilterTest {
         assertThat(response.getStatus()).isEqualTo(400);
     }
 
+    /**
+     * 与 XSS 组合时验签按原始传输字节通过：body/query 含 HTML 标签样式内容不改变签名比对，
+     * XSS 清洗在验签之后作用于业务层读到的内容
+     */
+    @Test
+    void signatureShouldVerifyOriginalBytesBeforeXssSanitization() throws Exception {
+        OpenApiSignFilter openApiSignFilter = newFilter(credential(), true);
+        XssFilter xssFilter = new XssFilter(new XssProperties());
+        byte[] bodyWithTags = "{\"note\":\"<script>alert(1)</script>\"}"
+            .getBytes(StandardCharsets.UTF_8);
+        MockHttpServletRequest request = signedRequest("POST", PATH, bodyWithTags,
+            "q=<b>x</b>&page=1", System.currentTimeMillis() / 1000, NONCE);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<String> businessBody = new AtomicReference<>();
+        AtomicReference<String> businessQuery = new AtomicReference<>();
+        FilterChain chain = (req, res) -> xssFilter.doFilter(req, res, (r2, s2) -> {
+            HttpServletRequest xssRequest = (HttpServletRequest) r2;
+            businessBody.set(StreamUtils.copyToString(xssRequest.getInputStream(),
+                StandardCharsets.UTF_8));
+            businessQuery.set(xssRequest.getQueryString());
+        });
+        openApiSignFilter.doFilter(request, response, chain);
+
+        // 摘要与签名均按原始内容（含标签）计算，验签通过
+        assertThat(response.getStatus()).isEqualTo(200);
+        // 业务层读到的是 XSS 清洗后的内容，验签与清洗互不干扰
+        assertThat(businessBody.get()).isEqualTo("{\"note\":\"alert(1)\"}");
+        assertThat(businessQuery.get()).isEqualTo("q=x&page=1");
+    }
+
+    /**
+     * 土耳其语默认 Locale 下验签不受大小写转换影响（内部一律 Locale.ROOT）
+     */
+    @Test
+    void signatureShouldBeLocaleInsensitive() throws Exception {
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            OpenApiSignFilter filter = newFilter(credential(), true);
+            MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
+                System.currentTimeMillis() / 1000, NONCE);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            filter.doFilter(request, response, new MockFilterChain());
+
+            assertThat(response.getStatus()).isEqualTo(200);
+        } finally {
+            Locale.setDefault(original);
+        }
+    }
+
+    /**
+     * 审计接收方抛异常不阻断成功路径：请求照常放行进入业务链
+     */
+    @Test
+    void auditSinkFailureShouldNotBlockSuccessPath() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true, event -> {
+            throw new IllegalStateException("sink down");
+        });
+        MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(request, response, recordingChain(chainInvoked));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(chainInvoked).isTrue();
+    }
+
+    /**
+     * 审计接收方抛异常不破坏失败路径的既定结构化响应（仍按验签错误码返回，不变成容器 500）
+     */
+    @Test
+    void auditSinkFailureShouldNotBreakErrorResponse() throws Exception {
+        OpenApiSignFilter filter = newFilter(
+            new OpenApiCredential(1001L, "another-secret-key", false, null), true, event -> {
+                throw new IllegalStateException("sink down");
+            });
+        MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(request, response, new MockFilterChain());
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString())
+            .contains(OpenApiSignErrorCodes.SIGNATURE_MISMATCH.getCode());
+    }
+
+    /**
+     * 自定义 ReplayGuard 接管占位与释放：失败路径释放的租约即本次占位获得的租约
+     */
+    @Test
+    void customReplayGuardShouldBeDelegatedTo() throws Exception {
+        RecordingGuard guard = new RecordingGuard();
+        OpenApiSignFilter filter = newFilter(credential(), true, guard);
+        MockHttpServletResponse successResponse = new MockHttpServletResponse();
+        filter.doFilter(signedRequest("POST", PATH, body(), null, System.currentTimeMillis()
+            / 1000, NONCE), successResponse, new MockFilterChain());
+        assertThat(successResponse.getStatus()).isEqualTo(200);
+        assertThat(guard.acquiredKeys).containsExactly(OpenApiSignProtocol.NONCE_KEY_PREFIX
+            + ACCESS_KEY + ":" + NONCE);
+        // 成功路径不释放
+        assertThat(guard.releasedLeases).isEmpty();
+
+        OpenApiSignFilter wrongKeyFilter =
+            newFilter(new OpenApiCredential(1001L, "another-secret-key", false, null), true,
+                guard);
+        MockHttpServletResponse failedResponse = new MockHttpServletResponse();
+        wrongKeyFilter.doFilter(signedRequest("POST", PATH, body(), null, System
+            .currentTimeMillis() / 1000, "a1B2c3D4e5F6g7H8"), failedResponse,
+            new MockFilterChain());
+        assertThat(failedResponse.getStatus()).isEqualTo(401);
+        // 失败路径释放的租约即本次占位获得的租约（同一实例）
+        assertThat(guard.releasedLeases).hasSize(1);
+        assertThat(guard.releasedLeases.get(0)).isSameAs(guard.issuedLeases.get(1));
+    }
+
     private OpenApiCredential credential() {
         return new OpenApiCredential(1001L, TEST_SECRET_KEY, false, null);
     }
 
     private OpenApiSignFilter newFilter(OpenApiCredential credential, boolean authorized) {
-        return newFilter(credential, authorized, new DefaultReplayGuard());
+        return newFilter(credential, authorized, new DefaultReplayGuard(), auditEvents::add);
     }
 
     private OpenApiSignFilter newFilter(OpenApiCredential credential, boolean authorized,
         ReplayGuard replayGuard) {
+        return newFilter(credential, authorized, replayGuard, auditEvents::add);
+    }
+
+    private OpenApiSignFilter newFilter(OpenApiCredential credential, boolean authorized,
+        OpenApiSignAuditSink auditSink) {
+        return newFilter(credential, authorized, new DefaultReplayGuard(), auditSink);
+    }
+
+    private OpenApiSignFilter newFilter(OpenApiCredential credential, boolean authorized,
+        ReplayGuard replayGuard, OpenApiSignAuditSink auditSink) {
         OpenApiSignProperties properties = new OpenApiSignProperties();
         return new OpenApiSignFilter(properties, accessKey -> Optional.ofNullable(credential),
-            (appId, method, path) -> authorized, replayGuard, auditEvents::add);
+            (appId, method, path) -> authorized, replayGuard, auditSink);
+    }
+
+    /**
+     * 记录业务链是否被调用的断言链（任何调用即置位标志）
+     *
+     * @param chainInvoked 调用标志
+     * @return 断言链
+     */
+    private FilterChain recordingChain(AtomicBoolean chainInvoked) {
+        return (req, res) -> chainInvoked.set(true);
     }
 
     private byte[] body() {
@@ -514,6 +741,33 @@ class OpenApiSignFilterTest {
             return QueryCanonicalizer.canonicalize(queryString);
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    /**
+     * 记录型 ReplayGuard：固定占位成功并记录占位键、签发租约与释放调用
+     */
+    private static final class RecordingGuard implements ReplayGuard {
+
+        private final List<String> acquiredKeys = new ArrayList<>();
+
+        private final List<Lease> issuedLeases = new ArrayList<>();
+
+        private final List<Lease> releasedLeases = new ArrayList<>();
+
+        @Override
+        public Lease tryAcquire(String nonceKey, Duration ttl) {
+            acquiredKeys.add(nonceKey);
+            Lease lease = new Lease() {
+            };
+            issuedLeases.add(lease);
+            return lease;
+        }
+
+        @Override
+        public boolean release(Lease lease) {
+            releasedLeases.add(lease);
+            return true;
         }
     }
 }

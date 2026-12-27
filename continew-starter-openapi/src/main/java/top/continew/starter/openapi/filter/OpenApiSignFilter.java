@@ -65,11 +65,13 @@ import java.util.UUID;
  *
  * <p>按固定顺序执行验签链路（任一步失败即短路返回，后续步骤不再执行）：头解析、编码校验、
  * query 规范化、multipart/form 判定与 body 大小校验、body 摘要比对、timestamp 窗口、
- * nonce 原子占位、凭证查询、应用状态、HMAC 验算、授权判定、审计、放行。nonce 占位成功后
- * 若后续步骤失败，删除占位键释放名额，保证接入方可重试；占位失败的请求未持有占位，不触发
- * 释放。验签通过后建立开放应用上下文并在 finally 中清理，请求体经
- * {@link RepeatReadRequestWrapper} 按 max-body-size 有界缓存后与业务层共用同一份字节。
- * 失败响应在 {@code doFilter} 之前写出，不进入 MVC 异常处理。</p>
+ * nonce 原子占位、凭证查询、应用状态、HMAC 验算、授权判定、审计、放行。进入业务链之前
+ * 失败时释放本次占位的 nonce（按租约所有权释放，占位已易主时不会误删），保证接入方可重试；
+ * 占位失败的请求未持有租约，不触发释放。业务链在验签 try 块之外执行，业务异常既不触发
+ * nonce 释放（同 nonce 重放仍按 E409 拒绝），也不被误包装为验签失败。验签通过后建立开放
+ * 应用上下文并在 finally 中清理，请求体经 {@link RepeatReadRequestWrapper} 按
+ * max-body-size 有界缓存后与业务层共用同一份字节。失败响应在 {@code doFilter} 之前写出，
+ * 不进入 MVC 异常处理。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -120,6 +122,10 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     /**
      * 执行验签链路并放行
      *
+     * <p>验签失败（进入业务链之前）释放本次占位的 nonce 保证接入方可重试；业务链在验签
+     * try 块之外执行，业务异常不触发 nonce 释放（同 nonce 重放仍按 E409 拒绝），也
+     * 不会被误包装为验签失败。</p>
+     *
      * @param request     请求对象
      * @param response    响应对象
      * @param filterChain 过滤器链
@@ -135,8 +141,8 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
         RequestContext context = new RequestContext(method, path, clientIp, traceId, requestId);
         String accessKey = null;
         Long appId = null;
-        String nonceKey = null;
-        boolean nonceAcquired = false;
+        ReplayGuard.Lease nonceLease = null;
+        RepeatReadRequestWrapper wrappedRequest;
         try {
             SignHeaderParser.ParsedHeader header = parseHeaders(request);
             accessKey = header.getAccessKey();
@@ -158,16 +164,16 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
             if (request.getContentLengthLong() > properties.getSign().getMaxBodySize()) {
                 throw new OpenApiSignException(OpenApiSignErrorCodes.BODY_TOO_LARGE);
             }
-            RepeatReadRequestWrapper wrappedRequest = wrapRequest(request);
+            wrappedRequest = wrapRequest(request);
             verifyBodyDigest(wrappedRequest, contentDigestHeader);
 
             checkTimestamp(header);
-            nonceKey =
+            String nonceKey =
                 OpenApiSignProtocol.NONCE_KEY_PREFIX + header.getAccessKey() + StringConstants.COLON
                     + header.getNonce();
-            nonceAcquired = replayGuard.tryAcquire(nonceKey,
+            nonceLease = replayGuard.tryAcquire(nonceKey,
                 Duration.ofSeconds(properties.getReplay().getNonceTtl()));
-            if (!nonceAcquired) {
+            if (nonceLease == null) {
                 throw new OpenApiSignException(OpenApiSignErrorCodes.NONCE_REPLAY);
             }
 
@@ -197,11 +203,10 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
                         .toByteArray()),
                     wrappedRequest.getCachedContent().size());
             }
-            filterChain.doFilter(wrappedRequest, response);
         } catch (OpenApiSignException e) {
-            // 仅释放本次成功占位的 nonce：占位失败说明名额已被首个合法请求持有，释放会误删其占位
-            if (nonceAcquired) {
-                replayGuard.release(nonceKey);
+            // 仅释放本次成功占位的 nonce：租约释放按所有权生效，占位已易主时不会误删
+            if (nonceLease != null) {
+                replayGuard.release(nonceLease);
             }
             String eventType = e.getErrorCode() == OpenApiSignErrorCodes.APP_NO_PERMISSION
                 ? OpenApiSignAuditEvent.APP_DENIED
@@ -211,10 +216,11 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
                 "[ContiNew Starter] - Open API signature rejected, method: {}, path: {}, code: {}",
                 method, path, e.getErrorCode().getCode());
             writeErrorResponse(response, e.getErrorCode());
+            return;
         } catch (Exception e) {
             // SPI 内部故障不属于签名拒绝语义：不写审计（避免误导统计），释放已占位 nonce 后交容器 500
-            if (nonceAcquired) {
-                replayGuard.release(nonceKey);
+            if (nonceLease != null) {
+                replayGuard.release(nonceLease);
             }
             LOGGER
                 .error(
@@ -222,6 +228,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
                     method, path, requestId, e);
             throw new ServletException(e);
         }
+        filterChain.doFilter(wrappedRequest, response);
     }
 
     /**
@@ -403,6 +410,9 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     /**
      * 记录审计事件（accessKey 脱敏后进入事件，密钥与请求体原文不进入）
      *
+     * <p>审计接收方异常被隔离：仅记录错误日志（不含密钥与请求体原文），
+     * 不阻断验签主流程与既定响应。</p>
+     *
      * @param context   请求基础信息
      * @param appId     应用 ID（未识别时为 null）
      * @param accessKey 应用访问标识（未识别时为 null）
@@ -410,22 +420,28 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
      */
     private void recordAudit(RequestContext context, Long appId, String accessKey,
         AuditOutcome outcome) {
-        auditSink.accept(OpenApiSignAuditEvent.builder()
-            .eventType(outcome.eventType())
-            .appId(appId)
-            .accessKey(OpenApiSignAuditEvent.maskAccessKey(accessKey))
-            .method(context.method())
-            .path(context.path())
-            .errorCode(outcome.errorCode() == null ? null : outcome.errorCode().getCode())
-            .requestId(context.requestId())
-            .traceId(context.traceId())
-            .occurredAt(Instant.now())
-            .clientIp(context.clientIp())
-            .build());
+        try {
+            auditSink.accept(OpenApiSignAuditEvent.builder()
+                .eventType(outcome.eventType())
+                .appId(appId)
+                .accessKey(OpenApiSignAuditEvent.maskAccessKey(accessKey))
+                .method(context.method())
+                .path(context.path())
+                .errorCode(outcome.errorCode() == null ? null : outcome.errorCode().getCode())
+                .requestId(context.requestId())
+                .traceId(context.traceId())
+                .occurredAt(Instant.now())
+                .clientIp(context.clientIp())
+                .build());
+        } catch (RuntimeException e) {
+            LOGGER.error(
+                "[ContiNew Starter] - Open API audit sink failed, method: {}, path: {}, requestId: {}",
+                context.method(), context.path(), context.requestId(), e);
+        }
     }
 
     /**
-     * 解析请求路径（去掉 context-path，为空时取 /）
+     * 解析请求路径（取原始未解码的 requestURI 去掉 context-path，为空时取 /）
      *
      * @param request 请求对象
      * @return 请求路径

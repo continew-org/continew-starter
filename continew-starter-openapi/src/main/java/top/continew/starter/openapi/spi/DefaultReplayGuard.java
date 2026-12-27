@@ -29,8 +29,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * 默认重放防护实现（基于 JVM 内存）
  *
  * <p>用 {@link ConcurrentHashMap#compute} 保证「过期检查 + 占位」的原子性，等效于
- * setIfAbsent 语义。仅适用于单实例部署：多实例部署时各实例 nonce 互不可见，无法全局去重，
- * 使用方必须定义 Bean 覆盖为集中式存储（如 Redis）实现。</p>
+ * setIfAbsent 语义；每次占位生成唯一 token 写入租约，释放时按 token 比对删除，
+ * 慢请求占位过期被重新占位后，其旧租约的释放不会误删新占位。仅适用于单实例部署：
+ * 多实例部署时各实例 nonce 互不可见，无法全局去重，使用方必须定义 Bean 覆盖为
+ * 集中式存储（如 Redis）实现。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -44,7 +46,9 @@ public class DefaultReplayGuard implements ReplayGuard {
      */
     private static final long CLEAN_INTERVAL = 64;
 
-    private final Map<String, Long> store = new ConcurrentHashMap<>();
+    private static final AtomicLong TOKEN_SEQUENCE = new AtomicLong();
+
+    private final Map<String, Entry> store = new ConcurrentHashMap<>();
 
     private final AtomicLong operationCount = new AtomicLong();
 
@@ -64,31 +68,44 @@ public class DefaultReplayGuard implements ReplayGuard {
     }
 
     @Override
-    public boolean tryAcquire(String nonceKey, Duration ttl) {
+    public Lease tryAcquire(String nonceKey, Duration ttl) {
         long now = clock.millis();
         long expireAt = now + ttl.toMillis();
+        long token = TOKEN_SEQUENCE.incrementAndGet();
         boolean[] acquired = {false};
         // compute 对同一键串行执行，「过期即重占位」判定不会与并发请求交错
-        store.compute(nonceKey, (key, oldExpireAt) -> {
-            if (oldExpireAt == null || oldExpireAt <= now) {
+        store.compute(nonceKey, (key, oldEntry) -> {
+            if (oldEntry == null || oldEntry.expireAt <= now) {
                 acquired[0] = true;
-                return expireAt;
+                return new Entry(expireAt, token);
             }
-            return oldExpireAt;
+            return oldEntry;
         });
         // 成功占位同样计入清理节奏，全成功流量（从不 release）下过期条目也能被清理
         if (acquired[0] && operationCount.incrementAndGet() % CLEAN_INTERVAL == 0) {
             purgeExpired();
         }
-        return acquired[0];
+        return acquired[0] ? new LeaseImpl(nonceKey, token) : null;
     }
 
     @Override
-    public void release(String nonceKey) {
-        store.remove(nonceKey);
+    public boolean release(Lease lease) {
+        if (!(lease instanceof LeaseImpl owned)) {
+            return false;
+        }
+        boolean[] removed = {false};
+        // 按 token 比对删除：占位过期后被重新占位（token 已更新）时旧租约释放不生效
+        store.compute(owned.nonceKey, (key, current) -> {
+            if (current != null && current.token == owned.token) {
+                removed[0] = true;
+                return null;
+            }
+            return current;
+        });
         if (operationCount.incrementAndGet() % CLEAN_INTERVAL == 0) {
             purgeExpired();
         }
+        return removed[0];
     }
 
     /**
@@ -96,7 +113,7 @@ public class DefaultReplayGuard implements ReplayGuard {
      */
     private void purgeExpired() {
         long now = clock.millis();
-        store.entrySet().removeIf(entry -> entry.getValue() <= now);
+        store.entrySet().removeIf(entry -> entry.getValue().expireAt <= now);
         LOGGER.debug(
             "[ContiNew Starter] - Default replay guard purged expired nonce entries, remain: {}",
             store.size());
@@ -109,5 +126,23 @@ public class DefaultReplayGuard implements ReplayGuard {
      */
     int size() {
         return store.size();
+    }
+
+    /**
+     * 占位条目（过期时间与占位 token，token 用于释放时的所有权比对）
+     *
+     * @param expireAt 过期时间（epoch 毫秒）
+     * @param token    占位 token
+     */
+    private record Entry(long expireAt, long token) {
+    }
+
+    /**
+     * 占位租约（键与 token，release 时按 token 比对删除）
+     *
+     * @param nonceKey nonce 去重键
+     * @param token    占位 token
+     */
+    private record LeaseImpl(String nonceKey, long token) implements Lease {
     }
 }

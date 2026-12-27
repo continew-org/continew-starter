@@ -34,7 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 默认重放防护测试：原子占位、有效期、释放后可重占位、并发仅一次成功
+ * 默认重放防护测试：原子占位、租约所有权、有效期、释放后可重占位、并发仅一次成功
  *
  * @author Charles7c
  * @since 3.1.0
@@ -47,20 +47,55 @@ class DefaultReplayGuardTest {
     @Test
     void tryAcquireShouldAllowOnlyOnceWithinTtl() {
         DefaultReplayGuard guard = new DefaultReplayGuard();
-        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isTrue();
-        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isFalse();
-        assertThat(guard.tryAcquire("nonce-2", Duration.ofSeconds(60))).isTrue();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isNotNull();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isNull();
+        assertThat(guard.tryAcquire("nonce-2", Duration.ofSeconds(60))).isNotNull();
     }
 
     /**
-     * 释放占位后同键可重新占位（验签后续失败时释放名额）
+     * 持有租约释放后同键可重新占位（验签后续失败时释放名额）
      */
     @Test
     void releaseShouldFreeTheKeyForRetry() {
         DefaultReplayGuard guard = new DefaultReplayGuard();
-        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isTrue();
-        guard.release("nonce-1");
-        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isTrue();
+        ReplayGuard.Lease lease = guard.tryAcquire("nonce-1", Duration.ofSeconds(60));
+        assertThat(lease).isNotNull();
+        assertThat(guard.release(lease)).isTrue();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isNotNull();
+    }
+
+    /**
+     * 慢请求占位过期被重新占位后，旧租约释放不生效：不误删新占位（所有权回归）
+     */
+    @Test
+    void staleLeaseReleaseShouldNotRemoveNewPlaceholder() {
+        MutableClock clock = new MutableClock(Instant.parse("2025-01-01T00:00:00Z"));
+        DefaultReplayGuard guard = new DefaultReplayGuard(clock);
+        ReplayGuard.Lease staleLease = guard.tryAcquire("nonce-1", Duration.ofMillis(50));
+        assertThat(staleLease).isNotNull();
+        // 占位过期后同键被重新占位（新租约）
+        clock.advance(Duration.ofMillis(80));
+        ReplayGuard.Lease newLease = guard.tryAcquire("nonce-1", Duration.ofSeconds(60));
+        assertThat(newLease).isNotNull().isNotSameAs(staleLease);
+        // 旧租约释放不生效，新占位仍在
+        assertThat(guard.release(staleLease)).isFalse();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isNull();
+        assertThat(guard.release(newLease)).isTrue();
+    }
+
+    /**
+     * 租约释放仅一次生效：重复释放与外部租约释放均不生效
+     */
+    @Test
+    void releaseShouldWorkOnlyForCurrentHolder() {
+        DefaultReplayGuard guard = new DefaultReplayGuard();
+        ReplayGuard.Lease lease = guard.tryAcquire("nonce-1", Duration.ofSeconds(60));
+        assertThat(guard.release(lease)).isTrue();
+        // 同一租约重复释放不生效（键已删除）
+        assertThat(guard.release(lease)).isFalse();
+        // 非本实现签发的租约不生效
+        assertThat(guard.release(new ReplayGuard.Lease() {
+        })).isFalse();
     }
 
     /**
@@ -70,9 +105,9 @@ class DefaultReplayGuardTest {
     void expiredEntryShouldBeReplaceable() {
         MutableClock clock = new MutableClock(Instant.parse("2025-01-01T00:00:00Z"));
         DefaultReplayGuard guard = new DefaultReplayGuard(clock);
-        assertThat(guard.tryAcquire("nonce-1", Duration.ofMillis(50))).isTrue();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofMillis(50))).isNotNull();
         clock.advance(Duration.ofMillis(80));
-        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isTrue();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isNotNull();
     }
 
     /**
@@ -86,7 +121,7 @@ class DefaultReplayGuardTest {
         CountDownLatch ready = new CountDownLatch(threadCount);
         CountDownLatch start = new CountDownLatch(1);
         try {
-            List<Future<Boolean>> futures = new ArrayList<>();
+            List<Future<ReplayGuard.Lease>> futures = new ArrayList<>();
             for (int i = 0; i < threadCount; i++) {
                 futures.add(executor.submit(() -> {
                     ready.countDown();
@@ -98,7 +133,7 @@ class DefaultReplayGuardTest {
             start.countDown();
             long successCount = futures.stream().filter(future -> {
                 try {
-                    return future.get(5, TimeUnit.SECONDS);
+                    return future.get(5, TimeUnit.SECONDS) != null;
                 } catch (Exception e) {
                     return false;
                 }
@@ -116,15 +151,15 @@ class DefaultReplayGuardTest {
     void acquireShouldTriggerPurgeOfExpiredEntries() {
         MutableClock clock = new MutableClock(Instant.parse("2025-01-01T00:00:00Z"));
         DefaultReplayGuard guard = new DefaultReplayGuard(clock);
-        assertThat(guard.tryAcquire("expired-nonce", Duration.ofMillis(1))).isTrue();
+        assertThat(guard.tryAcquire("expired-nonce", Duration.ofMillis(1))).isNotNull();
         // 推进时钟使首个条目过期，随后仅通过 tryAcquire（无任何 release）累计超过清理间隔
         clock.advance(Duration.ofMillis(20));
         for (int i = 0; i < 69; i++) {
-            assertThat(guard.tryAcquire("nonce-" + i, Duration.ofSeconds(60))).isTrue();
+            assertThat(guard.tryAcquire("nonce-" + i, Duration.ofSeconds(60))).isNotNull();
         }
         // 第 64 次成功占位触发过期清理，expired-nonce 已被移除，仅剩 69 个有效占位
         assertThat(guard.size()).isEqualTo(69);
-        assertThat(guard.tryAcquire("expired-nonce", Duration.ofSeconds(60))).isTrue();
+        assertThat(guard.tryAcquire("expired-nonce", Duration.ofSeconds(60))).isNotNull();
     }
 
     /**

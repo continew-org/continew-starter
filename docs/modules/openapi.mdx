@@ -8,9 +8,9 @@ description: continew-starter-openapi 基于 HMAC-SHA256 为第三方开放接�
 主要特性：
 
 - 精简签名协议：公共参数集中在 `Authorization` 签名头，请求体摘要必进待签串
-- 内置重放防护：时间戳窗口加 nonce 原子占位，占位成功后验签失败时释放占位，保证接入方可重试
+- 内置重放防护：时间戳窗口加 nonce 原子占位，进入业务链之前的验签失败释放占位，保证接入方可重试
 - 扩展点齐备：凭证查询、授权判定、重放防护、审计接收四个 SPI，均带安全默认实现
-- 失败可定位：12 个结构化错误码，密钥与请求体原文不进日志、异常与审计
+- 失败可定位：12 个失败枚举出口、6 个 wire code（E400/E401/E403/E409/E413/E415），密钥与请求体原文不进日志、异常与审计
 
 ## 引入依赖
 
@@ -34,7 +34,7 @@ continew-starter:
   openapi:
     # 是否启用开放接口验签（缺省视为关闭，使用方必须显式开启）
     enabled: true
-    # 验签过滤器拦截的路径模式（仅支持 Servlet url-pattern 语法，Ant 风格 ** 不会生效）
+    # 验签过滤器拦截的路径模式（仅支持 Servlet url-pattern 语法，含 Ant 风格 ** 或非法模式启动失败）
     include-paths: /open/*
     # 协议标识，当前唯一取值
     algorithm: OCN1-HMAC-SHA256
@@ -45,26 +45,26 @@ continew-starter:
       clock-skew: 0
       # 请求体大小上限（字节）
       max-body-size: 1048576
-      # 签名头长度上限（字节）
+      # 单个签名头长度上限（字节）
       max-header-size: 4096
       # query 长度上限（字节）
       max-query-size: 8192
     replay:
-      # nonce 占位有效期（秒），应不小于时间戳窗口（含时钟偏差）的两倍
+      # nonce 占位有效期（秒），须不小于时间戳窗口（含时钟偏差）的两倍，否则启动失败
       nonce-ttl: 600
 ```
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |:-------|:-----|:-------|:-----|
 | `continew-starter.openapi.enabled` | `Boolean` | `false` | 模块开关（自动配置条件，无 `matchIfMissing`） |
-| `continew-starter.openapi.include-paths` | `List<String>` | `/open/*` | 过滤器拦截路径，验签范围即此清单。仅支持 Servlet url-pattern 语法（精确、`/xxx/*`、`*.ext`、`/`），Ant 风格 `**` 不会生效，装配时对含 `**` 的模式打 WARN |
+| `continew-starter.openapi.include-paths` | `List<String>` | `/open/*` | 过滤器拦截路径，验签范围即此清单。仅支持 Servlet url-pattern 语法（精确、`/xxx/*`、`*.ext`、`/`），含 Ant 风格 `**` 或非法模式在绑定期校验失败、应用启动失败 |
 | `continew-starter.openapi.algorithm` | `String` | `OCN1-HMAC-SHA256` | 协议标识 |
-| `continew-starter.openapi.sign.timestamp-window` | `Long` | `300` | 时间戳允许窗口（秒），`|now - ts|` 超出即拒绝 |
-| `continew-starter.openapi.sign.clock-skew` | `Long` | `0` | 额外时钟偏差容忍（秒），叠加在窗口之上 |
-| `continew-starter.openapi.sign.max-body-size` | `Long` | `1048576` | 请求体大小上限（字节），超限返回 `E413` |
-| `continew-starter.openapi.sign.max-header-size` | `Integer` | `4096` | 签名头长度上限（字节），超限返回 `E400` |
+| `continew-starter.openapi.sign.timestamp-window` | `Long` | `300` | 时间戳允许窗口（秒），`|now - ts|` 超出即拒绝；负数启动失败 |
+| `continew-starter.openapi.sign.clock-skew` | `Long` | `0` | 额外时钟偏差容忍（秒），叠加在窗口之上；负数启动失败 |
+| `continew-starter.openapi.sign.max-body-size` | `Long` | `1048576` | 请求体大小上限（字节），超限返回 `E413`；非正数启动失败（有界读取会退化为无界） |
+| `continew-starter.openapi.sign.max-header-size` | `Integer` | `4096` | 单个签名头长度上限（字节），超限返回 `E400` |
 | `continew-starter.openapi.sign.max-query-size` | `Integer` | `8192` | query 长度上限（字节），超限返回 `E400` |
-| `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒），调整窗口后须同步调整；非正数启动失败（重放防护会静默失效） |
+| `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒），须不小于时间戳窗口（含时钟偏差）的两倍；非正数或不满足该下限均启动失败 |
 
 ## 签名协议
 
@@ -90,7 +90,7 @@ Authorization: OCN1-HMAC-SHA256 Credential=<accessKey>, SignedHeaders=host;x-ocn
 X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 ```
 
-请求头总长度上限 4096 字节（`Authorization`、`Host`、`X-Ocn-Content-Digest` 逐头校验），同名头重复出现、非 ASCII 头值、query 中出现 `accessKey`、`timestamp`、`nonce`、`sign` 旧协议参数均按 `E400` 拒绝。
+每个签名头（`Authorization`、`Host`、`X-Ocn-Content-Digest`）独立有 4096 字节的长度上限，同名头重复出现、非 ASCII 头值、query 中出现 `accessKey`、`timestamp`、`nonce`、`sign` 旧协议参数均按 `E400` 拒绝。
 
 ### 待签串（string-to-sign）
 
@@ -100,7 +100,7 @@ X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 |:---|:-----|
 | 1 | 协议标识 `OCN1-HMAC-SHA256` |
 | 2 | HTTP method（大写） |
-| 3 | 请求路径（不含 query 与 context-path，为空取 `/`） |
+| 3 | 请求路径（取原始未解码的 `requestURI` 去掉 context-path，不含 query，为空取 `/`） |
 | 4 | canonical query（无 query 时空行） |
 | 5 | `host:<Host 头原值>` |
 | 6 | `x-ocn-content-digest:<摘要头原值>` |
@@ -129,7 +129,9 @@ X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 - `application/x-www-form-urlencoded` 表单请求按 `E415` 拒绝，容器会重新编码表单键值对，接入方按原文计算的摘要无法与服务端对齐
 - body 超过 `max-body-size` 按 `E413` 拒绝，请求体按该上限有界读取，chunked 传输同样受上限保护
 - 字符编码仅接受 UTF-8，其他编码按 `E400` 拒绝
-- 验签过滤器顺序为 `Ordered.HIGHEST_PRECEDENCE + 250`，在 API 加密（先解密）、链路追踪、XSS 之后，认证拦截器与日志过滤器之前
+- 验签过滤器顺序为 `Ordered.HIGHEST_PRECEDENCE + 150`，在 API 加密（先解密）、链路追踪之后、XSS 之前：验签读取的是原始传输字节，XSS 清洗会改写 body/query 导致签名失真；认证拦截器与日志过滤器在其之后
+- 异步派发场景（`AsyncContext`）过滤器仅在同步派发阶段执行，`OpenAppContextHolder` 上下文在异步业务线程中不可用；本模块面向同步验签接口设计，异步开放接口请自行约定身份传递
+- 与 API 加密（`continew-starter-encrypt-api`）组合使用时，验签过滤器位于 API 加密过滤器之后，读到的是解密后的 body：接入方须对解密后的业务明文计算摘要并签名，否则摘要比对必然失败
 
 ## 快速开始
 
@@ -141,7 +143,7 @@ X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 
 ### 服务端接入
 
-验签所需的业务数据通过三个 SPI 接入，定义同名 Bean 即可替换默认实现：
+验签所需的业务数据通过四个 SPI 接入，定义同名 Bean 即可替换默认实现（下方示例覆盖凭证查询与授权判定两个）：
 
 ```java
 @Bean
@@ -162,6 +164,8 @@ public AuthorizationChecker authorizationChecker() {
 
 <Callout type="warning">
 `ReplayGuard` 默认实现仅适用于单实例部署，多实例部署时各实例 nonce 互不可见，无法全局去重，必须覆盖为集中式存储（如 Redis 的 `setIfAbsent`）实现。nonce 去重键为 `openapi:nonce:<accessKey>:<nonce>`，按应用粒度隔离。
+
+`ReplayGuard` 契约采用占位租约：`tryAcquire` 占位成功返回不透明租约（`Lease`），验签失败时过滤器仅释放本次占位取得的租约；`release` 须保证只有租约的持有者能释放对应占位（实现方可按租约内标识做条件删除），不得无差别删除同名键，否则慢请求过期后重新占位的租约会误删其他请求的占位。
 </Callout>
 
 验签通过后业务层可通过 `OpenAppContextHolder.getContext()` 读取开放应用身份（appId、accessKey、authorizedApi、requestId），上下文在请求结束时自动清理。开放调用没有登录用户，业务层识别开放调用应读取该上下文。
@@ -218,12 +222,14 @@ signature = 076e7252ba75ee0e116d1c9b49396075681d0590715bf69c81934b6ac8194d56
 ```
 
 <Callout type="info">
-两个向量的签名值由 JDK 实现与 Node `crypto` 两个独立来源按同一密钥字面量实算并交叉一致后固化，模块内 `StringToSignVectorTest` 持续校验。设计基线文档中的旧签名值因生成时密钥占位符被替换而无法按披露字面量复现，以本页数值为准。
+两个向量的签名值由 JDK 实现与 Node `crypto` 两个独立来源按同一密钥字面量实算并交叉一致后固化，模块内 `StringToSignVectorTest` 持续校验，以本页数值为准。
 </Callout>
 
 失败例：把 V2 的 `Timestamp` 改为 `1729998700`（与服务端相差 1300 秒），窗口 300 秒时返回 `E401`；把 V2 的 body 改为 `{"amount":999,"currency":"CNY"}` 而不改摘要头，返回 `E403`（摘要不符），同步篡改摘要头则返回 `E401`（签名不匹配）。
 
 ## 错误码
+
+共 12 个失败枚举出口，映射 6 个 wire code（E400/E401/E403/E409/E413/E415）：
 
 | code | 含义 | HTTP 状态 |
 |:-----|:-----|:----------|
@@ -244,4 +250,6 @@ signature = 076e7252ba75ee0e116d1c9b49396075681d0590715bf69c81934b6ac8194d56
 
 ## 审计
 
-验签通过、验签拒绝、授权拒绝三类事件通过 `OpenApiSignAuditSink.accept(OpenApiSignAuditEvent)` 输出，事件字段含事件类型、应用 ID、脱敏后的 accessKey（前 6 位 + `****` + 后 4 位）、method、path、错误码、请求关联 ID、链路追踪 ID、发生时间与客户端 IP。密钥与请求体原文不进入审计事件，落库与统计由使用方实现。SPI 内部故障（如凭证查询数据库异常）不产生审计事件，须由实现方自行监控。
+验签通过、验签拒绝、授权拒绝三类事件通过 `OpenApiSignAuditSink.accept(OpenApiSignAuditEvent)` 输出，事件字段含事件类型、应用 ID、脱敏后的 accessKey（不足 8 位整体掩码为 `****`；8 至 11 位取前 3 位 + `****` + 后 3 位；12 位及以上取前 6 位 + `****` + 后 4 位——任何长度下展示的前后缀字符数都小于密钥总长度，不泄露完整密钥）、method、path、错误码、请求关联 ID、链路追踪 ID、发生时间与客户端 IP。密钥与请求体原文不进入审计事件，落库与统计由使用方实现。
+
+审计接收实现方抛出的异常由过滤器捕获并记录错误日志（不记录密钥与请求体原文），不影响验签主流程与既定响应；SPI 内部故障（如凭证查询数据库异常）不产生审计事件，须由实现方自行监控。

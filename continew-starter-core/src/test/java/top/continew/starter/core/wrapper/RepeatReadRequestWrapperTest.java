@@ -22,11 +22,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 可重复读包装器有界构造测试：超限即抛，未超限时行为与单参构造一致
+ * 可重复读包装器有界构造测试：超限即抛且不读完整个流，未超限与恰等上限时行为正确
  *
  * @author Charles7c
  * @since 3.1.0
@@ -44,6 +46,37 @@ class RepeatReadRequestWrapperTest {
         assertThatThrownBy(() -> new RepeatReadRequestWrapper(request, 50))
             .isInstanceOf(RequestBodySizeExceededException.class)
             .isInstanceOf(IOException.class);
+    }
+
+    /**
+     * 流按小块分次到达时，超限即终止读取：未读完全部字节即抛出超限异常
+     */
+    @Test
+    void boundedConstructorShouldStopReadingAsSoonAsLimitIsExceeded() {
+        byte[] body = new byte[100];
+        CountingInputStream countingStream = new CountingInputStream(body);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/test") {
+
+            @Override
+            public ServletInputStream getInputStream() {
+                return countingStream;
+            }
+        };
+        request.setContentType("application/json");
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(request, 50))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+        assertThat(countingStream.bytesRead).isLessThan(body.length);
+    }
+
+    /**
+     * 请求体恰好等于上限时正常缓存，不误判超限
+     */
+    @Test
+    void boundedConstructorShouldAcceptBodyExactlyAtMaxBytes() throws IOException {
+        byte[] body = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
+        RepeatReadRequestWrapper wrapped = wrap(body, (long) body.length);
+
+        assertThat(wrapped.getCachedContent().toByteArray()).isEqualTo(body);
     }
 
     /**
@@ -75,5 +108,57 @@ class RepeatReadRequestWrapperTest {
         return maxBytes == null
             ? new RepeatReadRequestWrapper(request)
             : new RepeatReadRequestWrapper(request, maxBytes);
+    }
+
+    /**
+     * 每次至多返回 10 字节的计数流：模拟网络分块到达并统计已读字节
+     */
+    private static final class CountingInputStream extends ServletInputStream {
+
+        private final byte[] data;
+
+        private int position;
+
+        private int bytesRead;
+
+        CountingInputStream(byte[] data) {
+            this.data = data;
+        }
+
+        @Override
+        public int read() {
+            if (position >= data.length) {
+                return -1;
+            }
+            bytesRead++;
+            return data[position++] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            if (position >= data.length) {
+                return -1;
+            }
+            int count = Math.min(Math.min(len, 10), data.length - position);
+            System.arraycopy(data, position, b, off, count);
+            position += count;
+            bytesRead += count;
+            return count;
+        }
+
+        @Override
+        public boolean isFinished() {
+            return position >= data.length;
+        }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
+
+        @Override
+        public void setReadListener(ReadListener readListener) {
+            // 同步流无监听器回调
+        }
     }
 }

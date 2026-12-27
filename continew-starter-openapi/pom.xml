@@ -40,5 +40,11 @@
             <artifactId>continew-starter-test-support</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 测试依赖：XSS 模块（验证验签过滤器先于 XSS 执行、按原始字节验签的顺序契约） -->
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>continew-starter-security-xss</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
