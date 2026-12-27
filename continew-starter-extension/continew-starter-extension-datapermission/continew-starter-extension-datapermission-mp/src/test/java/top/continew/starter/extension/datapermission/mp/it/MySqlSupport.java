@@ -388,7 +388,7 @@ abstract class MySqlSupport {
         public Object intercept(Invocation invocation) throws Throwable {
             MappedStatement mappedStatement = (MappedStatement) invocation.getArgs()[0];
             BoundSql boundSql = (BoundSql) invocation.getArgs()[5];
-            EXECUTED_QUERIES.add(new QueryRecord(mappedStatement.getId(), boundSql));
+            EXECUTED_QUERIES.add(new QueryRecord(mappedStatement.getId(), boundSql.getSql()));
             return invocation.proceed();
         }
     }
@@ -396,13 +396,9 @@ abstract class MySqlSupport {
     /**
      * 已执行的查询语句。
      *
-     * @param id       statement ID
-     * @param boundSql 执行时的 SQL
+     * @param id  statement ID
+     * @param sql 执行时的 SQL
      */
-    record QueryRecord(String id, BoundSql boundSql) {
-
-        String sql() {
-            return boundSql.getSql();
-        }
+    record QueryRecord(String id, String sql) {
     }
 }

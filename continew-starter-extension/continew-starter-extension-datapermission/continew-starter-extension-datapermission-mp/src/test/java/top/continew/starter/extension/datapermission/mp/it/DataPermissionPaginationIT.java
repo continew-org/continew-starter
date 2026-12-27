@@ -70,10 +70,10 @@ class DataPermissionPaginationIT extends MySqlSupport {
             assertThat(warm.getRecords()).extracting(ItDpUser::getId).containsExactly(1L, 2L);
 
             List<QueryRecord> queries = executedQueries();
-            assertThat(queries)
-                .anySatisfy(query -> assertThat(query.id())
-                    .endsWith("selectPermissionUsersByPage_mpCount"))
-                .anySatisfy(query -> assertThat(query.sql()).contains("dept_id = 10"));
+            assertThat(queries).anySatisfy(query -> {
+                assertThat(query.id()).endsWith("selectPermissionUsersByPage_mpCount");
+                assertThat(query.sql()).contains("dept_id = 10");
+            });
         });
     }
 
@@ -224,9 +224,10 @@ class DataPermissionPaginationIT extends MySqlSupport {
             }
 
             assertThat(records).extracting(ItDpUser::getId).containsExactly(1L, 2L);
-            assertThat(executedQueries()).anySatisfy(query -> assertThat(query.id())
-                .endsWith(".selectStaticPermissionUsers"))
-                .anySatisfy(query -> assertThat(query.sql()).contains("dept_id = 10"));
+            assertThat(executedQueries()).anySatisfy(query -> {
+                assertThat(query.id()).endsWith(".selectStaticPermissionUsers");
+                assertThat(query.sql()).contains("dept_id = 10");
+            });
         });
     }
 
@@ -259,7 +260,9 @@ class DataPermissionPaginationIT extends MySqlSupport {
             Page<ItDpUser> page = new Page<>(1, 2);
             page.setCountId("countPermissionUsersByName");
             assertThatThrownBy(() -> mapper.selectPermissionUsersByPage(page, "junit"))
-                .hasRootCauseInstanceOf(DataPermissionException.class);
+                .hasRootCauseInstanceOf(DataPermissionException.class)
+                .rootCause()
+                .hasMessageContaining("Remove countId from the page");
             assertThat(executedQueries()).isEmpty();
         });
     }
