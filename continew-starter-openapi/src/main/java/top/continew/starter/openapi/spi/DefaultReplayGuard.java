@@ -42,9 +42,14 @@ public class DefaultReplayGuard implements ReplayGuard {
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultReplayGuard.class);
 
     /**
-     * 每隔多少次占位/释放操作触发一次全量过期清理
+     * 每隔多少次占位/释放操作触发一次过期清理尝试
      */
     private static final long CLEAN_INTERVAL = 64;
+
+    /**
+     * 两次全量过期清理的最小间隔（毫秒）：高并发下避免在请求线程高频全量扫描
+     */
+    private static final long MIN_PURGE_INTERVAL_MILLIS = 1000;
 
     private static final AtomicLong TOKEN_SEQUENCE = new AtomicLong();
 
@@ -53,6 +58,10 @@ public class DefaultReplayGuard implements ReplayGuard {
     private final AtomicLong operationCount = new AtomicLong();
 
     private final Clock clock;
+
+    private final Object purgeLock = new Object();
+
+    private volatile long lastPurgeAtMillis;
 
     public DefaultReplayGuard() {
         this(Clock.systemDefaultZone());
@@ -67,8 +76,17 @@ public class DefaultReplayGuard implements ReplayGuard {
         this.clock = clock;
     }
 
+    /**
+     * 原子占位：键不存在或已过期时写入并在有效期内拒绝相同键
+     *
+     * @param nonceKey nonce 去重键
+     * @param ttl      占位有效期（必须为正数）
+     * @return 占位成功（首次出现）返回租约（释放占位时须原样传回），键在有效期内已存在返回 {@code null}
+     * @throws IllegalArgumentException 当 ttl 为 null 或非正时（非正有效期会使占位立即过期，重放防护静默失效）
+     */
     @Override
     public Lease tryAcquire(String nonceKey, Duration ttl) {
+        requirePositiveTtl(ttl);
         long now = clock.millis();
         // 大 TTL 相加溢出会得到负的过期时间（占位立即过期、重放防护静默失效），饱和到上限
         long expireAt = saturatedAdd(now, toMillisSaturated(ttl));
@@ -83,45 +101,70 @@ public class DefaultReplayGuard implements ReplayGuard {
             return oldEntry;
         });
         // 成功占位同样计入清理节奏，全成功流量（从不 release）下过期条目也能被清理
-        if (acquired[0] && operationCount.incrementAndGet() % CLEAN_INTERVAL == 0) {
-            purgeExpired();
+        if (acquired[0]) {
+            maybePurge();
         }
         return acquired[0] ? new LeaseImpl(nonceKey, token) : null;
     }
 
     @Override
     public boolean release(Lease lease) {
-        if (!(lease instanceof LeaseImpl owned)) {
+        if (!(lease instanceof LeaseImpl(String nonceKey, long token))) {
             return false;
         }
         boolean[] removed = {false};
         // 按 token 比对删除：占位过期后被重新占位（token 已更新）时旧租约释放不生效
-        store.compute(owned.nonceKey, (key, current) -> {
-            if (current != null && current.token == owned.token) {
+        store.compute(nonceKey, (key, current) -> {
+            if (current != null && current.token == token) {
                 removed[0] = true;
                 return null;
             }
             return current;
         });
-        if (operationCount.incrementAndGet() % CLEAN_INTERVAL == 0) {
-            purgeExpired();
-        }
+        maybePurge();
         return removed[0];
     }
 
     /**
-     * 清理已过期的占位条目，防止长期运行后内存缓慢增长
+     * 触发一次过期清理尝试：操作计数命中清理间隔且距上次清理超过最小间隔时执行全量扫描，
+     * 过期条目移除使用弱一致快照，并发占用不阻塞请求线程
      */
-    private void purgeExpired() {
+    private void maybePurge() {
+        if (operationCount.incrementAndGet() % CLEAN_INTERVAL != 0) {
+            return;
+        }
         long now = clock.millis();
-        store.entrySet().removeIf(entry -> entry.getValue().expireAt <= now);
-        LOGGER.debug(
-            "[ContiNew Starter] - Default replay guard purged expired nonce entries, remain: {}",
-            store.size());
+        if (now - lastPurgeAtMillis < MIN_PURGE_INTERVAL_MILLIS) {
+            return;
+        }
+        synchronized (purgeLock) {
+            long current = clock.millis();
+            if (current - lastPurgeAtMillis < MIN_PURGE_INTERVAL_MILLIS) {
+                return;
+            }
+            lastPurgeAtMillis = current;
+            store.entrySet().removeIf(entry -> entry.getValue().expireAt <= current);
+            LOGGER.debug(
+                "[ContiNew Starter] - Default replay guard purged expired nonce entries, remain: {}",
+                store.size());
+        }
+    }
+
+    /**
+     * 校验占位有效期必须为正数
+     *
+     * @param ttl 占位有效期
+     */
+    private static void requirePositiveTtl(Duration ttl) {
+        if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+            throw new IllegalArgumentException("Replay guard ttl must be positive");
+        }
     }
 
     /**
      * 转换为毫秒，超出 long 范围时饱和到上限（超大 TTL 的占位按永不立即过期处理）
+     *
+     * <p>入口已校验 ttl 为正数，此处溢出仅来自正向毫秒换算。</p>
      *
      * @param ttl 占位有效期
      * @return 毫秒值，溢出时返回 {@link Long#MAX_VALUE}

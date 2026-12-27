@@ -21,8 +21,8 @@ import java.time.Instant;
 /**
  * 开放接口验签审计事件
  *
- * <p>按应用粒度记录验签结果。密钥不进入本对象，accessKey 以
- * {@link #maskAccessKey(String)} 脱敏形式携带；请求体原文不进入本对象。</p>
+ * <p>按应用粒度记录验签结果。密钥不进入本对象，accessKey 由构建器统一按
+ * {@link #maskAccessKey(String)} 脱敏后携带；请求体原文不进入本对象。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -232,13 +232,13 @@ public class OpenApiSignAuditEvent {
         }
 
         /**
-         * 设置脱敏后的 accessKey
+         * 设置 accessKey（统一按 {@link #maskAccessKey(String)} 脱敏后保存，不变量由事件对象自身保证）
          *
-         * @param accessKey 脱敏后的 accessKey
+         * @param accessKey 原始 accessKey
          * @return 当前构建器
          */
         public Builder accessKey(String accessKey) {
-            this.accessKey = accessKey;
+            this.accessKey = maskAccessKey(accessKey);
             return this;
         }
 

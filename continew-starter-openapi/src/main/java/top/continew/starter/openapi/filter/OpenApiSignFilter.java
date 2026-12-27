@@ -52,8 +52,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -407,14 +405,14 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
         if (credential.isDisabled()) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.APP_DISABLED);
         }
-        if (credential.getExpireTime() != null
-            && credential.getExpireTime().isBefore(LocalDateTime.now(ZoneId.systemDefault()))) {
+        if (credential.getExpireTime() != null && credential.getExpireTime().isBefore(Instant
+            .now())) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.APP_EXPIRED);
         }
     }
 
     /**
-     * 记录审计事件（accessKey 脱敏后进入事件，密钥与请求体原文不进入）
+     * 记录审计事件（accessKey 原值传入构建器统一脱敏，密钥与请求体原文不进入）
      *
      * <p>审计接收方异常被隔离：仅记录错误日志（不含密钥与请求体原文），
      * 不阻断验签主流程与既定响应。</p>
@@ -430,7 +428,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
             auditSink.accept(OpenApiSignAuditEvent.builder()
                 .eventType(outcome.eventType())
                 .appId(appId)
-                .accessKey(OpenApiSignAuditEvent.maskAccessKey(accessKey))
+                .accessKey(accessKey)
                 .method(context.method())
                 .path(context.path())
                 .errorCode(outcome.errorCode() == null ? null : outcome.errorCode().getCode())

@@ -35,7 +35,7 @@ public interface ReplayGuard {
      * 原子占位：键不存在或已过期时写入并在有效期内拒绝相同键
      *
      * @param nonceKey nonce 去重键
-     * @param ttl      占位有效期
+     * @param ttl      占位有效期（必须为正数，null 或非正时默认实现抛 {@link IllegalArgumentException}）
      * @return 占位成功（首次出现）返回租约（释放占位时须原样传回），键在有效期内已存在返回 {@code null}
      */
     Lease tryAcquire(String nonceKey, Duration ttl);

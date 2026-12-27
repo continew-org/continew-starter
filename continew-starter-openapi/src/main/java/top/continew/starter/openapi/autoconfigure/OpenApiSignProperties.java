@@ -46,8 +46,9 @@ public class OpenApiSignProperties {
     /**
      * 合法 Servlet url-pattern：精确路径、/xxx/* 前缀（含 /*）、*.ext 扩展名或 /，其余（含 Ant 风格 **）非法
      */
+    // 分段字符类与分隔符 / 互斥，分段边界唯一，匹配保持线性耗时
     private static final Pattern SERVLET_URL_PATTERN = Pattern
-        .compile("/|\\*\\.[^/\\s*]+|/(?:[^\\s*]+/)*\\*|/[^\\s*]+");
+        .compile("/|\\*\\.[^/\\s*]+|/(?:[^\\s*/]+/)*\\*|/[^\\s*]+");
 
     /**
      * 是否启用（自动配置条件，缺省视为关闭，使用方必须显式开启）

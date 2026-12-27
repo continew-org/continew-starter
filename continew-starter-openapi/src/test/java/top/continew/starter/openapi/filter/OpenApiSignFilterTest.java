@@ -49,7 +49,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -494,8 +494,8 @@ class OpenApiSignFilterTest {
     @Test
     void expiredAppShouldReject() throws Exception {
         OpenApiSignFilter filter =
-            newFilter(new OpenApiCredential(1001L, TEST_SECRET_KEY, false, LocalDateTime
-                .now().minusDays(1)), true);
+            newFilter(new OpenApiCredential(1001L, TEST_SECRET_KEY, false, Instant.now()
+                .minus(Duration.ofDays(1))), true);
         MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
             System.currentTimeMillis() / 1000, NONCE);
         MockHttpServletResponse response = new MockHttpServletResponse();

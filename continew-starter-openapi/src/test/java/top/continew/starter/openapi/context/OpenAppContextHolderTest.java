@@ -62,28 +62,31 @@ class OpenAppContextHolderTest {
     void concurrentThreadsShouldNotLeakContext() throws Exception {
         int threadCount = 100;
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
-        CountDownLatch ready = new CountDownLatch(threadCount);
-        CountDownLatch start = new CountDownLatch(1);
-        List<Future<Boolean>> futures = new ArrayList<>();
-        for (int i = 0; i < threadCount; i++) {
-            long appId = i;
-            futures.add(executor.submit(() -> {
-                ready.countDown();
-                start.await();
-                OpenAppContextHolder.setContext(
-                    new OpenAppContext(appId, "ak-" + appId, "GET:/open", "req-" + appId));
-                OpenAppContext got = OpenAppContextHolder.getContext();
-                boolean isolated = got != null && got.getAppId() == appId;
-                OpenAppContextHolder.remove();
-                return isolated && OpenAppContextHolder.getContext() == null;
-            }));
+        try {
+            CountDownLatch ready = new CountDownLatch(threadCount);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Boolean>> futures = new ArrayList<>();
+            for (int i = 0; i < threadCount; i++) {
+                long appId = i;
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    OpenAppContextHolder.setContext(
+                        new OpenAppContext(appId, "ak-" + appId, "GET:/open", "req-" + appId));
+                    OpenAppContext got = OpenAppContextHolder.getContext();
+                    boolean isolated = got != null && got.getAppId() == appId;
+                    OpenAppContextHolder.remove();
+                    return isolated && OpenAppContextHolder.getContext() == null;
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<Boolean> future : futures) {
+                assertThat(future.get(5, TimeUnit.SECONDS)).isTrue();
+            }
+        } finally {
+            executor.shutdownNow();
         }
-        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
-        start.countDown();
-        for (Future<Boolean> future : futures) {
-            assertThat(future.get(5, TimeUnit.SECONDS)).isTrue();
-        }
-        executor.shutdown();
     }
 
     /**

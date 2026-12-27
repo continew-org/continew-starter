@@ -17,6 +17,7 @@
 package top.continew.starter.openapi.spi;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import org.junit.jupiter.api.Test;
 
@@ -170,6 +171,52 @@ class DefaultReplayGuardTest {
         // 第 64 次成功占位触发过期清理，expired-nonce 已被移除，仅剩 69 个有效占位
         assertThat(guard.size()).isEqualTo(69);
         assertThat(guard.tryAcquire("expired-nonce", Duration.ofSeconds(60))).isNotNull();
+    }
+
+    /**
+     * 非正有效期拒绝：null、零与负 ttl 会使占位立即过期（重放防护静默失效），入口直接拒绝
+     */
+    @Test
+    void tryAcquireShouldRejectNonPositiveTtl() {
+        DefaultReplayGuard guard = new DefaultReplayGuard();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> guard.tryAcquire("nonce-1", null))
+            .withMessage("Replay guard ttl must be positive");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> guard.tryAcquire("nonce-1", Duration.ZERO))
+            .withMessage("Replay guard ttl must be positive");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> guard.tryAcquire("nonce-1", Duration.ofSeconds(-1)))
+            .withMessage("Replay guard ttl must be positive");
+    }
+
+    /**
+     * 最小清理间隔节流：操作计数命中清理间隔但距上次清理不足最小间隔时不执行全量扫描，
+     * 过期条目保留到下一次越过间隔的清理窗口才被移除
+     */
+    @Test
+    void purgeShouldBeThrottledByMinInterval() {
+        MutableClock clock = new MutableClock(Instant.parse("2025-01-01T00:00:00Z"));
+        DefaultReplayGuard guard = new DefaultReplayGuard(clock);
+        // 第 64 次操作触发首次清理，lastPurgeAt 落在 T0
+        for (int i = 0; i < 64; i++) {
+            assertThat(guard.tryAcquire("block1-" + i, Duration.ofSeconds(60))).isNotNull();
+        }
+        // 1ms 即过期的占位：下一次清理窗口一旦执行就会被移除
+        assertThat(guard.tryAcquire("expired-1", Duration.ofMillis(1))).isNotNull();
+        // 63 次占位每次推进 5ms，第 128 次操作命中清理间隔，但距上次清理仅 315ms，清理被节流
+        for (int i = 0; i < 63; i++) {
+            clock.advance(Duration.ofMillis(5));
+            assertThat(guard.tryAcquire("block2-" + i, Duration.ofSeconds(60))).isNotNull();
+        }
+        // 节流窗口内全量扫描未执行，过期条目仍保留在存储中
+        assertThat(guard.size()).isEqualTo(128);
+        // 越过最小间隔后，下一次命中清理间隔（第 192 次操作）执行清理，过期条目被移除
+        clock.advance(Duration.ofMillis(1000));
+        for (int i = 0; i < 64; i++) {
+            assertThat(guard.tryAcquire("block3-" + i, Duration.ofSeconds(60))).isNotNull();
+        }
+        assertThat(guard.size()).isEqualTo(191);
     }
 
     /**

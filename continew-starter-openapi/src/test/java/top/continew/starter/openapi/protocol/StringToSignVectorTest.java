@@ -306,8 +306,9 @@ class StringToSignVectorTest {
         // 尾随逗号、scheme 不符均拒绝
         assertThatThrownBy(() -> SignHeaderParser.parse(authorization + ","))
             .isInstanceOf(OpenApiSignException.class);
-        assertThatThrownBy(() -> SignHeaderParser.parse("OCN1-HMAC-SHA1" + authorization
-            .substring("OCN1-HMAC-SHA256".length())))
+        String wrongScheme = "OCN1-HMAC-SHA1" + authorization.substring(OpenApiSignProtocol.SCHEME
+            .length());
+        assertThatThrownBy(() -> SignHeaderParser.parse(wrongScheme))
             .isInstanceOf(OpenApiSignException.class);
     }
 

@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 /**
- * 审计事件脱敏测试：任何长度下掩码都不泄露完整密钥
+ * 审计事件脱敏测试：掩码分段边界与「任何长度下不泄露完整密钥」不变量
  *
  * @author Charles7c
  * @since 3.1.0
@@ -29,39 +29,28 @@ import org.junit.jupiter.api.Test;
 class OpenApiSignAuditEventTest {
 
     /**
-     * 长度 10 的密钥按前 3 位 + **** + 后 3 位掩码，任何长度下展示的片段都短于密钥总长，
-     * 不泄露完整密钥
+     * 8 至 11 位密钥按前 3 位 + **** + 后 3 位掩码（8 位为下边界）
      */
     @Test
-    void maskShouldNotExposeCompleteKeyOfLength10() {
-        String key = "abcdefghij";
-        String masked = OpenApiSignAuditEvent.maskAccessKey(key);
-        assertThat(masked).isEqualTo("abc****hij");
-        assertThat(masked).doesNotContain(key);
+    void maskShouldKeepFirst3AndLast3ForKeysOf8To11() {
+        assertThat(OpenApiSignAuditEvent.maskAccessKey("abcdefgh")).isEqualTo("abc****fgh");
+        assertThat(OpenApiSignAuditEvent.maskAccessKey("abcdefghij")).isEqualTo("abc****hij");
+        assertThat(OpenApiSignAuditEvent.maskAccessKey("abcdefghijk")).isEqualTo("abc****ijk");
     }
 
     /**
-     * 长度 11 的密钥按前 3 位 + **** + 后 3 位掩码，不泄露完整密钥
+     * 12 位及以上密钥按前 6 位 + **** + 后 4 位掩码（12 位为上段边界）
      */
     @Test
-    void maskShouldNotExposeAlmostCompleteKeyOfLength11() {
-        String key = "abcdefghijk";
-        String masked = OpenApiSignAuditEvent.maskAccessKey(key);
-        assertThat(masked).isEqualTo("abc****ijk");
-        assertThat(masked).doesNotContain(key);
-    }
-
-    /**
-     * 常规长度密钥维持前 6 位 + **** + 后 4 位惯例
-     */
-    @Test
-    void maskShouldKeepConventionForRegularKeys() {
+    void maskShouldKeepFirst6AndLast4ForKeysOf12OrMore() {
+        assertThat(OpenApiSignAuditEvent.maskAccessKey("abcdefghijkl"))
+            .isEqualTo("abcdef****ijkl");
         assertThat(OpenApiSignAuditEvent.maskAccessKey("ak_example_0001"))
             .isEqualTo("ak_exa****0001");
     }
 
     /**
-     * 空值与短密钥整体掩码，不展示局部字符
+     * 空值与 7 位以内短密钥整体掩码，不展示局部字符
      */
     @Test
     void maskShouldHideNullOrShortKeys() {
@@ -72,15 +61,24 @@ class OpenApiSignAuditEventTest {
     }
 
     /**
-     * 8 至 32 位全长度枚举：掩码结果均不含完整密钥
+     * 8 至 32 位全长度枚举：掩码结果均含掩码段且不含完整密钥
      */
     @Test
     void maskShouldNeverRevealFullKeyForAnyLength() {
         for (int length = 8; length <= 32; length++) {
             String key = "k".repeat(length);
-            String masked = OpenApiSignAuditEvent.maskAccessKey(key);
-            assertThat(masked).contains("****");
-            assertThat(masked).doesNotContain(key);
+            assertThat(OpenApiSignAuditEvent.maskAccessKey(key)).contains("****")
+                .doesNotContain(key);
         }
+    }
+
+    /**
+     * 构建器统一脱敏：accessKey 原值传入后事件持有掩码值（不变量由事件对象自身保证）
+     */
+    @Test
+    void builderShouldMaskAccessKey() {
+        String rawKey = "ak_example_0001";
+        OpenApiSignAuditEvent event = OpenApiSignAuditEvent.builder().accessKey(rawKey).build();
+        assertThat(event.getAccessKey()).isEqualTo("ak_exa****0001").doesNotContain(rawKey);
     }
 }

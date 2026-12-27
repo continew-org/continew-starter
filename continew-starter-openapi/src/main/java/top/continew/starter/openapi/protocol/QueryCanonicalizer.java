@@ -130,24 +130,31 @@ public final class QueryCanonicalizer {
      */
     private static byte[] decodeBytes(String value) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(value.length());
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c == '+') {
-                bytes.write(' ');
-            } else if (c == '%') {
-                if (i + 2 >= value.length()) {
-                    throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+        int index = 0;
+        while (index < value.length()) {
+            char c = value.charAt(index);
+            switch (c) {
+                case '+' -> {
+                    bytes.write(' ');
+                    index++;
                 }
-                int high = hexDigit(value.charAt(i + 1));
-                int low = hexDigit(value.charAt(i + 2));
-                if (high < 0 || low < 0) {
-                    throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+                case '%' -> {
+                    if (index + 2 >= value.length()) {
+                        throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+                    }
+                    int high = hexDigit(value.charAt(index + 1));
+                    int low = hexDigit(value.charAt(index + 2));
+                    if (high < 0 || low < 0) {
+                        throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+                    }
+                    bytes.write((high << 4) | low);
+                    index += 3;
                 }
-                bytes.write((high << 4) | low);
-                i += 2;
-            } else {
-                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
-                bytes.writeBytes(utf8);
+                default -> {
+                    byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                    bytes.writeBytes(utf8);
+                    index++;
+                }
             }
         }
         return bytes.toByteArray();

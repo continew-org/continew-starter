@@ -19,8 +19,10 @@ package top.continew.starter.openapi.constant;
 /**
  * 开放接口验签错误码
  *
- * <p>覆盖验签链路全部失败出口，code 供接入方定位失败环节，msg 为固定文案（不拼接异常文本），
- * httpStatus 为响应的 HTTP 状态码。</p>
+ * <p>覆盖验签链路全部失败出口：code 为按失败环节映射的 wire code（12 个失败出口映射
+ * 6 个 wire code，同一环节的多个失败原因共用），供接入方定位失败环节；msg 为具体失败
+ * 原因的固定文案（不拼接异常文本），接入方结合 code 与 msg 区分失败原因；httpStatus
+ * 为响应的 HTTP 状态码。</p>
  *
  * @author Charles7c
  * @since 3.1.0

@@ -16,7 +16,7 @@
 
 package top.continew.starter.openapi.model;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * 开放应用凭证（凭证查询 SPI 的返回模型）
@@ -45,15 +45,14 @@ public class OpenApiCredential {
     private boolean disabled;
 
     /**
-     * 应用过期时间，null 表示不过期
+     * 应用过期时间（时间线绝对时刻），null 表示不过期
      */
-    private LocalDateTime expireTime;
+    private Instant expireTime;
 
     public OpenApiCredential() {
     }
 
-    public OpenApiCredential(Long appId, String secretKey, boolean disabled,
-        LocalDateTime expireTime) {
+    public OpenApiCredential(Long appId, String secretKey, boolean disabled, Instant expireTime) {
         this.appId = appId;
         this.secretKey = secretKey;
         this.disabled = disabled;
@@ -84,11 +83,11 @@ public class OpenApiCredential {
         this.disabled = disabled;
     }
 
-    public LocalDateTime getExpireTime() {
+    public Instant getExpireTime() {
         return expireTime;
     }
 
-    public void setExpireTime(LocalDateTime expireTime) {
+    public void setExpireTime(Instant expireTime) {
         this.expireTime = expireTime;
     }
 
