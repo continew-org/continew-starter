@@ -131,6 +131,22 @@ public interface CrudService<L, D, Q, C> {
     void export(@Valid Q query, @Valid SortQuery sortQuery, HttpServletResponse response);
 
     /**
+     * 导出
+     * <p>
+     * 默认实现忽略文件名称并委托给 {@code export(query, sortQuery, response)}；仅重写三参导出的实现，需一并重写本方法自定义文件名称才会生效
+     *
+     * @param query     查询条件
+     * @param sortQuery 排序查询条件
+     * @param fileName  导出的文件名称（为空时使用默认名称）
+     * @param response  响应对象
+     * @since 3.1.0
+     */
+    default void export(@Valid Q query, @Valid SortQuery sortQuery, String fileName,
+        HttpServletResponse response) {
+        this.export(query, sortQuery, response);
+    }
+
+    /**
      * 查询字典列表
      *
      * @param query     查询条件

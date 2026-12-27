@@ -16,6 +16,8 @@
 
 package top.continew.starter.core.wrapper;
 
+import org.springframework.http.InvalidMediaTypeException;
+import org.springframework.http.MediaType;
 import top.continew.starter.core.util.ServletUtils;
 
 import jakarta.servlet.ServletOutputStream;
@@ -42,6 +44,8 @@ import java.nio.charset.StandardCharsets;
  * @since 2.10.0
  */
 public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
+
+    private static final MediaType APPLICATION_PLUS_JSON = new MediaType("application", "*+json");
 
     private final ByteArrayOutputStream cachedOutputStream = new ByteArrayOutputStream();
     /**
@@ -167,6 +171,8 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         if (!isStreamingResponse) {
             if (cachedWriter != null) {
                 cachedWriter.flush();
+            } else if (cachingOutputStream != null && this.isJsonWithoutCharset()) {
+                return cachedOutputStream.toString(StandardCharsets.UTF_8);
             }
             return cachedOutputStream.toString(this.getCharset());
         }
@@ -193,6 +199,26 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             originalOutputStream = super.getOutputStream();
         }
         return originalOutputStream;
+    }
+
+    /**
+     * Servlet 响应未声明字符集时也可能返回容器默认编码，JSON 字节流的编码须按响应媒体类型判断。
+     *
+     * @return 是否为未声明字符集的 JSON 响应
+     */
+    private boolean isJsonWithoutCharset() {
+        String contentType = this.getContentType();
+        if (contentType == null) {
+            return false;
+        }
+        try {
+            MediaType mediaType = MediaType.parseMediaType(contentType);
+            return mediaType.isConcrete() && mediaType.getCharset() == null
+                && (MediaType.APPLICATION_JSON
+                    .includes(mediaType) || APPLICATION_PLUS_JSON.includes(mediaType));
+        } catch (InvalidMediaTypeException ignored) {
+            return false;
+        }
     }
 
     /**

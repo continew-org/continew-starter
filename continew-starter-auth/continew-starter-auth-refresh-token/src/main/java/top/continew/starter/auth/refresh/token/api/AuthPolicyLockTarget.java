@@ -35,7 +35,18 @@ public record AuthPolicyLockTarget(Type type, String key) {
     }
 
     public static AuthPolicyLockTarget user(Long userId) {
-        return new AuthPolicyLockTarget(Type.USER, String.valueOf(userId));
+        return user(AuthAccountId.of(userId));
+    }
+
+    /**
+     * 构建账号策略锁目标，Key 为账号的登录标识。
+     *
+     * @param account 账号标识
+     * @return 用户维度的锁目标
+     * @since 3.1.0
+     */
+    public static AuthPolicyLockTarget user(AuthAccountId account) {
+        return new AuthPolicyLockTarget(Type.USER, account.toLoginId());
     }
 
     /**

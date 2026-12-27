@@ -141,6 +141,7 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `continew-starter.encrypt.field.password` | `String` | — | 对称加密算法密钥 |
 | `continew-starter.encrypt.field.public-key` | `String` | — | 非对称加密算法公钥 |
 | `continew-starter.encrypt.field.private-key` | `String` | — | 非对称加密算法私钥 |
+| `continew-starter.encrypt.field.fail-fast` | `Boolean` | `true` | 失败是否快速抛出（`false` 时降级为警告并返回原值） |
 
 ### `continew-starter.encrypt.api`（API 加密，`ApiEncryptProperties`）
 
@@ -361,7 +362,7 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `continew-starter.log.access-log.long-param-threshold` | `int` | `2000` | 超长参数检测阈值（字符），仅在截断启用时生效 |
 | `continew-starter.log.access-log.long-param-max-length` | `int` | `50` | 超长参数最大保留长度（字符），仅在截断启用时生效 |
 | `continew-starter.log.access-log.long-param-suffix` | `String` | `...` | 截断后追加的后缀符号，仅在截断启用时生效 |
-| `continew-starter.log.access-log.param-sensitive` | `boolean` | `false` | 是否过滤敏感参数 |
+| `continew-starter.log.access-log.param-sensitive` | `boolean` | `false` | 是否过滤敏感参数；开启并配置敏感字段后，仅能解析为 JSON 对象或数组的参数会被记录，其余参数因无法按字段脱敏而跳过 |
 | `continew-starter.log.access-log.sensitive-params` | `List<String>` | `[]` | 敏感参数字段列表（如 `password,token`，精确匹配且区分大小写） |
 
 ## JSON 模块
@@ -451,6 +452,9 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `continew-starter.storage.multipart-upload-threshold` | `long` | `10485760`（10 MB） | 全局分片阈值（字节） |
 | `continew-starter.storage.multipart-upload-part-size` | `long` | `5242880`（5 MB） | 全局分片大小（字节） |
 | `continew-starter.storage.local-multipart-temp-dir` | `String` | `/tmp` | 全局本地分片临时目录 |
+| `continew-starter.storage.zip-import-max-entries` | `long` | `10000` | ZIP 导入最大条目数（解压侧限额） |
+| `continew-starter.storage.zip-import-max-entry-bytes` | `long` | `536870912`（512 MB） | ZIP 导入单条最大解压后大小（字节） |
+| `continew-starter.storage.zip-import-max-total-bytes` | `long` | `2147483648`（2 GB） | ZIP 导入累计最大解压后大小（字节） |
 | `continew-starter.storage.local` | `List<LocalStorageConfig>` | `[]` | 本地存储配置列表 |
 | `continew-starter.storage.oss` | `List<OssStorageConfig>` | `[]` | OSS 存储配置列表 |
 

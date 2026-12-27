@@ -6,11 +6,10 @@ on:
       - dev
     paths-ignore:
       - '**.md'
+  # 分支保护等待 Build and analyze；纯文档 PR 也必须产生检查结果。
   pull_request:
     branches:
       - dev
-    paths-ignore:
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -42,6 +41,7 @@ jobs:
           java-version: 25
           distribution: temurin
           cache: maven
+          cache-read-only: true
       - name: Cache SonarQube packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -52,4 +52,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: ./mvnw -B verify -Psonar
+        # qualitygate.wait 让 CI 等待 SonarCloud 门禁结果，未达标（新代码行覆盖 <80% / 分支覆盖 <70% 等）时任务失败
+        run: ./mvnw -B verify -Psonar -Dsonar.qualitygate.wait=true

@@ -17,42 +17,42 @@
         <revision>3.1.0-SNAPSHOT</revision>
 
         <!-- Core Framework Versions -->
-        <spring-boot.version>4.1.1</spring-boot.version>
-        <spring-cloud.version>2025.1.3</spring-cloud.version>
+        <spring-boot.version>4.1.2</spring-boot.version>
+        <spring-cloud.version>2025.1.4</spring-cloud.version>
 
         <!-- Cache and Storage Versions -->
         <redisson.version>4.8.0</redisson.version>
-        <caffeine.version>3.2.0</caffeine.version>
+        <caffeine.version>3.3.1</caffeine.version>
 
         <!-- Security and Authentication Versions -->
         <sa-token.version>1.46.0</sa-token.version>
         <justauth.version>1.16.7</justauth.version>
 
         <!-- Database and ORM Versions -->
-        <mybatis-plus.version>3.5.17</mybatis-plus.version>
+        <mybatis-plus.version>3.5.18.1</mybatis-plus.version>
         <mybatis-flex.version>1.11.8</mybatis-flex.version>
         <dynamic-datasource.version>4.6.0</dynamic-datasource.version>
         <p6spy.version>3.9.1</p6spy.version>
 
         <!-- ID Generator and Job Scheduler Versions -->
-        <cosid.version>4.0.2</cosid.version>
-        <snail-job.version>1.10.0</snail-job.version>
+        <cosid.version>4.1.1</cosid.version>
+        <snail-job.version>2.0.2</snail-job.version>
 
         <!-- Messaging and Notification Versions -->
         <sms4j.version>3.3.5</sms4j.version>
         <paho-mqttv3.version>1.2.5</paho-mqttv3.version>
 
         <!-- Captcha Versions -->
-        <aj-captcha.version>1.4.0</aj-captcha.version>
+        <aj-captcha.version>2.0.0</aj-captcha.version>
         <easy-captcha.version>1.6.2</easy-captcha.version>
 
         <!-- Excel Processing Versions -->
         <fastexcel.version>1.3.0</fastexcel.version>
-        <poi.version>5.5.1</poi.version>
+        <poi.version>6.0.0</poi.version>
 
         <!-- File Storage Versions -->
         <x-file-storage.version>2.3.0</x-file-storage.version>
-        <aws-sdk.version>2.42.41</aws-sdk.version>
+        <aws-sdk.version>2.57.9</aws-sdk.version>
         <thumbnails.version>0.4.21</thumbnails.version>
 
         <!-- Validation and Response Processing Versions -->
@@ -61,7 +61,7 @@
 
         <!-- API Documentation Versions -->
         <nextdoc4j.version>1.5.0</nextdoc4j.version>
-        <springdoc.version>3.1.1</springdoc.version>
+        <springdoc.version>3.2.0</springdoc.version>
         <swagger.version>2.2.55</swagger.version>
 
         <!-- License and Compression Versions -->
@@ -70,36 +70,57 @@
 
         <!-- HTTP Client and Utilities Versions -->
         <ttl.version>2.14.5</ttl.version>
-        <ip2region.version>3.5.7</ip2region.version>
-        <hutool.version>5.8.47</hutool.version>
+        <ip2region.version>4.1.0</ip2region.version>
+        <hutool.version>5.8.48</hutool.version>
         <sensitive-word.version>0.29.5</sensitive-word.version>
-        <snakeyaml.version>2.6</snakeyaml.version>
+        <snakeyaml.version>2.7</snakeyaml.version>
         <nashorn.version>15.7</nashorn.version>
 
         <commons-fileupload.version>1.6.0</commons-fileupload.version>
+
+        <!-- Testing Versions -->
+        <rest-assured.version>5.5.6</rest-assured.version>
+        <groovy.version>4.0.22</groovy.version>
 
         <!-- Security Vulnerability Fix Versions -->
         <commons-beanutils.version>1.11.0</commons-beanutils.version>
         <commons-io.version>2.22.0</commons-io.version>
         <commons-compress.version>1.28.0</commons-compress.version>
+        <fastjson.version>1.2.84</fastjson.version>
 
         <!-- Maven Plugin Versions -->
         <flatten.version>1.8.0</flatten.version>
         <sonar.version>5.8.0.7211</sonar.version>
-        <jacoco.version>0.8.15</jacoco.version>
+        <jacoco.version>0.8.16</jacoco.version>
         <spotless.version>3.10.4</spotless.version>
-        <checkstyle.version>14.3.0</checkstyle.version>
+        <checkstyle.version>14.4.0</checkstyle.version>
         <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
         <spotbugs.version>4.10.5.0</spotbugs.version>
         <extra-enforcer-rules.version>1.12.1</extra-enforcer-rules.version>
-        <maven-enforcer-plugin.version>3.6.3</maven-enforcer-plugin.version>
-        <maven-surefire-plugin.version>3.5.6</maven-surefire-plugin.version>
-        <maven-failsafe-plugin.version>3.5.6</maven-failsafe-plugin.version>
+        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+        <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
+        <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
+        <!-- surefire/failsafe argLine 的空默认值：@{argLine} late-binding 仅在属性已定义时展开，
+             jacoco prepare-agent 运行时覆盖此属性注入 agent，无 jacoco 时为空串 -->
+        <argLine></argLine>
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
+        <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+        <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
+        <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
+        <central-publishing-maven-plugin.version>0.12.0</central-publishing-maven-plugin.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <!-- Groovy（Apache Groovy 编程语言，仅作为 Rest Assured 的传递依赖使用。spring-boot-dependencies 强制 Groovy 5.0.8，而 Rest Assured 5.5.6 官方仅支持 Groovy 4.x，须先于 Boot BOM 导入才能锁定 4.x，待 Rest Assured 支持 Groovy 5 后两者一起升级） -->
+            <dependency>
+                <groupId>org.apache.groovy</groupId>
+                <artifactId>groovy-bom</artifactId>
+                <version>${groovy.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
             <!-- Spring Boot（由 Pivotal 团队提供的全新框架，其设计目的是用来简化新Spring应用的初始搭建以及开发过程）-->
             <dependency>
                 <groupId>org.springframework.boot</groupId>
@@ -396,6 +417,13 @@
                 <version>${commons-fileupload.version}</version>
             </dependency>
 
+            <!-- REST Assured（L3 API 黑盒测试 HTTP 客户端） -->
+            <dependency>
+                <groupId>io.rest-assured</groupId>
+                <artifactId>rest-assured</artifactId>
+                <version>${rest-assured.version}</version>
+            </dependency>
+
             <!-- 解决部分传递依赖漏洞问题 -->
             <dependency>
                 <groupId>commons-beanutils</groupId>
@@ -413,6 +441,12 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-compress</artifactId>
                 <version>${commons-compress.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.alibaba</groupId>
+                <artifactId>fastjson</artifactId>
+                <version>${fastjson.version}</version>
             </dependency>
 
             <!-- ContiNew Starter 依赖 -->
@@ -578,12 +612,12 @@
                         </requireMavenVersion>
                         <requireJavaVersion>
                             <version>[21,)</version>
-                            <message>本项目要求 JDK 21 及以上版本构建（推荐 JDK 25，产物字节码为 Java 17）。</message>
+                            <message>本项目要求 JDK 21 及以上版本构建（推荐 JDK 25，产物字节码为 Java 21）。</message>
                         </requireJavaVersion>
                         <banDuplicatePomDependencyVersions/>
                         <enforceBytecodeVersion>
-                            <maxJdkVersion>17</maxJdkVersion>
-                            <message>依赖中存在高于 Java 17 字节码版本的构件，请勿引入。</message>
+                            <maxJdkVersion>21</maxJdkVersion>
+                            <message>依赖中存在高于 Java 21 字节码版本的构件，会抬高使用方运行时门槛，请勿引入。</message>
                         </enforceBytecodeVersion>
                     </rules>
                 </configuration>
@@ -715,12 +749,20 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${maven-surefire-plugin.version}</version>
+                    <configuration>
+                        <!-- @{argLine} 为 late-binding：无 JaCoCo 时展开为空；-XX:+EnableDynamicAgentLoading
+                             声明动态 agent 加载意图（JEP 451），否则 JDK 21+ 下 Mockito 自附着报警告且未来版本静默失效 -->
+                        <argLine>@{argLine} -XX:+EnableDynamicAgentLoading</argLine>
+                    </configuration>
                 </plugin>
                 <!-- 集成测试执行插件（与 surefire 同源版本；默认不绑定执行，经根 POM 的 integration profile 激活，运行 *IT 用例） -->
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-failsafe-plugin</artifactId>
                     <version>${maven-failsafe-plugin.version}</version>
+                    <configuration>
+                        <argLine>@{argLine} -XX:+EnableDynamicAgentLoading</argLine>
+                    </configuration>
                 </plugin>
                 <!-- 单元测试覆盖率插件（经 -Psonar 激活，为 Sonar 分析采集单测覆盖率） -->
                 <plugin>
@@ -761,7 +803,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-source-plugin</artifactId>
-                        <version>3.4.0</version>
+                        <version>${maven-source-plugin.version}</version>
                         <executions>
                             <execution>
                                 <phase>package</phase>
@@ -774,7 +816,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-javadoc-plugin</artifactId>
-                        <version>3.12.0</version>
+                        <version>${maven-javadoc-plugin.version}</version>
                         <executions>
                             <execution>
                                 <phase>package</phase>
@@ -787,7 +829,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-gpg-plugin</artifactId>
-                        <version>3.2.8</version>
+                        <version>${maven-gpg-plugin.version}</version>
                         <executions>
                             <execution>
                                 <phase>verify</phase>
@@ -800,7 +842,7 @@
                     <plugin>
                         <groupId>org.sonatype.central</groupId>
                         <artifactId>central-publishing-maven-plugin</artifactId>
-                        <version>0.12.0</version>
+                        <version>${central-publishing-maven-plugin.version}</version>
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>
@@ -893,6 +935,12 @@
                 -->
                 <sonar.issue.ignore.multicriteria.S5738-springutils.ruleKey>java:S5738</sonar.issue.ignore.multicriteria.S5738-springutils.ruleKey>
                 <sonar.issue.ignore.multicriteria.S5738-springutils.resourceKey>**/core/util/SpringUtils.java</sonar.issue.ignore.multicriteria.S5738-springutils.resourceKey>
+                <!--
+                    CPD：crud-mp 与 crud-mf 的 CrudServiceImpl 是同一套 CRUD 契约在 MyBatis-Plus / MyBatis-Flex
+                    上的并行实现，方法体结构天然一致；两者都被改动时新增行数会把既有并行块计为新代码重复。
+                    该重复是 ORM 双实现的固有形态而非复制粘贴坏味道，故从 CPD 检测中排除。
+                -->
+                <sonar.cpd.exclusions>**/extension/crud/service/CrudServiceImpl.java</sonar.cpd.exclusions>
             </properties>
             <activation>
                 <activeByDefault>false</activeByDefault>

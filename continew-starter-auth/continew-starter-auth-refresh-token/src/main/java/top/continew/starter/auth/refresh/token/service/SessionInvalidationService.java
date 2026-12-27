@@ -23,6 +23,7 @@ package top.continew.starter.auth.refresh.token.service;
  * 全部登录会话。</p>
  *
  * @author luoqiz
+ * @author KAI
  * @since 2.17.0
  */
 public interface SessionInvalidationService {
@@ -42,11 +43,22 @@ public interface SessionInvalidationService {
     void invalidateTenant(Long tenantId);
 
     /**
-     * 撤销指定用户的全部登录会话。
+     * 撤销默认账号体系中指定用户的全部登录会话。
      *
      * @param userId 用户 ID
      */
-    void invalidateUser(Long userId);
+    default void invalidateUser(Long userId) {
+        this.invalidateUser(null, userId);
+    }
+
+    /**
+     * 撤销指定账号的全部登录会话，不影响其他账号体系中主键相同的账号。
+     *
+     * @param accountType 账号类型，为空表示默认账号体系
+     * @param userId      用户 ID
+     * @since 3.1.0
+     */
+    void invalidateUser(String accountType, Long userId);
 
     /**
      * 撤销指定登录会话。

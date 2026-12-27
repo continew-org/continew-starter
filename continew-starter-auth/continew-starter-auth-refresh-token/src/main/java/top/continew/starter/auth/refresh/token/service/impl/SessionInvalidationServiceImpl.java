@@ -18,6 +18,7 @@ package top.continew.starter.auth.refresh.token.service.impl;
 
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import top.continew.starter.auth.refresh.token.api.AuthAccountId;
 import top.continew.starter.auth.refresh.token.service.RefreshTokenService;
 import top.continew.starter.auth.refresh.token.service.SessionInvalidationService;
 
@@ -46,8 +47,13 @@ public class SessionInvalidationServiceImpl implements SessionInvalidationServic
     }
 
     @Override
-    public void invalidateUser(Long userId) {
-        this.afterCommit(() -> refreshTokenService.revokeByUser(userId));
+    public void invalidateUser(String accountType, Long userId) {
+        if (userId != null) {
+            // 事务提交前先校验账号类型，非法值不能等到业务数据已提交才在回调中失败
+            AuthAccountId account = new AuthAccountId(accountType, userId);
+            this.afterCommit(() -> refreshTokenService.revokeByUser(account.accountType(),
+                account.userId()));
+        }
     }
 
     @Override

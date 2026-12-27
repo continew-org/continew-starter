@@ -31,6 +31,8 @@ import top.continew.starter.core.constant.StringConstants;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Map;
 
@@ -118,11 +120,11 @@ public class ServletUtils extends JakartaServletUtil {
      */
     public static Map<String, String> getHeaderMap(HttpServletResponse response) {
         final Collection<String> headerNames = response.getHeaderNames();
-        final Map<String, String> headerMap = MapUtil.newHashMap(headerNames.size(), true);
+        final Map<String, String> headers = MapUtil.newHashMap(headerNames.size(), true);
         for (String name : headerNames) {
-            headerMap.put(name, response.getHeader(name));
+            headers.put(name, response.getHeader(name));
         }
-        return headerMap;
+        return headers;
     }
 
     /**
@@ -188,6 +190,24 @@ public class ServletUtils extends JakartaServletUtil {
      * @see #write(HttpServletResponse, String, String)
      */
     public static void writeJson(HttpServletResponse response, String data) {
+        writeJson(response, data, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 响应 JSON 数据给客户端，并指定字符编码
+     *
+     * <p>
+     * 字符编码必须在容器 {@code getWriter()} 之前设置，本方法在写出前设置；调用方若已调用过
+     * {@code getWriter()}，编码设置会被容器静默忽略。
+     * </p>
+     *
+     * @param response 响应对象
+     * @param data     响应数据
+     * @param charset  字符编码，如 {@code StandardCharsets.UTF_8}
+     * @since 3.1.0
+     */
+    public static void writeJson(HttpServletResponse response, String data, Charset charset) {
+        response.setCharacterEncoding(charset.name());
         write(response, data, MediaType.APPLICATION_JSON_VALUE);
     }
 

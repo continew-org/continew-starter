@@ -49,6 +49,7 @@ import java.util.function.Supplier;
  *
  * @author luoqiz
  * @author Charles7c
+ * @author KAI
  * @since 2.17.0
  */
 public interface RefreshTokenService extends AccessSessionValidator {
@@ -68,6 +69,22 @@ public interface RefreshTokenService extends AccessSessionValidator {
      * 锁顺序固定为用户、租户、客户端，与安全配置失效共用同一组锁；状态复查函数也在
      * 锁内执行，调用方无法绕过临界区单独调用登录策略。</p>
      *
+     * @param accountType    账号类型，为空表示默认账号体系，仅用于确定锁范围
+     * @param userId         初步认证得到的用户 ID，仅用于确定锁范围
+     * @param clientId       初步认证得到的客户端 ID，仅用于确定锁范围
+     * @param tenantId       租户 ID
+     * @param <T>            登录结果类型
+     * @param attemptFactory 锁内最终状态复查函数；接收需要固化到新 Session 的安全版本
+     * @return 签发结果
+     * @since 3.1.0
+     */
+    <T> T executeLoginPolicy(String accountType, Long userId, String clientId, Long tenantId,
+        Function<AuthSecurityVersion, LoginAttempt<T>> attemptFactory);
+
+    /**
+     * 在默认账号体系下执行登录策略，语义与账号类型为空的
+     * {@link #executeLoginPolicy(String, Long, String, Long, Function)} 一致。
+     *
      * @param userId         初步认证得到的用户 ID，仅用于确定锁范围
      * @param clientId       初步认证得到的客户端 ID，仅用于确定锁范围
      * @param tenantId       租户 ID
@@ -75,8 +92,10 @@ public interface RefreshTokenService extends AccessSessionValidator {
      * @param attemptFactory 锁内最终状态复查函数；接收需要固化到新 Session 的安全版本
      * @return 签发结果
      */
-    <T> T executeLoginPolicy(Long userId, String clientId, Long tenantId,
-        Function<AuthSecurityVersion, LoginAttempt<T>> attemptFactory);
+    default <T> T executeLoginPolicy(Long userId, String clientId, Long tenantId,
+        Function<AuthSecurityVersion, LoginAttempt<T>> attemptFactory) {
+        return this.executeLoginPolicy(null, userId, clientId, tenantId, attemptFactory);
+    }
 
     /**
      * 创建登录会话的 Refresh Token。
@@ -170,11 +189,22 @@ public interface RefreshTokenService extends AccessSessionValidator {
     void revokeCurrent(String accessToken, String refreshToken);
 
     /**
-     * 撤销用户的全部 Refresh Session。
+     * 撤销默认账号体系中指定用户的全部 Refresh Session。
      *
      * @param userId 用户 ID
      */
-    void revokeByUser(Long userId);
+    default void revokeByUser(Long userId) {
+        this.revokeByUser(null, userId);
+    }
+
+    /**
+     * 撤销指定账号的全部 Refresh Session。
+     *
+     * @param accountType 账号类型，为空表示默认账号体系
+     * @param userId      用户 ID
+     * @since 3.1.0
+     */
+    void revokeByUser(String accountType, Long userId);
 
     /**
      * 撤销租户的全部 Refresh Session。
@@ -197,6 +227,16 @@ public interface RefreshTokenService extends AccessSessionValidator {
      * @return 有效登录会话列表
      */
     List<RefreshSession> listSessions(Long tenantId);
+
+    /**
+     * 查询指定账号的有效登录会话，按创建时间倒序。
+     *
+     * @param accountType 账号类型，为空表示默认账号体系
+     * @param userId      用户 ID
+     * @return 有效登录会话列表
+     * @since 3.1.0
+     */
+    List<RefreshSession> listSessionsByUser(String accountType, Long userId);
 
     /**
      * 查询指定有效登录会话。
@@ -224,13 +264,28 @@ public interface RefreshTokenService extends AccessSessionValidator {
      * 已在策略锁内完成最终状态复查的一次登录尝试。
      *
      * @param <T>                 登录结果类型
+     * @param accountType         最终确认的账号类型，为空表示默认账号体系
      * @param userId              最终确认的用户 ID
      * @param clientPolicy        最终确认的客户端配置
      * @param currentAccessToken  当前请求携带的 Access Token
      * @param currentRefreshToken 当前请求携带的 Refresh Token
      * @param issuer              新令牌签发函数
      */
-    record LoginAttempt<T>(Long userId, RefreshClientPolicy clientPolicy, String currentAccessToken,
-        String currentRefreshToken, Supplier<T> issuer) {
+    record LoginAttempt<T>(String accountType, Long userId, RefreshClientPolicy clientPolicy,
+        String currentAccessToken, String currentRefreshToken, Supplier<T> issuer) {
+
+        /**
+         * 默认账号体系下的登录尝试。
+         *
+         * @param userId              最终确认的用户 ID
+         * @param clientPolicy        最终确认的客户端配置
+         * @param currentAccessToken  当前请求携带的 Access Token
+         * @param currentRefreshToken 当前请求携带的 Refresh Token
+         * @param issuer              新令牌签发函数
+         */
+        public LoginAttempt(Long userId, RefreshClientPolicy clientPolicy,
+            String currentAccessToken, String currentRefreshToken, Supplier<T> issuer) {
+            this(null, userId, clientPolicy, currentAccessToken, currentRefreshToken, issuer);
+        }
     }
 }
