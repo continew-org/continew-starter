@@ -204,7 +204,7 @@ MyBatis 的 statement ID 由 Mapper 接口全限定名与方法名组成，不�
 
 ### 自定义权限处理器
 
-如果不想使用默认数据权限处理器，但仍想基于 MyBatis Plus 数据权限插件实现数据权限处理，可自行实现 `com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler` 并将 Bean 注入 Spring 容器，组件会自动识别加载（自动配置上的 `@ConditionalOnMissingBean` 保证自定义 Bean 优先，见 `DataPermissionAutoConfiguration.java:65-70`）。
+如果不想使用默认数据权限处理器，但仍想基于 MyBatis Plus 数据权限插件实现数据权限处理，可自行实现 `com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler` 并将 Bean 注入 Spring 容器，组件会自动识别加载（自动配置上的 `@ConditionalOnMissingBean` 保证自定义 Bean 优先，见 `DataPermissionAutoConfiguration.java:66-70`）。
 
 ```java
 import com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler;

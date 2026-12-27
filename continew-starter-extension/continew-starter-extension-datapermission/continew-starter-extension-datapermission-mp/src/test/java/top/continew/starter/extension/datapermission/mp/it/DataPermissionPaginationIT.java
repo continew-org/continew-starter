@@ -313,9 +313,10 @@ class DataPermissionPaginationIT extends MySqlSupport {
             applyUserData(true, null);
 
             Page<ItDpUser> page = new Page<>(1, 2);
-            page.setCountId("countUsersByName");
             assertThatThrownBy(() -> mapper.selectPermissionUsersByPage(page, "junit"))
-                .hasRootCauseInstanceOf(DataPermissionException.class);
+                .hasRootCauseInstanceOf(DataPermissionException.class)
+                .rootCause()
+                .hasMessageContaining("Invalid user data: User data is null");
             assertThat(executedQueries()).isEmpty();
         });
     }

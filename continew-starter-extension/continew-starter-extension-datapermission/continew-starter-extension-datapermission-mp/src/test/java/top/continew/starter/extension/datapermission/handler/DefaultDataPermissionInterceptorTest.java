@@ -158,21 +158,22 @@ class DefaultDataPermissionInterceptorTest {
     @Test
     void shouldRejectUnresolvableCountId() {
         MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+        DataPermissionInterceptor interceptor = interceptorOf(new TestUserDataProvider());
+        Page<Object> page = pageWithCountId("countMissingStatement");
 
         assertThrows(DataPermissionException.class, () -> invoke(configuration,
-            MethodIgnoredMapper.class, "selectProtected", interceptorOf(
-                new TestUserDataProvider()),
-            pageWithCountId("countMissingStatement"),
+            MethodIgnoredMapper.class, "selectProtected", interceptor, page,
             Executor.NO_RESULT_HANDLER));
     }
 
     @Test
-    void shouldAllowCustomCountWhenPageAbsent() throws SQLException {
+    void shouldAllowCustomCountWhenPageAbsent() {
         MybatisConfiguration configuration = configurationOf(MethodIgnoredMapper.class);
+        DataPermissionInterceptor interceptor = interceptorOf(new TestUserDataProvider());
 
-        interceptorOf(new TestUserDataProvider()).willDoQuery(null, configuration
+        assertDoesNotThrow(() -> interceptor.willDoQuery(null, configuration
             .getMappedStatement(MethodIgnoredMapper.class.getName() + ".selectProtected"),
-            "notAPageParameter", RowBounds.DEFAULT, Executor.NO_RESULT_HANDLER, null);
+            "notAPageParameter", RowBounds.DEFAULT, Executor.NO_RESULT_HANDLER, null));
     }
 
     @Test
