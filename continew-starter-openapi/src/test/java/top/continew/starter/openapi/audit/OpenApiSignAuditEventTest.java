@@ -29,7 +29,8 @@ import org.junit.jupiter.api.Test;
 class OpenApiSignAuditEventTest {
 
     /**
-     * 长度 10 的密钥不再完全暴露（旧实现 6+4 恰好还原完整密钥）
+     * 长度 10 的密钥按前 3 位 + **** + 后 3 位掩码，任何长度下展示的片段都短于密钥总长，
+     * 不泄露完整密钥
      */
     @Test
     void maskShouldNotExposeCompleteKeyOfLength10() {
@@ -40,7 +41,7 @@ class OpenApiSignAuditEventTest {
     }
 
     /**
-     * 长度 11 的密钥不再几乎完全暴露（旧实现 6+4 仅掩盖 1 位）
+     * 长度 11 的密钥按前 3 位 + **** + 后 3 位掩码，不泄露完整密钥
      */
     @Test
     void maskShouldNotExposeAlmostCompleteKeyOfLength11() {

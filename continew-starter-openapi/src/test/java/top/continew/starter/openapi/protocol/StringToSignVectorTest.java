@@ -256,15 +256,6 @@ class StringToSignVectorTest {
     }
 
     /**
-     * 非法百分号序列拒绝
-     */
-    @Test
-    void malformedPercentSequenceShouldBeRejected() {
-        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("k=%zz"))
-            .isInstanceOf(OpenApiSignException.class);
-    }
-
-    /**
      * 空片段（连续 &）拒绝
      */
     @Test
@@ -281,8 +272,7 @@ class StringToSignVectorTest {
         String authorization =
             authorization("ak_example_0001", "host;x-ocn-content-digest", "1730000000",
                 "aB3cD5eF7gH9jK2m", "a".repeat(64));
-        SignHeaderParser.ParsedHeader header = SignHeaderParser.parse(authorization,
-            OpenApiSignProtocol.SCHEME);
+        SignHeaderParser.ParsedHeader header = SignHeaderParser.parse(authorization);
         assertThat(header.getAccessKey()).isEqualTo("ak_example_0001");
         assertThat(header.getTimestampSeconds()).isEqualTo(1730000000L);
         assertThat(header.getNonce()).isEqualTo("aB3cD5eF7gH9jK2m");
@@ -291,29 +281,59 @@ class StringToSignVectorTest {
         String reordered = "OCN1-HMAC-SHA256 SignedHeaders=" + OpenApiSignProtocol.SIGNED_HEADERS
             + ", Credential=ak_example_0001, Timestamp=1730000000, Nonce=aB3cD5eF7gH9jK2m, Signature="
             + "a".repeat(64);
-        assertThatThrownBy(() -> SignHeaderParser.parse(reordered, OpenApiSignProtocol.SCHEME))
+        assertThatThrownBy(() -> SignHeaderParser.parse(reordered))
             .isInstanceOf(OpenApiSignException.class);
         String wrongSignedHeaders =
             authorization("ak_example_0001", "host", "1730000000", "aB3cD5eF7gH9jK2m",
                 "a".repeat(64));
-        assertThatThrownBy(() -> SignHeaderParser.parse(wrongSignedHeaders,
-            OpenApiSignProtocol.SCHEME))
+        assertThatThrownBy(() -> SignHeaderParser.parse(wrongSignedHeaders))
             .isInstanceOf(OpenApiSignException.class);
         String shortTimestamp =
             authorization("ak_example_0001", "host;x-ocn-content-digest", "1730000",
                 "aB3cD5eF7gH9jK2m", "a".repeat(64));
-        assertThatThrownBy(() -> SignHeaderParser.parse(shortTimestamp, OpenApiSignProtocol.SCHEME))
+        assertThatThrownBy(() -> SignHeaderParser.parse(shortTimestamp))
             .isInstanceOf(OpenApiSignException.class);
         String shortNonce =
             authorization("ak_example_0001", "host;x-ocn-content-digest", "1730000000", "short",
                 "a".repeat(64));
-        assertThatThrownBy(() -> SignHeaderParser.parse(shortNonce, OpenApiSignProtocol.SCHEME))
+        assertThatThrownBy(() -> SignHeaderParser.parse(shortNonce))
             .isInstanceOf(OpenApiSignException.class);
         String uppercaseSignature =
             authorization("ak_example_0001", "host;x-ocn-content-digest", "1730000000",
                 "aB3cD5eF7gH9jK2m", "A".repeat(64));
-        assertThatThrownBy(() -> SignHeaderParser.parse(uppercaseSignature,
-            OpenApiSignProtocol.SCHEME))
+        assertThatThrownBy(() -> SignHeaderParser.parse(uppercaseSignature))
+            .isInstanceOf(OpenApiSignException.class);
+        // 尾随逗号、scheme 不符均拒绝
+        assertThatThrownBy(() -> SignHeaderParser.parse(authorization + ","))
+            .isInstanceOf(OpenApiSignException.class);
+        assertThatThrownBy(() -> SignHeaderParser.parse("OCN1-HMAC-SHA1" + authorization
+            .substring("OCN1-HMAC-SHA256".length())))
+            .isInstanceOf(OpenApiSignException.class);
+    }
+
+    /**
+     * query 严格解码：畸形百分号序列与非 UTF-8 字节拒绝，合法 UTF-8 序列保留，尾随 & 空片段拒绝
+     */
+    @Test
+    void queryDecodingShouldRejectMalformedEncoding() {
+        // 非法单字节 %FF 拒绝，不与合法的 U+FFFD 编码 %EF%BF%BD 规范化碰撞
+        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("k=%FF"))
+            .isInstanceOf(OpenApiSignException.class)
+            .extracting(e -> ((OpenApiSignException) e).getErrorCode())
+            .isEqualTo(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+        assertThat(QueryCanonicalizer.canonicalize("k=%EF%BF%BD")).isEqualTo("k=%EF%BF%BD");
+        // 截断与非 hex 百分号序列拒绝
+        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("k=%E5"))
+            .isInstanceOf(OpenApiSignException.class);
+        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("k=%E5%8"))
+            .isInstanceOf(OpenApiSignException.class);
+        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("k=%zz"))
+            .isInstanceOf(OpenApiSignException.class);
+        // 非最短编码（overlong）字节序列按非 UTF-8 拒绝
+        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("k=%C0%AF"))
+            .isInstanceOf(OpenApiSignException.class);
+        // 尾随 & 产生空片段拒绝
+        assertThatThrownBy(() -> QueryCanonicalizer.canonicalize("a=1&"))
             .isInstanceOf(OpenApiSignException.class);
     }
 

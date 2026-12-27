@@ -44,7 +44,7 @@ import java.util.Optional;
  *
  * <p>提供验签过滤器装配与四个 SPI 的默认实现：凭证查询默认返回空（拒绝）、授权判定默认
  * 全部拒绝（安全默认）、重放防护默认为 JVM 内存实现（仅单实例）、审计接收默认空操作。
- * 使用方定义同名 Bean 即可覆盖默认实现，覆盖后默认 Bean 自动退位。配置属性经
+ * 使用方定义同类型 Bean 即可覆盖默认实现，覆盖后默认 Bean 自动退位。配置属性经
  * {@link OpenApiSignProperties} 的 Bean Validation 在绑定期校验，非法取值启动失败。</p>
  *
  * @author Charles7c

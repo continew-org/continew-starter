@@ -70,7 +70,8 @@ public class DefaultReplayGuard implements ReplayGuard {
     @Override
     public Lease tryAcquire(String nonceKey, Duration ttl) {
         long now = clock.millis();
-        long expireAt = now + ttl.toMillis();
+        // 大 TTL 相加溢出会得到负的过期时间（占位立即过期、重放防护静默失效），饱和到上限
+        long expireAt = saturatedAdd(now, toMillisSaturated(ttl));
         long token = TOKEN_SEQUENCE.incrementAndGet();
         boolean[] acquired = {false};
         // compute 对同一键串行执行，「过期即重占位」判定不会与并发请求交错
@@ -117,6 +118,32 @@ public class DefaultReplayGuard implements ReplayGuard {
         LOGGER.debug(
             "[ContiNew Starter] - Default replay guard purged expired nonce entries, remain: {}",
             store.size());
+    }
+
+    /**
+     * 转换为毫秒，超出 long 范围时饱和到上限（超大 TTL 的占位按永不立即过期处理）
+     *
+     * @param ttl 占位有效期
+     * @return 毫秒值，溢出时返回 {@link Long#MAX_VALUE}
+     */
+    private static long toMillisSaturated(Duration ttl) {
+        try {
+            return ttl.toMillis();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    /**
+     * 饱和加法，溢出时返回 {@link Long#MAX_VALUE}
+     *
+     * @param a 加数
+     * @param b 加数
+     * @return 饱和和
+     */
+    private static long saturatedAdd(long a, long b) {
+        long sum = a + b;
+        return ((a ^ sum) & (b ^ sum)) < 0 ? Long.MAX_VALUE : sum;
     }
 
     /**

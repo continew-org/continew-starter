@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
 /**
  * Authorization 签名头解析
  *
- * <p>头格式（字段间逗号分隔，字段名大小写敏感）：
+ * <p>头格式（字段间逗号分隔，字段名大小写敏感，scheme 固定为
+ * {@link OpenApiSignProtocol#SCHEME}）：
  * {@code OCN1-HMAC-SHA256 Credential=<accessKey>, SignedHeaders=host;x-ocn-content-digest,
  * Timestamp=<unix秒>, Nonce=<nonce>, Signature=<hex>}。长度上限、重复头与非 ASCII 字符
  * 由调用方在读取头时校验，本类只做格式与取值约束校验。</p>
@@ -67,20 +68,25 @@ public final class SignHeaderParser {
     /**
      * 解析并校验签名头
      *
+     * <p>scheme 固定为 {@link OpenApiSignProtocol#SCHEME}（协议标识不可配置，保证待签串首行
+     * 与 Authorization 头前缀始终一致）。</p>
+     *
      * @param authorizationHeader Authorization 头原值
-     * @param scheme              期望的协议标识（取配置项 algorithm）
      * @return 解析后的签名头字段
      */
-    public static ParsedHeader parse(String authorizationHeader, String scheme) {
+    public static ParsedHeader parse(String authorizationHeader) {
         if (authorizationHeader == null || authorizationHeader.isEmpty()) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
         }
         int schemeSeparator = authorizationHeader.indexOf(SCHEME_VALUE_SEPARATOR);
         if (schemeSeparator < 0
-            || !scheme.equals(authorizationHeader.substring(0, schemeSeparator))) {
+            || !OpenApiSignProtocol.SCHEME.equals(authorizationHeader.substring(0,
+                schemeSeparator))) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
         }
-        String[] fields = authorizationHeader.substring(schemeSeparator + 1).split(FIELD_SEPARATOR);
+        // 限制尾随空字段：split 缺省丢弃末尾空串会使尾随逗号被静默接受
+        String[] fields = authorizationHeader.substring(schemeSeparator + 1)
+            .split(FIELD_SEPARATOR, -1);
         String[] values = new String[FIELD_KEYS.length];
         if (fields.length != FIELD_KEYS.length) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);

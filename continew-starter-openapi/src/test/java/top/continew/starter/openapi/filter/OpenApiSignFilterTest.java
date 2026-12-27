@@ -37,6 +37,7 @@ import top.continew.starter.openapi.protocol.OpenApiSignProtocol;
 import top.continew.starter.openapi.protocol.QueryCanonicalizer;
 import top.continew.starter.openapi.protocol.SignatureVerifier;
 import top.continew.starter.openapi.protocol.StringToSign;
+import top.continew.starter.openapi.spi.AuthorizationChecker;
 import top.continew.starter.openapi.spi.DefaultReplayGuard;
 import top.continew.starter.openapi.spi.ReplayGuard;
 import top.continew.starter.security.xss.autoconfigure.XssProperties;
@@ -105,6 +106,11 @@ class OpenApiSignFilterTest {
         assertThat(OpenAppContextHolder.getContext()).isNull();
         // 业务层读到的请求为可重复读包装器，且拿到同一份缓存字节
         assertThat(requestInChain.get()).isInstanceOf(RepeatReadRequestWrapper.class);
+        RepeatReadRequestWrapper wrapper = (RepeatReadRequestWrapper) requestInChain.get();
+        assertThat(wrapper.getCachedContent().toByteArray()).isEqualTo(body());
+        // 验签读流后业务层仍可完整重读同一份 body（getInputStream 重置缓存指针）
+        assertThat(StreamUtils.copyToString(wrapper.getInputStream(), StandardCharsets.UTF_8))
+            .isEqualTo("{\"amount\":100,\"currency\":\"CNY\"}");
         assertThat(auditEvents).hasSize(1);
         assertThat(auditEvents.get(0).getEventType()).isEqualTo(OpenApiSignAuditEvent.SIGN_SUCCESS);
         assertThat(auditEvents.get(0).getAccessKey()).isEqualTo("ak_exa****0001");
@@ -446,6 +452,26 @@ class OpenApiSignFilterTest {
     }
 
     /**
+     * 凭证的应用 ID 缺失（null）按 E401 CREDENTIAL_INVALID 拒绝：授权判定拆箱前拦截，
+     * 空值不流入授权判定与上下文
+     */
+    @Test
+    void nullAppIdCredentialShouldRejectWithCredentialInvalid() throws Exception {
+        OpenApiSignFilter filter =
+            newFilter(new OpenApiCredential(null, TEST_SECRET_KEY, false, null), true);
+        MockHttpServletRequest request = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(request, response, recordingChain(chainInvoked));
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString())
+            .contains(OpenApiSignErrorCodes.CREDENTIAL_INVALID.getCode());
+        assertThat(chainInvoked).isFalse();
+    }
+
+    /**
      * 应用禁用按 E403 APP_DISABLED 拒绝
      */
     @Test
@@ -517,6 +543,58 @@ class OpenApiSignFilterTest {
             .contains(OpenApiSignErrorCodes.APP_NO_PERMISSION.getCode());
         assertThat(auditEvents.get(0).getEventType()).isEqualTo(OpenApiSignAuditEvent.APP_DENIED);
         assertThat(chainInvoked).isFalse();
+    }
+
+    /**
+     * requestURI 含百分号编码时两条路径口径分离：待签串与审计仍按原始 requestURI 验签，
+     * 授权判定与上下文按容器解码后的路由路径决策，编码差异不产生判定绕过
+     */
+    @Test
+    void encodedRequestUriShouldUseDecodedPathForAuthorizationAndRawUriForAudit()
+        throws Exception {
+        String rawUri = "/open/api/%6Frder/create";
+        String decodedPath = "/open/api/order/create";
+        AtomicReference<String> checkedApi = new AtomicReference<>();
+        OpenApiSignFilter filter = newFilter(credential(), (appId, method, path) -> {
+            checkedApi.set(method + ":" + path);
+            return true;
+        });
+        MockHttpServletRequest request = signedRequest("POST", rawUri, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        request.setServletPath(decodedPath);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<OpenAppContext> contextInChain = new AtomicReference<>();
+        filter.doFilter(request, response, (req, res) -> contextInChain
+            .set(OpenAppContextHolder.getContext()));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(checkedApi.get()).isEqualTo("POST:" + decodedPath);
+        assertThat(contextInChain.get().getAuthorizedApi()).isEqualTo("POST:" + decodedPath);
+        assertThat(auditEvents.get(0).getPath()).isEqualTo(rawUri);
+    }
+
+    /**
+     * requestURI 含路径参数（;xxx）时授权判定与上下文按容器剥离后的路由路径决策，
+     * 待签串与审计仍按原始 requestURI
+     */
+    @Test
+    void pathParameterInRequestUriShouldNotLeakIntoAuthorizationPath() throws Exception {
+        String rawUri = "/open/api/order/create;v=1";
+        String routedPath = "/open/api/order/create";
+        AtomicReference<String> checkedApi = new AtomicReference<>();
+        OpenApiSignFilter filter = newFilter(credential(), (appId, method, path) -> {
+            checkedApi.set(method + ":" + path);
+            return true;
+        });
+        MockHttpServletRequest request = signedRequest("POST", rawUri, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        request.setServletPath(routedPath);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(request, response, new MockFilterChain());
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(checkedApi.get()).isEqualTo("POST:" + routedPath);
+        assertThat(auditEvents.get(0).getPath()).isEqualTo(rawUri);
     }
 
     /**
@@ -654,6 +732,13 @@ class OpenApiSignFilterTest {
         return new OpenApiCredential(1001L, TEST_SECRET_KEY, false, null);
     }
 
+    private OpenApiSignFilter newFilter(OpenApiCredential credential,
+        AuthorizationChecker authorizationChecker) {
+        OpenApiSignProperties properties = new OpenApiSignProperties();
+        return new OpenApiSignFilter(properties, accessKey -> Optional.ofNullable(credential),
+            authorizationChecker, new DefaultReplayGuard(), auditEvents::add);
+    }
+
     private OpenApiSignFilter newFilter(OpenApiCredential credential, boolean authorized) {
         return newFilter(credential, authorized, new DefaultReplayGuard(), auditEvents::add);
     }
@@ -706,6 +791,8 @@ class OpenApiSignFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setMethod(method);
         request.setRequestURI(uri);
+        // 模拟容器已解码的路由路径（默认为未编码 uri，编码场景由用例覆写为解码值）
+        request.setServletPath(uri);
         if (queryString != null) {
             request.setQueryString(queryString);
         }

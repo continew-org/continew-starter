@@ -29,10 +29,12 @@ import top.continew.starter.openapi.constant.OpenApiSignErrorCodes;
  */
 public class OpenApiSignException extends RuntimeException {
 
+    private static final long serialVersionUID = 1L;
+
     /**
      * 错误码
      */
-    private final transient OpenApiSignErrorCodes errorCode;
+    private final OpenApiSignErrorCodes errorCode;
 
     public OpenApiSignException(OpenApiSignErrorCodes errorCode) {
         super(errorCode.getMsg());

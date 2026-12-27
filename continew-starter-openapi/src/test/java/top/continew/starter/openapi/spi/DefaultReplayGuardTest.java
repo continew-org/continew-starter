@@ -131,17 +131,27 @@ class DefaultReplayGuardTest {
             }
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            long successCount = futures.stream().filter(future -> {
-                try {
-                    return future.get(5, TimeUnit.SECONDS) != null;
-                } catch (Exception e) {
-                    return false;
+            long successCount = 0;
+            for (Future<ReplayGuard.Lease> future : futures) {
+                if (future.get(5, TimeUnit.SECONDS) != null) {
+                    successCount++;
                 }
-            }).count();
+            }
             assertThat(successCount).isEqualTo(1);
         } finally {
             executor.shutdown();
         }
+    }
+
+    /**
+     * 超大 TTL 毫秒换算溢出时过期时间饱和到上限：占位不因溢出而立即过期，
+     * 同键在饱和有效期内再次占位仍被拒绝
+     */
+    @Test
+    void hugeTtlShouldSaturateExpirationInsteadOfOverflowing() {
+        DefaultReplayGuard guard = new DefaultReplayGuard();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(Long.MAX_VALUE))).isNotNull();
+        assertThat(guard.tryAcquire("nonce-1", Duration.ofSeconds(60))).isNull();
     }
 
     /**

@@ -38,7 +38,7 @@ import java.util.Optional;
  *
  * <p>固化两条契约：{@code continew-starter.openapi.enabled} 无 {@code matchIfMissing}，缺省视为
  * 关闭，使用方必须显式开启；四个 SPI（凭证查询、授权判定、重放防护、审计接收）均提供默认
- * Bean，使用方定义同名 Bean 后默认实现退位。配置属性经 Bean Validation 在绑定期校验，
+ * Bean，使用方定义同类型 Bean 后默认实现退位。配置属性经 Bean Validation 在绑定期校验，
  * 非法取值启动失败，模块关闭时不参与校验。</p>
  *
  * @author Charles7c
@@ -89,7 +89,6 @@ class OpenApiSignAutoConfigurationContractTest {
                 assertThat(properties.getSign().getClockSkew()).isZero();
                 assertThat(properties.getSign().getMaxHeaderSize()).isEqualTo(4096);
                 assertThat(properties.getSign().getMaxQuerySize()).isEqualTo(8192);
-                assertThat(properties.getAlgorithm()).isEqualTo("OCN1-HMAC-SHA256");
                 assertThat(properties.getIncludePaths()).containsExactly("/open/*");
                 assertThat(context).hasSingleBean(CredentialResolver.class);
                 assertThat(context).hasSingleBean(AuthorizationChecker.class);
@@ -208,7 +207,41 @@ class OpenApiSignAutoConfigurationContractTest {
             "continew-starter.openapi.include-paths=open/*")
             .run(context -> assertThat(context).hasFailed());
         this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=/*.do")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=*")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
             "continew-starter.openapi.include-paths=")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
+     * 拦截路径为 Servlet 合法通配（/*、*.do 与精确路径）时装配成功：合法根通配不得被误拒。
+     */
+    @Test
+    void shouldAcceptServletLegalWildcardPatterns() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.include-paths=/*,*.do,/open/api/order")
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                FilterRegistrationBean<?> bean =
+                    context.getBean("openApiSignFilter", FilterRegistrationBean.class);
+                assertThat(bean.getUrlPatterns()).containsExactly("/*", "*.do", "/open/api/order");
+            });
+    }
+
+    /**
+     * 签名头或 query 长度上限非正数时装配失败：非正上限使长度校验失效，须在启动期拦截。
+     */
+    @Test
+    void shouldFailWhenSizeLimitsAreNotPositive() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.max-header-size=0")
+            .run(context -> assertThat(context).hasFailed());
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.sign.max-query-size=-1")
             .run(context -> assertThat(context).hasFailed());
     }
 

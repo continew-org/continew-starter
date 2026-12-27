@@ -71,7 +71,8 @@ import java.util.UUID;
  * nonce 释放（同 nonce 重放仍按 E409 拒绝），也不被误包装为验签失败。验签通过后建立开放
  * 应用上下文并在 finally 中清理，请求体经 {@link RepeatReadRequestWrapper} 按
  * max-body-size 有界缓存后与业务层共用同一份字节。失败响应在 {@code doFilter} 之前写出，
- * 不进入 MVC 异常处理。</p>
+ * 不进入 MVC 异常处理。路径按两条口径分别使用：待签串与审计取原始未解码的 requestURI
+ * （协议契约），授权判定与开放应用上下文取容器解码后的路由路径（servletPath + pathInfo）。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -136,6 +137,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
         String requestId) throws ServletException, IOException {
         String method = request.getMethod().toUpperCase(Locale.ROOT);
         String path = resolvePath(request);
+        String authPath = resolveAuthPath(request);
         String clientIp = ServletUtils.getClientIP(request);
         String traceId = MDC.get(TRACE_ID_KEY);
         RequestContext context = new RequestContext(method, path, clientIp, traceId, requestId);
@@ -165,7 +167,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
                 throw new OpenApiSignException(OpenApiSignErrorCodes.BODY_TOO_LARGE);
             }
             wrappedRequest = wrapRequest(request);
-            verifyBodyDigest(wrappedRequest, contentDigestHeader);
+            String verifiedDigest = verifyBodyDigest(wrappedRequest, contentDigestHeader);
 
             checkTimestamp(header);
             String nonceKey =
@@ -189,19 +191,18 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
             }
 
             OpenAppContextHolder.setContext(new OpenAppContext(appId, accessKey, method
-                + StringConstants.COLON + path, requestId));
-            if (!authorizationChecker.check(appId, method, path)) {
+                + StringConstants.COLON + authPath, requestId));
+            if (!authorizationChecker.check(appId, method, authPath)) {
                 throw new OpenApiSignException(OpenApiSignErrorCodes.APP_NO_PERMISSION);
             }
             recordAudit(context, appId, accessKey,
                 new AuditOutcome(OpenApiSignAuditEvent.SIGN_SUCCESS, null));
             if (LOGGER.isDebugEnabled()) {
-                // 只记摘要与字节数，请求体原文不进日志
+                // 只记已校验的摘要与字节数，请求体原文不进日志
                 LOGGER.debug(
                     "[ContiNew Starter] - Open API signature verified, method: {}, path: {}, appId: {}, bodyDigest: {}, bodySize: {}",
-                    method, path, appId, ContentDigest.sha256Hex(wrappedRequest.getCachedContent()
-                        .toByteArray()),
-                    wrappedRequest.getCachedContent().size());
+                    method, path, appId, verifiedDigest, wrappedRequest.getCachedContent()
+                        .size());
             }
         } catch (OpenApiSignException e) {
             // 仅释放本次成功占位的 nonce：租约释放按所有权生效，占位已易主时不会误删
@@ -240,7 +241,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     private SignHeaderParser.ParsedHeader parseHeaders(HttpServletRequest request) {
         String authorization =
             requireValidHeader(request, OpenApiSignProtocol.AUTHORIZATION_HEADER);
-        return SignHeaderParser.parse(authorization, properties.getAlgorithm());
+        return SignHeaderParser.parse(authorization);
     }
 
     /**
@@ -339,8 +340,9 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
      *
      * @param wrappedRequest      包装后的请求对象
      * @param contentDigestHeader 摘要头原值
+     * @return 校验通过的摘要 hex（即请求体摘要，供调试日志复用）
      */
-    private void verifyBodyDigest(RepeatReadRequestWrapper wrappedRequest,
+    private String verifyBodyDigest(RepeatReadRequestWrapper wrappedRequest,
         String contentDigestHeader) {
         if (!contentDigestHeader.startsWith(OpenApiSignProtocol.DIGEST_ALGORITHM_PREFIX)) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
@@ -361,6 +363,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
             .getBytes(StandardCharsets.US_ASCII))) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.BODY_DIGEST_MISMATCH);
         }
+        return headerDigest;
     }
 
     /**
@@ -378,7 +381,10 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 查询凭证，查不到或密钥缺失即拒绝
+     * 查询凭证，查不到、密钥缺失或应用 ID 缺失即拒绝
+     *
+     * <p>应用 ID 缺失按凭证无效拒绝：授权判定与上下文字段要求应用 ID 存在，
+     * 放行空值会在使用方判定逻辑拆箱时退化为容器 500。</p>
      *
      * @param accessKey 应用访问标识
      * @return 凭证信息
@@ -386,7 +392,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     private OpenApiCredential resolveCredential(String accessKey) {
         Optional<OpenApiCredential> credential = credentialResolver.resolve(accessKey);
         if (credential.isEmpty() || credential.get().getSecretKey() == null
-            || credential.get().getSecretKey().isEmpty()) {
+            || credential.get().getSecretKey().isEmpty() || credential.get().getAppId() == null) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.CREDENTIAL_INVALID);
         }
         return credential.get();
@@ -441,10 +447,14 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 解析请求路径（取原始未解码的 requestURI 去掉 context-path，为空时取 /）
+     * 解析待签路径（取原始未解码的 requestURI 去掉 context-path，为空时取 /）
+     *
+     * <p>该路径仅用于待签串与审计：协议契约要求客户端按原始未解码的 requestURI 签名，
+     * 服务端必须以同一口径重算。授权判定与开放应用上下文使用
+     * {@link #resolveAuthPath(HttpServletRequest)} 的容器解码路径，两条口径不可混用。</p>
      *
      * @param request 请求对象
-     * @return 请求路径
+     * @return 原始请求路径
      */
     private String resolvePath(HttpServletRequest request) {
         String requestUri = request.getRequestURI();
@@ -452,6 +462,25 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
         String path = (contextPath.isEmpty() || !requestUri.startsWith(contextPath))
             ? requestUri
             : requestUri.substring(contextPath.length());
+        return path.isEmpty() ? StringConstants.SLASH : path;
+    }
+
+    /**
+     * 解析授权判定路径（取容器解码后的路由路径 servletPath + pathInfo，为空时取 /）
+     *
+     * <p>授权判定与开放应用上下文须使用容器实际路由的路径：requestURI 仍是原始未解码形式，
+     * 编码点段（如 {@code %2e%2e}）与路径参数（{@code ;xxx}）经容器解码/归一化后可能与
+     * 原始路径路由到不同资源，按原始路径判定授权存在借编码差异绕过的风险。容器解码路径
+     * 不可得（未映射请求）时取 /，授权判定按该值决策。</p>
+     *
+     * @param request 请求对象
+     * @return 容器解码后的路由路径
+     */
+    private String resolveAuthPath(HttpServletRequest request) {
+        String servletPath = request.getServletPath();
+        String pathInfo = request.getPathInfo();
+        String path = (servletPath == null ? StringConstants.EMPTY : servletPath)
+            + (pathInfo == null ? StringConstants.EMPTY : pathInfo);
         return path.isEmpty() ? StringConstants.SLASH : path;
     }
 

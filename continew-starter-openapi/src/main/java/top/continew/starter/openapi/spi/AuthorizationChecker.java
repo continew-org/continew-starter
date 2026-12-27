@@ -20,7 +20,7 @@ package top.continew.starter.openapi.spi;
  * 授权判定 SPI
  *
  * <p>验签通过只证明请求来自持密钥方，「有权访问哪些接口」须由使用方显式判定
- * （如查询应用-接口清单）。使用方定义同名 Bean 覆盖默认实现。</p>
+ * （如查询应用-接口清单）。使用方定义同类型 Bean 覆盖默认实现。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -33,7 +33,9 @@ public interface AuthorizationChecker {
      *
      * @param appId  应用 ID
      * @param method HTTP 方法（大写）
-     * @param path   请求路径（不含 context-path）
+     * @param path   请求路径：容器解码后的路由路径（servletPath + pathInfo，不含
+     *               context-path，路径参数与编码点段已由容器处理），与待签串第 3 行的
+     *               原始未解码 requestURI 口径不同，不可按原始路径直接比较
      * @return 有权访问时返回 true
      */
     boolean check(Long appId, String method, String path);

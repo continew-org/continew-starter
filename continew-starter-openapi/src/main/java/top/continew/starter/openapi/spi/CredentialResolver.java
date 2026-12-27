@@ -24,7 +24,7 @@ import java.util.Optional;
  * 凭证查询 SPI
  *
  * <p>由使用方实现：按 accessKey 查询业务存储（如应用表）并返回凭证与应用状态。
- * 使用方定义同名 Bean（标注 {@code @ConditionalOnMissingBean} 的默认实现会自动退位）。</p>
+ * 使用方定义同类型 Bean（标注 {@code @ConditionalOnMissingBean} 的默认实现会自动退位）。</p>
  *
  * @author Charles7c
  * @since 3.1.0

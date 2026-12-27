@@ -28,7 +28,7 @@ package top.continew.starter.openapi.constant;
 public enum OpenApiSignErrorCodes {
 
     /**
-     * 签名头缺失、格式错、重复头、长度或字符集违规、query 含旧协议公共参数
+     * 签名头缺失、格式错、重复头、长度或字符集违规、query 含旧协议公共参数或非法百分号编码
      */
     SIGN_HEADER_INVALID("E400", "签名头缺失或格式不合法", 400),
 
@@ -58,9 +58,9 @@ public enum OpenApiSignErrorCodes {
     NONCE_REPLAY("E409", "nonce 已被使用，请勿重复提交", 409),
 
     /**
-     * 凭证无效（accessKey 不存在或密钥未配置）
+     * 凭证无效（accessKey 不存在、密钥未配置或应用 ID 缺失）
      */
-    CREDENTIAL_INVALID("E401", "凭证无效，accessKey 不存在或密钥未配置", 401),
+    CREDENTIAL_INVALID("E401", "凭证无效，accessKey 不存在、密钥未配置或应用 ID 缺失", 401),
 
     /**
      * 应用已禁用

@@ -19,7 +19,6 @@ package top.continew.starter.openapi.autoconfigure;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 import top.continew.starter.core.constant.PropertiesConstants;
-import top.continew.starter.openapi.protocol.OpenApiSignProtocol;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
@@ -33,8 +32,8 @@ import java.util.regex.Pattern;
 /**
  * 开放接口签名配置属性
  *
- * <p>启动期经 Bean Validation 校验非法取值（绑定失败即启动失败）：body 上限须为正数，
- * 时间戳窗口与时钟偏差不可为负，nonce 有效期不可小于时间戳窗口（含时钟偏差）的两倍，
+ * <p>启动期经 Bean Validation 校验非法取值（绑定失败即启动失败）：body、签名头与 query 上限
+ * 须为正数，时间戳窗口与时钟偏差不可为负，nonce 有效期不可小于时间戳窗口（含时钟偏差）的两倍，
  * 拦截路径须为合法的 Servlet url-pattern。模块关闭时属性不参与绑定与校验。</p>
  *
  * @author Charles7c
@@ -45,10 +44,10 @@ import java.util.regex.Pattern;
 public class OpenApiSignProperties {
 
     /**
-     * 合法 Servlet url-pattern：精确路径、/xxx/* 前缀、*.ext 扩展名或 /，其余（含 Ant 风格 **）非法
+     * 合法 Servlet url-pattern：精确路径、/xxx/* 前缀（含 /*）、*.ext 扩展名或 /，其余（含 Ant 风格 **）非法
      */
     private static final Pattern SERVLET_URL_PATTERN = Pattern
-        .compile("/|\\*\\.[^/\\s*]+|/[^\\s*]*(?:/\\*)?");
+        .compile("/|\\*\\.[^/\\s*]+|/(?:[^\\s*]+/)*\\*|/[^\\s*]+");
 
     /**
      * 是否启用（自动配置条件，缺省视为关闭，使用方必须显式开启）
@@ -59,11 +58,6 @@ public class OpenApiSignProperties {
      * 验签过滤器拦截的路径模式（仅支持 Servlet url-pattern 语法，含 Ant 风格 {@code **} 或非法模式启动失败）
      */
     private List<String> includePaths = new ArrayList<>(List.of("/open/*"));
-
-    /**
-     * 协议标识，当前唯一取值
-     */
-    private String algorithm = OpenApiSignProtocol.SCHEME;
 
     /**
      * 验签参数配置
@@ -93,14 +87,6 @@ public class OpenApiSignProperties {
         this.includePaths = includePaths;
     }
 
-    public String getAlgorithm() {
-        return algorithm;
-    }
-
-    public void setAlgorithm(String algorithm) {
-        this.algorithm = algorithm;
-    }
-
     public Sign getSign() {
         return sign;
     }
@@ -123,7 +109,7 @@ public class OpenApiSignProperties {
      * @return 校验通过返回 {@code true}
      */
     @AssertTrue(
-        message = "验签过滤器拦截路径必须是非空的合法 Servlet url-pattern（如 /open/*、*.do 或精确路径），不支持 Ant 风格 **")
+        message = "验签过滤器拦截路径必须是非空的合法 Servlet url-pattern（如 /open/*、/*、*.do 或精确路径），不支持 Ant 风格 **")
     public boolean isIncludePathsValid() {
         return includePaths != null && !includePaths.isEmpty() && includePaths.stream()
             .allMatch(pattern -> pattern != null && SERVLET_URL_PATTERN.matcher(pattern).matches());
@@ -171,11 +157,13 @@ public class OpenApiSignProperties {
         /**
          * 单个签名头长度上限（字节），超过直接拒绝
          */
+        @Positive(message = "单个签名头长度上限必须为正数")
         private int maxHeaderSize = 4096;
 
         /**
          * query 长度上限（字节），超过直接拒绝
          */
+        @Positive(message = "query 长度上限必须为正数")
         private int maxQuerySize = 8192;
 
         public long getTimestampWindow() {

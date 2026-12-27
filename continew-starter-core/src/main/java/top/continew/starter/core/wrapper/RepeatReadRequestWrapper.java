@@ -83,6 +83,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param maxBytes 请求体缓存大小上限（字节），负数表示无界
      * @throws RequestBodySizeExceededException 请求体超过上限
      * @throws IllegalArgumentException         if the request is null
+     * @since 3.1.0
      */
     public RepeatReadRequestWrapper(HttpServletRequest request, long maxBytes) throws IOException {
         super(request);

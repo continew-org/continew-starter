@@ -20,7 +20,10 @@ import top.continew.starter.core.constant.StringConstants;
 import top.continew.starter.openapi.constant.OpenApiSignErrorCodes;
 import top.continew.starter.openapi.exception.OpenApiSignException;
 
-import java.net.URLDecoder;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,10 +32,11 @@ import java.util.List;
 /**
  * query 规范化（canonical query）
  *
- * <p>规则：取原始 query 串按 {@code &} 拆对、按首个 {@code =} 拆键值；键与值先做 URL 解码
- * （UTF-8，{@code +} 还原为空格），再做 RFC 3986 百分号编码（未保留字符为字母数字与
- * {@code - . _ ~}，其余字节转大写 {@code %XX}）；按编码后键字节序升序排序，键相同按值排序；
- * 以 {@code =} 与 {@code &} 连接。旧协议签名公共参数出现在 query 中按协议混用拒绝。</p>
+ * <p>规则：取原始 query 串按 {@code &} 拆对、按首个 {@code =} 拆键值；键与值先做严格 URL
+ * 解码（按字节解析百分号序列，UTF-8，{@code +} 还原为空格，畸形百分号序列与非 UTF-8 字节
+ * 拒绝），再做 RFC 3986 百分号编码（未保留字符为字母数字与 {@code - . _ ~}，其余字节转大写
+ * {@code %XX}）；按编码后键字节序升序排序，键相同按值排序；以 {@code =} 与 {@code &} 连接。
+ * 旧协议签名公共参数出现在 query 中按协议混用拒绝。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -96,17 +100,76 @@ public final class QueryCanonicalizer {
     }
 
     /**
-     * URL 解码（UTF-8，{@code +} 还原为空格）
+     * URL 解码：严格按字节解析百分号序列（{@code +} 还原为空格），再以 UTF-8 严格解码
+     *
+     * <p>畸形百分号序列（如 {@code %FF}、截断的 {@code %E5}）与非 UTF-8 字节一律拒绝：
+     * 宽松解码会把非法字节静默替换为 U+FFFD，与合法的 {@code %EF%BF%BD} 规范化碰撞，
+     * 使不同原始 query 归一化到同一待签串。</p>
      *
      * @param value 待解码串
      * @return 解码后的串
      */
     private static String decode(String value) {
+        byte[] bytes = decodeBytes(value);
         try {
-            return URLDecoder.decode(value, StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException e) {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (CharacterCodingException e) {
             throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
         }
+    }
+
+    /**
+     * 按字节解析百分号序列：{@code %XX} 还原为单字节，{@code +} 还原为空格，其余字符取 UTF-8 字节
+     *
+     * @param value 待解析串
+     * @return 解析后的字节序列
+     */
+    private static byte[] decodeBytes(String value) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '+') {
+                bytes.write(' ');
+            } else if (c == '%') {
+                if (i + 2 >= value.length()) {
+                    throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+                }
+                int high = hexDigit(value.charAt(i + 1));
+                int low = hexDigit(value.charAt(i + 2));
+                if (high < 0 || low < 0) {
+                    throw new OpenApiSignException(OpenApiSignErrorCodes.SIGN_HEADER_INVALID);
+                }
+                bytes.write((high << 4) | low);
+                i += 2;
+            } else {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                bytes.writeBytes(utf8);
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    /**
+     * 解析单个 hex 字符
+     *
+     * @param c 待解析字符
+     * @return 0 至 15 的取值，非 hex 字符返回 -1
+     */
+    private static int hexDigit(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        return -1;
     }
 
     /**

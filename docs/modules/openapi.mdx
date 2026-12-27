@@ -36,8 +36,6 @@ continew-starter:
     enabled: true
     # 验签过滤器拦截的路径模式（仅支持 Servlet url-pattern 语法，含 Ant 风格 ** 或非法模式启动失败）
     include-paths: /open/*
-    # 协议标识，当前唯一取值
-    algorithm: OCN1-HMAC-SHA256
     sign:
       # 时间戳允许窗口（秒）
       timestamp-window: 300
@@ -57,13 +55,12 @@ continew-starter:
 | 配置项 | 类型 | 默认值 | 说明 |
 |:-------|:-----|:-------|:-----|
 | `continew-starter.openapi.enabled` | `Boolean` | `false` | 模块开关（自动配置条件，无 `matchIfMissing`） |
-| `continew-starter.openapi.include-paths` | `List<String>` | `/open/*` | 过滤器拦截路径，验签范围即此清单。仅支持 Servlet url-pattern 语法（精确、`/xxx/*`、`*.ext`、`/`），含 Ant 风格 `**` 或非法模式在绑定期校验失败、应用启动失败 |
-| `continew-starter.openapi.algorithm` | `String` | `OCN1-HMAC-SHA256` | 协议标识 |
+| `continew-starter.openapi.include-paths` | `List<String>` | `/open/*` | 过滤器拦截路径，验签范围即此清单。仅支持 Servlet url-pattern 语法（精确、`/xxx/*`（含根通配 `/*`）、`*.ext`、`/`），含 Ant 风格 `**` 或非法模式在绑定期校验失败、应用启动失败 |
 | `continew-starter.openapi.sign.timestamp-window` | `Long` | `300` | 时间戳允许窗口（秒），`|now - ts|` 超出即拒绝；负数启动失败 |
 | `continew-starter.openapi.sign.clock-skew` | `Long` | `0` | 额外时钟偏差容忍（秒），叠加在窗口之上；负数启动失败 |
 | `continew-starter.openapi.sign.max-body-size` | `Long` | `1048576` | 请求体大小上限（字节），超限返回 `E413`；非正数启动失败（有界读取会退化为无界） |
-| `continew-starter.openapi.sign.max-header-size` | `Integer` | `4096` | 单个签名头长度上限（字节），超限返回 `E400` |
-| `continew-starter.openapi.sign.max-query-size` | `Integer` | `8192` | query 长度上限（字节），超限返回 `E400` |
+| `continew-starter.openapi.sign.max-header-size` | `Integer` | `4096` | 单个签名头长度上限（字节），超限返回 `E400`；非正数启动失败 |
+| `continew-starter.openapi.sign.max-query-size` | `Integer` | `8192` | query 长度上限（字节），超限返回 `E400`；非正数启动失败 |
 | `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒），须不小于时间戳窗口（含时钟偏差）的两倍；非正数或不满足该下限均启动失败 |
 
 ## 签名协议
@@ -110,8 +107,8 @@ X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 
 ### canonical query
 
-1. 取原始 query 按 `&` 拆对，按首个 `=` 拆键值，值内 `=` 保留；
-2. 键与值分别 URL 解码（UTF-8，`+` 还原为空格），再按 RFC 3986 百分号编码（未保留字符为 `A-Z a-z 0-9 - . _ ~`，其余字节转大写 `%XX`）；
+1. 取原始 query 按 `&` 拆对（空片段如连续 `&` 或尾随 `&` 按 `E400` 拒绝），按首个 `=` 拆键值，值内 `=` 保留；
+2. 键与值分别按字节严格 URL 解码：仅接受 `%XX` 形式的合法百分号序列（`+` 还原为空格），非 hex 百分号、截断序列与非法 UTF-8 字节（如 `%FF`、超长编码 `%C0%AF`）按 `E400` 拒绝，再按 RFC 3986 百分号编码（未保留字符为 `A-Z a-z 0-9 - . _ ~`，其余字节转大写 `%XX`）；
 3. 按键的编码后字节序升序排序，键相同按值排序，重复键全部保留；
 4. 以 `=` 连接键值、`&` 连接各对，有键无值写 `key=`。
 
@@ -129,6 +126,7 @@ X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 - `application/x-www-form-urlencoded` 表单请求按 `E415` 拒绝，容器会重新编码表单键值对，接入方按原文计算的摘要无法与服务端对齐
 - body 超过 `max-body-size` 按 `E413` 拒绝，请求体按该上限有界读取，chunked 传输同样受上限保护
 - 字符编码仅接受 UTF-8，其他编码按 `E400` 拒绝
+- 授权判定与开放应用上下文取容器解码后的路由路径（`servletPath` + `pathInfo`），与待签串第 3 行的原始未解码 `requestURI` 口径不同：`requestURI` 中的百分号编码点段与路径参数（`;xxx`）经容器解码/剥离后才参与授权判定，两条口径不可混用
 - 验签过滤器顺序为 `Ordered.HIGHEST_PRECEDENCE + 150`，在 API 加密（先解密）、链路追踪之后、XSS 之前：验签读取的是原始传输字节，XSS 清洗会改写 body/query 导致签名失真；认证拦截器与日志过滤器在其之后
 - 异步派发场景（`AsyncContext`）过滤器仅在同步派发阶段执行，`OpenAppContextHolder` 上下文在异步业务线程中不可用；本模块面向同步验签接口设计，异步开放接口请自行约定身份传递
 - 与 API 加密（`continew-starter-encrypt-api`）组合使用时，验签过滤器位于 API 加密过滤器之后，读到的是解密后的 body：接入方须对解密后的业务明文计算摘要并签名，否则摘要比对必然失败
@@ -143,7 +141,7 @@ X-Ocn-Content-Digest: sha-256=<body 原文 SHA-256 的 64 位小写 hex>
 
 ### 服务端接入
 
-验签所需的业务数据通过四个 SPI 接入，定义同名 Bean 即可替换默认实现（下方示例覆盖凭证查询与授权判定两个）：
+验签所需的业务数据通过四个 SPI 接入，定义同类型 Bean 即可替换默认实现（下方示例覆盖凭证查询与授权判定两个）：
 
 ```java
 @Bean
@@ -160,7 +158,7 @@ public AuthorizationChecker authorizationChecker() {
 }
 ```
 
-默认实现的行为：`CredentialResolver` 返回空（全部请求按凭证无效拒绝）、`AuthorizationChecker` 拒绝全部（安全默认）、`ReplayGuard` 使用 JVM 内存占位、`OpenApiSignAuditSink` 空操作。
+默认实现的行为：`CredentialResolver` 返回空（全部请求按凭证无效拒绝）、`AuthorizationChecker` 拒绝全部（安全默认）、`ReplayGuard` 使用 JVM 内存占位、`OpenApiSignAuditSink` 空操作。`AuthorizationChecker.check` 收到的 `path` 为容器解码后的路由路径（`servletPath` + `pathInfo`），接口清单按该口径登记即可。
 
 <Callout type="warning">
 `ReplayGuard` 默认实现仅适用于单实例部署，多实例部署时各实例 nonce 互不可见，无法全局去重，必须覆盖为集中式存储（如 Redis 的 `setIfAbsent`）实现。nonce 去重键为 `openapi:nonce:<accessKey>:<nonce>`，按应用粒度隔离。
@@ -233,13 +231,13 @@ signature = 076e7252ba75ee0e116d1c9b49396075681d0590715bf69c81934b6ac8194d56
 
 | code | 含义 | HTTP 状态 |
 |:-----|:-----|:----------|
-| `E400` | 签名头缺失、格式错、重复头、长度或字符集违规、query 含旧协议参数 | 400 |
+| `E400` | 签名头缺失、格式错（含尾随逗号）、重复头、长度或字符集违规、query 含旧协议参数或非法百分号编码 | 400 |
 | `E413` | 请求体超过大小上限 | 413 |
 | `E415` | 签名接口不支持 multipart 请求 | 415 |
 | `E415` | 签名接口不支持 form 表单请求，请使用 JSON 等原文可复现的请求体 | 415 |
 | `E401` | 签名已过期（timestamp 超窗） | 401 |
 | `E409` | nonce 已被使用 | 409 |
-| `E401` | 凭证无效（accessKey 不存在或密钥未配置） | 401 |
+| `E401` | 凭证无效（accessKey 不存在、密钥未配置或应用 ID 缺失） | 401 |
 | `E403` | 应用已禁用 | 403 |
 | `E403` | 应用已过期 | 403 |
 | `E403` | 请求体摘要与摘要头不一致 | 403 |

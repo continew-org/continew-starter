@@ -5,8 +5,6 @@ continew-starter:
     enabled: false
     # 验签过滤器拦截的路径模式（仅支持 Servlet url-pattern 语法，含 Ant 风格 ** 或非法模式启动失败）
     include-paths: /open/*
-    # 协议标识，当前唯一取值
-    algorithm: OCN1-HMAC-SHA256
     sign:
       # 时间戳允许窗口（秒）
       timestamp-window: 300
