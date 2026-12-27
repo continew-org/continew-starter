@@ -22,7 +22,7 @@
             <artifactId>continew-starter-core</artifactId>
         </dependency>
 
-        <!-- Web 模块（失败响应 R 结构，传递 Servlet 与 Web MVC 能力） -->
+        <!-- Web 模块（Servlet 运行环境与过滤器注册） -->
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>continew-starter-web</artifactId>

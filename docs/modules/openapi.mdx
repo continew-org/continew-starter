@@ -64,7 +64,7 @@ continew-starter:
 | `continew-starter.openapi.sign.max-body-size` | `Long` | `1048576` | 请求体大小上限（字节），超限返回 `E413` |
 | `continew-starter.openapi.sign.max-header-size` | `Integer` | `4096` | 签名头长度上限（字节），超限返回 `E400` |
 | `continew-starter.openapi.sign.max-query-size` | `Integer` | `8192` | query 长度上限（字节），超限返回 `E400` |
-| `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒），调整窗口后须同步调整 |
+| `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒），调整窗口后须同步调整；非正数启动失败（重放防护会静默失效） |
 
 ## 签名协议
 

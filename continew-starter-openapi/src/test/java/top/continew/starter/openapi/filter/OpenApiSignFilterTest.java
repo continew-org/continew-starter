@@ -48,7 +48,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 开放接口验签过滤器测试：覆盖 11 个错误码出口与 1 个放行路径
+ * 开放接口验签过滤器测试：覆盖 12 个错误码出口与 1 个放行路径
  *
  * @author Charles7c
  * @since 3.1.0

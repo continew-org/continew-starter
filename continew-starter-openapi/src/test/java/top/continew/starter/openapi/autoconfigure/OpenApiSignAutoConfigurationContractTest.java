@@ -139,6 +139,16 @@ class OpenApiSignAutoConfigurationContractTest {
     }
 
     /**
+     * nonce 占位有效期非正数时装配失败：重放防护会静默失效，配置错误须在启动期拦截。
+     */
+    @Test
+    void shouldFailWhenNonceTtlIsNotPositive() {
+        this.contextRunner.withPropertyValues("continew-starter.openapi.enabled=true",
+            "continew-starter.openapi.replay.nonce-ttl=0")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    /**
      * 使用方注册同名 SPI Bean 后，默认实现退位，容器保留使用方实例。
      */
     @Test

@@ -68,6 +68,11 @@ public class OpenApiSignAutoConfiguration {
         OpenApiSignProperties properties,
         CredentialResolver credentialResolver, AuthorizationChecker authorizationChecker,
         ReplayGuard replayGuard, OpenApiSignAuditSink auditSink) {
+        // nonce 有效期非正数时重放防护静默失效，配置错误须在启动期拦截
+        if (properties.getReplay().getNonceTtl() <= 0) {
+            throw new IllegalStateException(
+                "continew-starter.openapi.replay.nonce-ttl 必须为正数（秒），否则 nonce 重放防护失效");
+        }
         FilterRegistrationBean<OpenApiSignFilter> registrationBean = new FilterRegistrationBean<>();
         registrationBean.setFilter(new OpenApiSignFilter(properties, credentialResolver,
             authorizationChecker, replayGuard, auditSink));

@@ -328,7 +328,7 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `continew-starter.openapi.sign.max-body-size` | `Long` | `1048576` | 请求体大小上限（字节） |
 | `continew-starter.openapi.sign.max-header-size` | `Integer` | `4096` | 签名头长度上限（字节） |
 | `continew-starter.openapi.sign.max-query-size` | `Integer` | `8192` | query 长度上限（字节） |
-| `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒） |
+| `continew-starter.openapi.replay.nonce-ttl` | `Long` | `600` | nonce 占位有效期（秒），须为正数 |
 
 `enabled` 同样是 `@ConditionalOnProperty` 条件属性，但与幂等模块相反：`OpenApiSignAutoConfiguration` 未设置 `matchIfMissing`，不配置即关闭，使用方必须显式设为 `true` 开启。协议规范、SPI 覆盖方式与测试向量见[开放接口签名认证](/docs/starter/modules/openapi)。
 

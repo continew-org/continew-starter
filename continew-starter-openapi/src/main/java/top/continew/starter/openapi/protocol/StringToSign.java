@@ -16,6 +16,8 @@
 
 package top.continew.starter.openapi.protocol;
 
+import java.util.Locale;
+
 /**
  * 待签串（string-to-sign）构造
  *
@@ -59,11 +61,11 @@ public final class StringToSign {
         String normalizedPath = (path == null || path.isEmpty()) ? "/" : path;
         String normalizedQuery = canonicalQuery == null ? "" : canonicalQuery;
         return OpenApiSignProtocol.SCHEME + LINE_SEPARATOR
-            + method.toUpperCase() + LINE_SEPARATOR
+            + method.toUpperCase(Locale.ROOT) + LINE_SEPARATOR
             + normalizedPath + LINE_SEPARATOR
             + normalizedQuery + LINE_SEPARATOR
-            + OpenApiSignProtocol.HOST_HEADER.toLowerCase() + ':' + host + LINE_SEPARATOR
-            + OpenApiSignProtocol.CONTENT_DIGEST_HEADER.toLowerCase() + ':'
+            + OpenApiSignProtocol.HOST_HEADER.toLowerCase(Locale.ROOT) + ':' + host + LINE_SEPARATOR
+            + OpenApiSignProtocol.CONTENT_DIGEST_HEADER.toLowerCase(Locale.ROOT) + ':'
             + contentDigestHeaderValue + LINE_SEPARATOR
             + OpenApiSignProtocol.SIGNED_HEADERS + LINE_SEPARATOR
             + timestamp + LINE_SEPARATOR

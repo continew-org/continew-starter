@@ -56,6 +56,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -127,7 +128,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
     private void doVerify(HttpServletRequest request, HttpServletResponse response,
         FilterChain filterChain,
         String requestId) throws ServletException, IOException {
-        String method = request.getMethod().toUpperCase();
+        String method = request.getMethod().toUpperCase(Locale.ROOT);
         String path = resolvePath(request);
         String clientIp = ServletUtils.getClientIP(request);
         String traceId = MDC.get(TRACE_ID_KEY);
@@ -260,8 +261,8 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
      */
     private boolean isFormRequest(HttpServletRequest request) {
         String contentType = request.getContentType();
-        return contentType != null
-            && contentType.toLowerCase().startsWith("application/x-www-form-urlencoded");
+        return contentType != null && contentType.toLowerCase(Locale.ROOT)
+            .startsWith("application/x-www-form-urlencoded");
     }
 
     /**
