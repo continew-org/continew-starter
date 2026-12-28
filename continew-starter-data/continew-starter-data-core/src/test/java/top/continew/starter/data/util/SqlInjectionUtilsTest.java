@@ -110,7 +110,7 @@ class SqlInjectionUtilsTest {
     }
 
     /**
-     * 修正拼写后的 performance_schema 与跨行注入形态均应检出。
+     * performance_schema 与跨行注入形态均应检出。
      */
     @Test
     void shouldDetectPerformanceSchemaAndNewlineBypass() {
@@ -130,6 +130,17 @@ class SqlInjectionUtilsTest {
         assertFalse(SqlInjectionUtils.check("varchar(255)"));
         assertFalse(SqlInjectionUtils.check("character(65)"));
         assertFalse(SqlInjectionUtils.check("unicode(65)"));
+    }
+
+    /**
+     * char 关键字按整词拦截，varchar 后接空格或标识符时不误报。
+     */
+    @Test
+    void shouldDetectCharKeywordWithoutFalsePositiveOnVarchar() {
+        assertTrue(SqlInjectionUtils.check("abc char"));
+        assertTrue(SqlInjectionUtils.check("abc CHAR def"));
+        assertFalse(SqlInjectionUtils.check("varchar (255)"));
+        assertFalse(SqlInjectionUtils.check("varchar x"));
     }
 
     /**

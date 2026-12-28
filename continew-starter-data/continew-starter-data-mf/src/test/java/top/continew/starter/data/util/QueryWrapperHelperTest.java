@@ -35,6 +35,7 @@ import top.continew.starter.data.enums.QueryType;
 
 import jakarta.validation.Validator;
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -166,6 +167,50 @@ class QueryWrapperHelperTest {
         EmptyArrayQuery empty = new EmptyArrayQuery();
         empty.ids = new int[0];
         assertThat(QueryWrapperHelper.build(empty).toSQL()).doesNotContain("id IN");
+
+        EmptyCollectionQuery emptyCollection = new EmptyCollectionQuery();
+        emptyCollection.ids = Collections.emptyList();
+        assertThat(QueryWrapperHelper.build(emptyCollection).toSQL()).doesNotContain("id IN");
+    }
+
+    /**
+     * IN / NOT_IN 的集合或数组含 null 元素时抛出 BadRequestException。
+     */
+    @Test
+    void shouldRejectNullElementsInInAndNotIn() {
+        NullElementInCollectionQuery inCollection = new NullElementInCollectionQuery();
+        inCollection.ids = Arrays.asList(1, null);
+        assertThatThrownBy(() -> QueryWrapperHelper.build(inCollection))
+            .isInstanceOf(BadRequestException.class);
+
+        NullElementInArrayQuery inArray = new NullElementInArrayQuery();
+        inArray.ids = new Integer[] {1, null};
+        assertThatThrownBy(() -> QueryWrapperHelper.build(inArray))
+            .isInstanceOf(BadRequestException.class);
+
+        NullElementNotInCollectionQuery notInCollection = new NullElementNotInCollectionQuery();
+        notInCollection.ids = new LinkedHashSet<>(Arrays.asList(1, null));
+        assertThatThrownBy(() -> QueryWrapperHelper.build(notInCollection))
+            .isInstanceOf(BadRequestException.class);
+
+        NullElementNotInArrayQuery notInArray = new NullElementNotInArrayQuery();
+        notInArray.ids = new Integer[] {1, null};
+        assertThatThrownBy(() -> QueryWrapperHelper.build(notInArray))
+            .isInstanceOf(BadRequestException.class);
+    }
+
+    /**
+     * 三参 build 对 null 封装对象抛出 IllegalArgumentException，避免空指针或静默丢失条件。
+     */
+    @Test
+    void shouldRejectNullQueryWrapper() {
+        assertThatThrownBy(() -> QueryWrapperHelper.build(new DeptQuery(10L),
+            Collections.emptyList(), null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QueryWrapperHelper.build(new DeptQuery(10L),
+            List.of(DeptQuery.class.getDeclaredFields()[0]), null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QueryWrapperHelper.build(null, Collections.emptyList(), null))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     /**
@@ -342,6 +387,36 @@ class QueryWrapperHelperTest {
 
         @Query(type = QueryType.IN, columns = {"id"})
         private int[] ids;
+    }
+
+    private static final class EmptyCollectionQuery {
+
+        @Query(type = QueryType.IN, columns = {"id"})
+        private List<Integer> ids;
+    }
+
+    private static final class NullElementInCollectionQuery {
+
+        @Query(type = QueryType.IN, columns = {"id"})
+        private List<Integer> ids;
+    }
+
+    private static final class NullElementInArrayQuery {
+
+        @Query(type = QueryType.IN, columns = {"id"})
+        private Integer[] ids;
+    }
+
+    private static final class NullElementNotInCollectionQuery {
+
+        @Query(type = QueryType.NOT_IN, columns = {"id"})
+        private Set<Integer> ids;
+    }
+
+    private static final class NullElementNotInArrayQuery {
+
+        @Query(type = QueryType.NOT_IN, columns = {"id"})
+        private Integer[] ids;
     }
 
     private static final class InvalidRangeQuery {

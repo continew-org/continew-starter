@@ -61,10 +61,15 @@ public class SqlInjectionUtils {
     private static final String SQL_SYNTAX_KEYWORD =
         "and |exec |performance_schema|information_schema|extractvalue|updatexml|"
             + "geohash|gtid_subset|gtid_subtract|insert |select |delete |update |drop |"
-            + "count |chr |mid |master |truncate |char |declare |;|or |"
+            + "count |chr |mid |master |truncate |declare |;|or |"
             + "+|--";
 
     private static final String[] SQL_SYNTAX_KEYWORDS = SQL_SYNTAX_KEYWORD.split("\\|");
+
+    /**
+     * char 关键字匹配正则：整词匹配，避免命中 varchar、character 等标识符
+     */
+    private static final Pattern CHAR_SYNTAX_KEYWORD_PATTERN = Pattern.compile("\\bchar\\b");
 
     /**
      * SQL 函数检查正则
@@ -111,7 +116,7 @@ public class SqlInjectionUtils {
         // 转换成小写再进行比较
         value = value.toLowerCase(Locale.ROOT).trim();
         // 检查是否包含 SQL 语法关键字
-        if (checkKeyword(value, SQL_SYNTAX_KEYWORDS)) {
+        if (checkKeyword(value, SQL_SYNTAX_KEYWORDS) || checkCharKeyword(value)) {
             return true;
         }
         // 检查是否包含自定义关键字
@@ -142,6 +147,14 @@ public class SqlInjectionUtils {
                 LOGGER.warn(MESSAGE_TEMPLATE, value, keyword);
                 return true;
             }
+        }
+        return false;
+    }
+
+    private static boolean checkCharKeyword(String value) {
+        if (CHAR_SYNTAX_KEYWORD_PATTERN.matcher(value).find()) {
+            LOGGER.warn(MESSAGE_TEMPLATE, value, CHAR_SYNTAX_KEYWORD_PATTERN.pattern());
+            return true;
         }
         return false;
     }

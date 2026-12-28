@@ -95,8 +95,12 @@ public class QueryWrapperHelper {
      * @param queryWrapper QueryWrapper
      * @param <Q>          查询条件数据类型
      * @return QueryWrapper
+     * @throws IllegalArgumentException 如果 queryWrapper 为 null
      */
     public static <Q> QueryWrapper build(Q query, List<Field> fields, QueryWrapper queryWrapper) {
+        if (queryWrapper == null) {
+            throw new IllegalArgumentException("queryWrapper 不能为空");
+        }
         // 没有查询条件，直接返回
         if (query == null || CollUtil.isEmpty(fields)) {
             return queryWrapper;
@@ -218,11 +222,13 @@ public class QueryWrapperHelper {
             case IN -> {
                 List<Object> values = toValueList(fieldValue, columnName);
                 ValidationUtils.throwIfEmpty(values, "[{}] 不能为空", columnName);
+                ValidationUtils.throwIf(values.contains(null), "[{}] 不能包含空元素", columnName);
                 consumers.add(q -> q.in(columnName, values));
             }
             case NOT_IN -> {
                 List<Object> values = toValueList(fieldValue, columnName);
                 ValidationUtils.throwIfEmpty(values, "[{}] 不能为空", columnName);
+                ValidationUtils.throwIf(values.contains(null), "[{}] 不能包含空元素", columnName);
                 consumers.add(q -> q.notIn(columnName, values));
             }
             case IS_NULL -> {
