@@ -200,6 +200,11 @@ public class PropertiesConstants {
      */
     public static final String TENANT = CONTINEW_STARTER + StringConstants.DOT + "tenant";
 
+    /**
+     * 开放接口配置
+     */
+    public static final String OPENAPI = CONTINEW_STARTER + StringConstants.DOT + "openapi";
+
     private PropertiesConstants() {
     }
 }
