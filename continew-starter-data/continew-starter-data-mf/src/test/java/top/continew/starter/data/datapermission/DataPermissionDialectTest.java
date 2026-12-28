@@ -25,6 +25,7 @@ import com.mybatisflex.core.dialect.DbType;
 import com.mybatisflex.core.query.CPI;
 import com.mybatisflex.core.query.QueryColumn;
 import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.util.MapperUtil;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -43,26 +44,24 @@ import java.util.Set;
 class DataPermissionDialectTest {
 
     @AfterEach
-    void cleanupStack() {
-        while (DataPermissionAspect.currentDataPermission() != null) {
-            DataPermissionAspect.pop();
-        }
+    void assertNoLeakedPermissionContext() {
+        assertThat(DataPermissionAspect.currentDataPermission()).isNull();
     }
 
     @Test
-    void shouldCombineMultiRoleScopesWithOrAndIsolateExistingWhereOr() throws Exception {
+    void shouldCombineMultiRoleScopesWithOrAndIsolateExistingWhereOr() throws Throwable {
         DataPermissionCurrentUser user = user("1", "10",
             role("R1", DataScope.DEPT),
             role("R2", DataScope.SELF));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
 
         QueryWrapper queryWrapper = QueryWrapper.create()
             .select("*")
             .from("sys_user")
             .where(new QueryColumn("status").eq(1).or(new QueryColumn("status").eq(2)));
 
-        String sql = dialect.forSelectByQuery(queryWrapper);
+        String sql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
         Object[] args = CPI.getValueArray(queryWrapper);
 
         assertThat(sql).contains(
@@ -71,8 +70,7 @@ class DataPermissionDialectTest {
     }
 
     @Test
-    void shouldSkipRewritingWhenAllScopePresentInAnyPosition() throws Exception {
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
+    void shouldSkipRewritingWhenAllScopePresentInAnyPosition() throws Throwable {
         Set<DataPermissionCurrentUser.CurrentUserRole> roles = new LinkedHashSet<>();
         roles.add(role("R1", DataScope.DEPT));
         roles.add(role("R2", DataScope.ALL));
@@ -81,7 +79,8 @@ class DataPermissionDialectTest {
 
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
         QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-        String sql = dialect.forSelectByQuery(queryWrapper);
+        String sql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(sql).doesNotContain("dept_id").doesNotContain("WHERE");
         assertThat(CPI.getValueArray(queryWrapper)).isEmpty();
@@ -90,37 +89,36 @@ class DataPermissionDialectTest {
         allFirstRoles.add(role("R1", DataScope.ALL));
         allFirstRoles.add(role("R2", DataScope.SELF));
         QueryWrapper allFirstQuery = QueryWrapper.create().select("*").from("sys_user");
-        String allFirstSql = new DataPermissionDialect(
-            filterOf(true, userOf("1", "10", allFirstRoles))).forSelectByQuery(allFirstQuery);
+        String allFirstSql = withPermission("defaultPerm", () -> new DataPermissionDialect(
+            filterOf(true, userOf("1", "10", allFirstRoles))).forSelectByQuery(allFirstQuery));
         assertThat(allFirstSql).doesNotContain("create_user");
     }
 
     @Test
-    void shouldBeIdempotentWhenSameQueryWrapperExecutedTwice() throws Exception {
+    void shouldBeIdempotentWhenSameQueryWrapperExecutedTwice() throws Throwable {
         DataPermissionCurrentUser user = user("1", "10", role("R1", DataScope.DEPT));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-
         QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-        String firstSql = dialect.forSelectByQuery(queryWrapper);
-        String secondSql = dialect.forSelectByQuery(queryWrapper);
+
+        String firstSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
+        String secondSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(secondSql).isEqualTo(firstSql);
         assertThat(CPI.getValueArray(queryWrapper)).containsExactly("10");
     }
 
     @Test
-    void shouldNotRewriteWhenFilterDisabledOrAnnotationAbsent() throws Exception {
+    void shouldNotRewriteWhenFilterDisabledOrAnnotationAbsent() throws Throwable {
         DataPermissionCurrentUser user = user("1", "10", role("R1", DataScope.DEPT));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
 
         QueryWrapper disabledQuery = QueryWrapper.create().select("*").from("sys_user");
-        String disabledSql = new DataPermissionDialect(filterOf(false, user))
-            .forSelectByQuery(disabledQuery);
+        String disabledSql = withPermission("defaultPerm", () -> new DataPermissionDialect(
+            filterOf(false, user)).forSelectByQuery(disabledQuery));
         assertThat(disabledSql).doesNotContain("WHERE");
         assertThat(CPI.getValueArray(disabledQuery)).isEmpty();
 
-        DataPermissionAspect.pop();
         QueryWrapper noAnnotationQuery = QueryWrapper.create().select("*").from("sys_user");
         String noAnnotationSql = new DataPermissionDialect(filterOf(true, user))
             .forSelectByQuery(noAnnotationQuery);
@@ -129,17 +127,17 @@ class DataPermissionDialectTest {
     }
 
     @Test
-    void shouldDeduplicateNonCustomScopesAndKeepEachCustomRoleCondition() throws Exception {
+    void shouldDeduplicateNonCustomScopesAndKeepEachCustomRoleCondition() throws Throwable {
         DataPermissionCurrentUser user = user("1", "10",
             role("R1", DataScope.CUSTOM),
             role(null, DataScope.SELF),
             role("R2", DataScope.SELF),
             role("R3", DataScope.CUSTOM));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-
         QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-        String sql = dialect.forSelectByQuery(queryWrapper);
+
+        String sql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(sql).containsOnlyOnce("create_user");
         assertThat(sql.split("FROM `sys_role_dept`", -1)).hasSize(3);
@@ -147,31 +145,31 @@ class DataPermissionDialectTest {
     }
 
     @Test
-    void shouldUseAnnotatedTableAliasAndColumnNames() throws Exception {
+    void shouldUseAnnotatedTableAliasAndColumnNames() throws Throwable {
         DataPermissionCurrentUser user = user("1", "10", role("R1", DataScope.DEPT));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("aliasedPerm"));
-
         QueryWrapper queryWrapper = QueryWrapper.create()
             .select("*")
             .from("sys_user")
             .as("u");
-        String sql = dialect.forSelectByQuery(queryWrapper);
+
+        String sql = withPermission("aliasedPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(sql).contains("`u`.`org_id` = ?");
         assertThat(CPI.getValueArray(queryWrapper)).containsExactly("10");
     }
 
     @Test
-    void shouldParameterizeCustomConditionAndRoleId() throws Exception {
+    void shouldParameterizeCustomConditionAndRoleId() throws Throwable {
         String maliciousRoleId = "R1' OR '1'='1";
         DataPermissionCurrentUser user = user("1", "10",
             role(maliciousRoleId, DataScope.CUSTOM));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-
         QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-        String sql = dialect.forSelectByQuery(queryWrapper);
+
+        String sql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(sql).contains("IN (SELECT")
             .doesNotContain(maliciousRoleId)
@@ -180,15 +178,15 @@ class DataPermissionDialectTest {
     }
 
     @Test
-    void shouldParameterizeSelfConditionAndUserId() throws Exception {
+    void shouldParameterizeSelfConditionAndUserId() throws Throwable {
         String maliciousUserId = "1' OR '1'='1";
         DataPermissionCurrentUser user = user(maliciousUserId, "10",
             role("R1", DataScope.SELF));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-
         QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-        String sql = dialect.forSelectByQuery(queryWrapper);
+
+        String sql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(sql).contains("`sys_user`.`create_user` = ?")
             .doesNotContain(maliciousUserId);
@@ -196,15 +194,15 @@ class DataPermissionDialectTest {
     }
 
     @Test
-    void shouldParameterizeDeptConditionAndDeptId() throws Exception {
+    void shouldParameterizeDeptConditionAndDeptId() throws Throwable {
         String maliciousDeptId = "10) OR 1=1 --";
         DataPermissionCurrentUser user = user("1", maliciousDeptId,
             role("R1", DataScope.DEPT));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-
         QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-        String sql = dialect.forSelectByQuery(queryWrapper);
+
+        String sql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(queryWrapper));
 
         assertThat(sql).contains("`sys_user`.`dept_id` = ?")
             .doesNotContain(maliciousDeptId)
@@ -213,16 +211,16 @@ class DataPermissionDialectTest {
     }
 
     @Test
-    void shouldParameterizeDeptAndChildAndSupportPostgreSql() throws Exception {
+    void shouldParameterizeDeptAndChildAndSupportPostgreSql() throws Throwable {
         String maliciousDeptId = "10) OR 1=1 --";
         DataPermissionCurrentUser user = user("1", maliciousDeptId,
             role("R1", DataScope.DEPT_AND_CHILD));
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
 
         DataPermissionDialect mysqlDialect = new DataPermissionDialect(filterOf(true, user),
             DbType.MYSQL);
         QueryWrapper mysqlQuery = QueryWrapper.create().select("*").from("sys_user");
-        String mysqlSql = mysqlDialect.forSelectByQuery(mysqlQuery);
+        String mysqlSql = withPermission("defaultPerm",
+            () -> mysqlDialect.forSelectByQuery(mysqlQuery));
         assertThat(mysqlSql).contains("find_in_set(?, ancestors)")
             .doesNotContain(maliciousDeptId)
             .doesNotContain("OR 1=1");
@@ -232,8 +230,9 @@ class DataPermissionDialectTest {
         DataPermissionDialect pgDialect = new DataPermissionDialect(filterOf(true, user),
             DbType.POSTGRE_SQL);
         QueryWrapper pgQuery = QueryWrapper.create().select("*").from("sys_user");
-        String pgSql = pgDialect.forSelectByQuery(pgQuery);
-        assertThat(pgSql).contains("\"dept_id\"")
+        String pgSql = withPermission("defaultPerm",
+            () -> pgDialect.forSelectByQuery(pgQuery));
+        assertThat(pgSql).contains("CAST(\"sys_dept\".\"id\" AS TEXT)")
             .contains("position(concat(',', ?, ',') in concat(',', ancestors, ',')) > 0")
             .doesNotContain(maliciousDeptId)
             .doesNotContain("`");
@@ -242,57 +241,177 @@ class DataPermissionDialectTest {
     }
 
     @Test
+    void shouldCastIdentityColumnsForPostgreSqlEqualityConditions() throws Throwable {
+        DataPermissionCurrentUser deptUser = user("1", "10", role("R1", DataScope.DEPT));
+        DataPermissionDialect pgDialect = new DataPermissionDialect(filterOf(true, deptUser),
+            DbType.POSTGRE_SQL);
+        QueryWrapper deptQuery = QueryWrapper.create().select("*").from("sys_user").as("u");
+        String deptSql = withPermission("aliasedPerm",
+            () -> pgDialect.forSelectByQuery(deptQuery));
+        assertThat(deptSql).contains("\"u\".\"org_id\"")
+            .contains("CAST(\"u\".\"org_id\" AS TEXT)")
+            .doesNotContain("`");
+        assertThat(CPI.getValueArray(deptQuery)).containsExactly("10");
+
+        DataPermissionCurrentUser selfUser = user("1", "10", role("R1", DataScope.SELF));
+        DataPermissionDialect selfDialect = new DataPermissionDialect(filterOf(true, selfUser),
+            DbType.POSTGRE_SQL);
+        QueryWrapper selfQuery = QueryWrapper.create().select("*").from("sys_user");
+        String selfSql = withPermission("defaultPerm",
+            () -> selfDialect.forSelectByQuery(selfQuery));
+        assertThat(selfSql).contains("CAST(\"sys_user\".\"create_user\" AS TEXT)");
+        assertThat(CPI.getValueArray(selfQuery)).containsExactly("1");
+
+        DataPermissionCurrentUser customUser = user("1", "10", role("R1", DataScope.CUSTOM));
+        DataPermissionDialect customDialect = new DataPermissionDialect(filterOf(true, customUser),
+            DbType.POSTGRE_SQL);
+        QueryWrapper customQuery = QueryWrapper.create().select("*").from("sys_user");
+        String customSql = withPermission("defaultPerm",
+            () -> customDialect.forSelectByQuery(customQuery));
+        assertThat(customSql).contains("IN (SELECT")
+            .contains("CAST(\"sys_role_dept\".\"role_id\" AS TEXT)")
+            .doesNotContain("`");
+        assertThat(CPI.getValueArray(customQuery)).containsExactly("R1");
+    }
+
+    @Test
+    void shouldBeIdempotentForClonedAndOptimizedCountWrappers() throws Throwable {
+        DataPermissionCurrentUser user = user("1", "10", role("R1", DataScope.DEPT));
+        DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
+        QueryWrapper original = QueryWrapper.create().select("*").from("sys_user");
+
+        String firstSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(original));
+
+        QueryWrapper clone = original.clone();
+        String cloneSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(clone));
+        assertThat(cloneSql).isEqualTo(firstSql);
+        assertThat(CPI.getValueArray(clone)).containsExactly("10");
+
+        QueryWrapper optimizedCount = MapperUtil.optimizeCountQueryWrapper(original);
+        String countSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(optimizedCount));
+        assertThat(countSql).containsOnlyOnce("`sys_user`.`dept_id` = ?");
+        assertThat(CPI.getValueArray(optimizedCount)).containsExactly("10");
+
+        QueryWrapper rawCountSource = QueryWrapper.create().select("*").from("sys_user");
+        QueryWrapper rawCount = MapperUtil.rawCountQueryWrapper(rawCountSource);
+        String rawCountSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(rawCount));
+        String rawCountSqlAgain = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(rawCount));
+        assertThat(rawCountSqlAgain).isEqualTo(rawCountSql);
+        assertThat(rawCountSql).containsOnlyOnce("`t`.`dept_id` = ?");
+        assertThat(CPI.getValueArray(rawCount)).containsExactly("10");
+        assertThat(CPI.getValueArray(rawCountSource)).isEmpty();
+    }
+
+    @Test
+    void shouldRewriteIndependentCloneAndCountWrapperOnce() throws Throwable {
+        DataPermissionCurrentUser user = user("1", "10", role("R1", DataScope.DEPT));
+        DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
+
+        QueryWrapper fresh = QueryWrapper.create().select("*").from("sys_user");
+        QueryWrapper cloneBeforeRewrite = fresh.clone();
+        String freshSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(fresh));
+        String cloneSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(cloneBeforeRewrite));
+        assertThat(cloneSql).isEqualTo(freshSql);
+        assertThat(CPI.getValueArray(fresh)).containsExactly("10");
+        assertThat(CPI.getValueArray(cloneBeforeRewrite)).containsExactly("10");
+
+        QueryWrapper countFresh = QueryWrapper.create().select("*").from("sys_user");
+        QueryWrapper countWrapper = MapperUtil.optimizeCountQueryWrapper(countFresh);
+        String countSql = withPermission("defaultPerm",
+            () -> dialect.forSelectByQuery(countWrapper));
+        assertThat(countSql).containsOnlyOnce("`sys_user`.`dept_id` = ?");
+        assertThat(CPI.getValueArray(countWrapper)).containsExactly("10");
+        assertThat(CPI.getValueArray(countFresh)).isEmpty();
+    }
+
+    @Test
+    void shouldValidateAllRolesBeforeShortCircuitingAllScope() throws Throwable {
+        Set<DataPermissionCurrentUser.CurrentUserRole> roles = new LinkedHashSet<>();
+        roles.add(role("R1", DataScope.ALL));
+        roles.add(role("R2", null));
+        DataPermissionDialect dialect = new DataPermissionDialect(
+            filterOf(true, userOf("1", "10", roles)));
+        QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
+        withPermission("defaultPerm", () -> {
+            assertThatThrownBy(() -> dialect.forSelectByQuery(queryWrapper))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("暂不支持 [null] 数据权限");
+            assertThat(CPI.getWhereQueryCondition(queryWrapper)).isNull();
+            assertThat(CPI.getValueArray(queryWrapper)).isEmpty();
+            return null;
+        });
+    }
+
+    @Test
     void shouldRejectUnsupportedDbTypeAtConstruction() {
         assertThatThrownBy(() -> new DataPermissionDialect(filterOf(false, null),
             DbType.ORACLE)).isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("ORACLE");
+        assertThatThrownBy(() -> new DataPermissionDialect(filterOf(false, null), null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Data permission dialect db type must not be null");
+        assertThatThrownBy(() -> DataPermissionDialect.checkDbType(null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Data permission dialect db type must not be null");
     }
 
     @Test
-    void shouldFailClosedWhenIdentityContextIsMissing() throws Exception {
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-        assertFailsClosed(null, IllegalStateException.class);
-        assertFailsClosed(userOf("1", "10", null), IllegalStateException.class);
-        assertFailsClosed(userOf("1", "10", Collections.emptySet()),
-            IllegalStateException.class);
+    void shouldFailClosedWhenIdentityContextIsMissing() throws Throwable {
+        withPermission("defaultPerm", () -> {
+            assertFailsClosed(null, IllegalStateException.class);
+            assertFailsClosed(userOf("1", "10", null), IllegalStateException.class);
+            assertFailsClosed(userOf("1", "10", Collections.emptySet()),
+                IllegalStateException.class);
 
-        Set<DataPermissionCurrentUser.CurrentUserRole> nullRoleSet = new LinkedHashSet<>();
-        nullRoleSet.add(null);
-        assertFailsClosed(userOf("1", "10", nullRoleSet), IllegalStateException.class);
+            Set<DataPermissionCurrentUser.CurrentUserRole> nullRoleSet = new LinkedHashSet<>();
+            nullRoleSet.add(null);
+            assertFailsClosed(userOf("1", "10", nullRoleSet), IllegalStateException.class);
 
-        Set<DataPermissionCurrentUser.CurrentUserRole> nullScopeSet = new LinkedHashSet<>();
-        nullScopeSet.add(role("R1", null));
-        assertFailsClosed(userOf("1", "10", nullScopeSet), IllegalArgumentException.class);
+            Set<DataPermissionCurrentUser.CurrentUserRole> nullScopeSet = new LinkedHashSet<>();
+            nullScopeSet.add(role("R1", null));
+            assertFailsClosed(userOf("1", "10", nullScopeSet), IllegalArgumentException.class);
+            return null;
+        });
     }
 
     @Test
-    void shouldFailClosedWhenScopeIdentityFieldsAreBlank() throws Exception {
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
-        assertFailsClosed(user("1", "", role("R1", DataScope.DEPT)),
-            IllegalStateException.class);
-        assertFailsClosed(user("1", " ", role("R1", DataScope.DEPT_AND_CHILD)),
-            IllegalStateException.class);
-        assertFailsClosed(user(" ", "10", role("R1", DataScope.SELF)),
-            IllegalStateException.class);
-        assertFailsClosed(user("1", "10", role(null, DataScope.CUSTOM)),
-            IllegalStateException.class);
-        assertFailsClosed(user("1", "10", role(" ", DataScope.CUSTOM)),
-            IllegalStateException.class);
+    void shouldFailClosedWhenScopeIdentityFieldsAreBlank() throws Throwable {
+        withPermission("defaultPerm", () -> {
+            assertFailsClosed(user("1", "", role("R1", DataScope.DEPT)),
+                IllegalStateException.class);
+            assertFailsClosed(user("1", " ", role("R1", DataScope.DEPT_AND_CHILD)),
+                IllegalStateException.class);
+            assertFailsClosed(user(" ", "10", role("R1", DataScope.SELF)),
+                IllegalStateException.class);
+            assertFailsClosed(user("1", "10", role(null, DataScope.CUSTOM)),
+                IllegalStateException.class);
+            assertFailsClosed(user("1", "10", role(" ", DataScope.CUSTOM)),
+                IllegalStateException.class);
+            return null;
+        });
     }
 
     @Test
-    void shouldNotMutateQueryWrapperWhenAnyRoleFailsValidation() throws Exception {
-        DataPermissionAspect.push(annotationOf("defaultPerm"));
+    void shouldNotMutateQueryWrapperWhenAnyRoleFailsValidation() throws Throwable {
         DataPermissionCurrentUser user = user("1", "10",
             role("R1", DataScope.DEPT),
             role("R2", null));
         DataPermissionDialect dialect = new DataPermissionDialect(filterOf(true, user));
-        QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
-
-        assertThatThrownBy(() -> dialect.forSelectByQuery(queryWrapper))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThat(CPI.getWhereQueryCondition(queryWrapper)).isNull();
-        assertThat(CPI.getValueArray(queryWrapper)).isEmpty();
+        withPermission("defaultPerm", () -> {
+            QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
+            assertThatThrownBy(() -> dialect.forSelectByQuery(queryWrapper))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThat(CPI.getWhereQueryCondition(queryWrapper)).isNull();
+            assertThat(CPI.getValueArray(queryWrapper)).isEmpty();
+            return null;
+        });
     }
 
     @Test
@@ -344,6 +463,16 @@ class DataPermissionDialectTest {
         assertThat(CPI.getValueArray(queryWrapper)).isEmpty();
     }
 
+    @SuppressWarnings("unchecked")
+    private static <T> T withPermission(String methodName, PermissionAction<T> action)
+        throws Throwable {
+        DataPermission permission = annotationOf(methodName);
+        DataPermissionAspect aspect = new DataPermissionAspect();
+        ProceedingJoinPoint joinPoint = mock(ProceedingJoinPoint.class);
+        when(joinPoint.proceed()).thenAnswer(invocation -> action.call());
+        return (T) aspect.aroundMethod(joinPoint, permission);
+    }
+
     private static DataPermission annotationOf(String methodName) throws NoSuchMethodException {
         Method method = AnnotatedMethods.class.getDeclaredMethod(methodName);
         return method.getAnnotation(DataPermission.class);
@@ -385,6 +514,12 @@ class DataPermissionDialectTest {
     private static DataPermissionCurrentUser.CurrentUserRole role(String roleId,
         DataScope dataScope) {
         return new DataPermissionCurrentUser.CurrentUserRole(roleId, dataScope);
+    }
+
+    @FunctionalInterface
+    private interface PermissionAction<T> {
+
+        T call() throws Throwable;
     }
 
     /**

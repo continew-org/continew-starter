@@ -69,14 +69,13 @@ public class DataPermissionAspect {
      * 获取当前线程栈顶的数据权限注解
      *
      * @return 当前数据权限注解，未处于注解作用域内时返回 {@code null}
-     * @since 3.1.0
      */
     public static DataPermission currentDataPermission() {
         Deque<DataPermission> stack = THREAD_LOCAL.get();
         return stack == null ? null : stack.peekFirst();
     }
 
-    static void push(DataPermission dataPermission) {
+    private static void push(DataPermission dataPermission) {
         Deque<DataPermission> stack = THREAD_LOCAL.get();
         if (stack == null) {
             stack = new ArrayDeque<>();
@@ -85,7 +84,7 @@ public class DataPermissionAspect {
         stack.push(dataPermission);
     }
 
-    static void pop() {
+    private static void pop() {
         Deque<DataPermission> stack = THREAD_LOCAL.get();
         if (stack == null) {
             return;

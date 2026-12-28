@@ -35,6 +35,6 @@ import java.lang.annotation.Target;
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Documented
 @ConditionalOnProperty(prefix = PropertiesConstants.MYBATIS_FLEX_EXTENSION_DATA_PERMISSION,
-    name = PropertiesConstants.ENABLED, havingValue = "true")
+    name = PropertiesConstants.ENABLED, havingValue = "true", matchIfMissing = true)
 public @interface ConditionalOnEnabledDataPermission {
 }

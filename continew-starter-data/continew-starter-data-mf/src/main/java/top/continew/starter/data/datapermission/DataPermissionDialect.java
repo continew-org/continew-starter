@@ -45,6 +45,11 @@ public class DataPermissionDialect extends CommonsDialectImpl {
     private final DataPermissionFilter dataPermissionFilter;
     private final DbType dbType;
 
+    /**
+     * 使用默认 MySQL 方言构造数据权限处理器
+     *
+     * @param dataPermissionFilter 数据权限过滤器
+     */
     public DataPermissionDialect(DataPermissionFilter dataPermissionFilter) {
         this(dataPermissionFilter, DbType.MYSQL);
     }
@@ -53,13 +58,13 @@ public class DataPermissionDialect extends CommonsDialectImpl {
      * 构造指定数据库方言类型的数据权限处理器
      *
      * @param dataPermissionFilter 数据权限过滤器
-     * @param dbType               数据库类型（为 {@code null} 时回退 {@link DbType#MYSQL}）
+     * @param dbType               数据库类型，不能为空
      * @since 3.1.0
      */
     public DataPermissionDialect(DataPermissionFilter dataPermissionFilter, DbType dbType) {
         super(resolveKeywordWrap(dbType), resolveLimitOffsetProcessor(dbType));
         this.dataPermissionFilter = dataPermissionFilter;
-        this.dbType = dbType != null ? dbType : DbType.MYSQL;
+        this.dbType = dbType;
     }
 
     @Override
@@ -80,13 +85,19 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         if (roles == null || roles.isEmpty()) {
             throw new IllegalStateException("Data permission roles must not be empty");
         }
+        boolean allScope = false;
         for (DataPermissionCurrentUser.CurrentUserRole role : roles) {
             if (role == null) {
                 throw new IllegalStateException("Data permission role must not be null");
             }
-            if (DataScope.ALL.equals(role.getDataScope())) {
-                return super.forSelectByQuery(queryWrapper);
+            DataScope dataScope = role.getDataScope();
+            if (dataScope == null) {
+                throw new IllegalArgumentException("暂不支持 [null] 数据权限");
             }
+            allScope = allScope || DataScope.ALL.equals(dataScope);
+        }
+        if (allScope) {
+            return super.forSelectByQuery(queryWrapper);
         }
         QueryCondition combined = buildCombinedCondition(dataPermission, currentUser, roles);
         if (combined != null) {
@@ -108,9 +119,6 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         Set<DataScope> appliedScopes = EnumSet.noneOf(DataScope.class);
         for (DataPermissionCurrentUser.CurrentUserRole role : roles) {
             DataScope dataScope = role.getDataScope();
-            if (dataScope == null) {
-                throw new IllegalArgumentException("暂不支持 [null] 数据权限");
-            }
             if (dataScope != DataScope.CUSTOM && !appliedScopes.add(dataScope)) {
                 continue;
             }
@@ -143,7 +151,7 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         QueryWrapper subQueryWrapper = QueryWrapper.create()
             .select(new QueryColumn(dataPermission.deptId()))
             .from(dataPermission.roleDeptTableAlias())
-            .where(new QueryColumn(dataPermission.roleId()).eq(role.getRoleId()));
+            .where(identityColumn(null, dataPermission.roleId()).eq(role.getRoleId()));
         return buildColumn(dataPermission.tableAlias(), dataPermission.deptId())
             .in(subQueryWrapper);
     }
@@ -161,7 +169,7 @@ public class DataPermissionDialect extends CommonsDialectImpl {
             throw new IllegalStateException(
                 "Data permission userId must not be blank for SELF scope");
         }
-        return buildColumn(dataPermission.tableAlias(), dataPermission.userId())
+        return identityColumn(dataPermission.tableAlias(), dataPermission.userId())
             .eq(currentUser.getUserId());
     }
 
@@ -178,7 +186,7 @@ public class DataPermissionDialect extends CommonsDialectImpl {
             throw new IllegalStateException(
                 "Data permission deptId must not be blank for DEPT scope");
         }
-        return buildColumn(dataPermission.tableAlias(), dataPermission.deptId())
+        return identityColumn(dataPermission.tableAlias(), dataPermission.deptId())
             .eq(currentUser.getDeptId());
     }
 
@@ -198,7 +206,7 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         QueryWrapper subQueryWrapper = QueryWrapper.create()
             .select(new QueryColumn(dataPermission.id()))
             .from(dataPermission.deptTableAlias());
-        QueryCondition idCondition = new QueryColumn(dataPermission.id())
+        QueryCondition idCondition = identityColumn(null, dataPermission.id())
             .eq(currentUser.getDeptId());
         if (dbType == DbType.POSTGRE_SQL) {
             subQueryWrapper.where(idCondition
@@ -212,6 +220,11 @@ public class DataPermissionDialect extends CommonsDialectImpl {
             .in(subQueryWrapper);
     }
 
+    private QueryColumn identityColumn(String tableAlias, String columnName) {
+        QueryColumn column = buildColumn(tableAlias, columnName);
+        return dbType == DbType.POSTGRE_SQL ? column.cast("TEXT") : column;
+    }
+
     private static QueryColumn buildColumn(String tableAlias, String columnName) {
         if (CharSequenceUtil.isNotEmpty(tableAlias)) {
             return new QueryColumn(tableAlias, columnName);
@@ -219,26 +232,37 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         return new QueryColumn(columnName);
     }
 
-    private static KeywordWrap resolveKeywordWrap(DbType dbType) {
-        if (dbType == null || dbType == DbType.MYSQL) {
-            return KeywordWrap.BACK_QUOTE;
+    /**
+     * 校验数据权限方言是否支持指定数据库类型
+     *
+     * @param dbType 数据库类型，不能为空
+     * @throws IllegalArgumentException 数据库类型为空或不受支持时抛出
+     * @since 3.1.0
+     */
+    public static void checkDbType(DbType dbType) {
+        if (dbType == null) {
+            throw new IllegalArgumentException("Data permission dialect db type must not be null");
         }
+        if (dbType != DbType.MYSQL && dbType != DbType.POSTGRE_SQL) {
+            throw new IllegalArgumentException(
+                "Data permission dialect does not support db type: " + dbType);
+        }
+    }
+
+    private static KeywordWrap resolveKeywordWrap(DbType dbType) {
+        checkDbType(dbType);
         if (dbType == DbType.POSTGRE_SQL) {
             return KeywordWrap.DOUBLE_QUOTATION;
         }
-        throw new IllegalArgumentException(
-            "Data permission dialect does not support db type: " + dbType);
+        return KeywordWrap.BACK_QUOTE;
     }
 
     private static LimitOffsetProcessor resolveLimitOffsetProcessor(DbType dbType) {
-        if (dbType == null || dbType == DbType.MYSQL) {
-            return LimitOffsetProcessor.MYSQL;
-        }
+        checkDbType(dbType);
         if (dbType == DbType.POSTGRE_SQL) {
             return LimitOffsetProcessor.POSTGRESQL;
         }
-        throw new IllegalArgumentException(
-            "Data permission dialect does not support db type: " + dbType);
+        return LimitOffsetProcessor.MYSQL;
     }
 
 }
