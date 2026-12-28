@@ -26,12 +26,20 @@ spring:
       time-to-live: 7200000
       # 是否允许缓存空值（默认 true，允许缓存空值可缓解缓存穿透）
       cache-null-values: true
+      # 自定义缓存键前缀（拼接在缓存名之前，缓存名后仍保留 :: 分隔；不配置时仅使用缓存名 + ::）
+      # key-prefix: app:
+      # 是否启用缓存键前缀（默认 true；设为 false 时缓存键不带缓存名及自定义前缀）
+      use-key-prefix: true
 ```
 
-| 配置项 | 说明 | 模块内置默认值 |
-|:-------|:-----|:---------------|
-| `spring.cache.redis.time-to-live` | 缓存过期时长（毫秒） | `7200000`（2 小时） |
+| 配置项 | 说明 | 默认值 |
+|:-------|:-----|:-------|
+| `spring.cache.redis.time-to-live` | 缓存过期时长（毫秒） | 模块内置 `7200000`（2 小时） |
 | `spring.cache.redis.cache-null-values` | 是否允许缓存空值 | `true` |
+| `spring.cache.redis.key-prefix` | 自定义缓存键前缀，拼接在缓存名之前（缓存名后仍保留 `::`）；留空与不配置效果一致 | 无（仅使用缓存名 + `::`） |
+| `spring.cache.redis.use-key-prefix` | 是否启用缓存键前缀；`false` 时忽略缓存名与 `key-prefix` | `true`（Spring Boot 默认） |
+
+上述参数与 Spring Boot 原生 `RedisCacheConfiguration` 行为一致：`spring.cache.redis.key-prefix` 为配置值 + 缓存名 + `::`，`time-to-live` 与 `cache-null-values` 分别控制 TTL 与空值缓存。若容器中已自定义 `RedisCacheConfiguration` Bean，本模块的默认配置会回退，由自定义 Bean 决定前缀、TTL、空值策略及序列化器。
 
 ## 使用 Spring Cache 注解
 
@@ -54,7 +62,7 @@ public class DemoService {
 }
 ```
 
-未指定 `key` 时，使用模块内置的 `KeyGenerator` 生成缓存 Key：方法名（下划线分隔后大写）+ `:` + 方法参数 JSON 的 SHA-256 摘要（见 `SpringCacheAutoConfiguration.keyGenerator`）。
+未指定 `key` 时，使用模块内置的 `KeyGenerator` 生成缓存 Key：方法名（下划线分隔后按 `Locale.ROOT` 大写）+ `:` + 方法参数 JSON 的 SHA-256 摘要（见 `SpringCacheAutoConfiguration.keyGenerator`）。参数以索引为键的 JSON 对象序列化，按参数顺序排列并保留 `null` 槽位：无参调用、单个 `null` 实参、`null` 实参所处位置不同以及参数顺序不同都会生成不同的缓存 Key。
 
 ## 序列化行为与升级
 
