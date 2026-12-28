@@ -18,6 +18,7 @@ package top.continew.starter.cache.multicache.aspect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -530,7 +531,9 @@ class MultiCacheRefreshAspectTest {
             assertEquals(3, scheduled.size());
             assertEquals(3, service.received().size(), "初始调用加两次刷新共执行三次");
             assertTrue(service.receivedDistinctInstances(), "每次重放应收到独立参数快照副本");
-            assertNotNull(service.received().get(1)[0], "循环元素应降级为携带标记的兼容占位数组");
+            Object degraded = service.received().get(1)[0];
+            assertInstanceOf(Object[].class, degraded, "循环元素应降级为携带标记的兼容占位数组");
+            assertEquals(1, ((Object[]) degraded).length, "兼容占位数组应仅携带一个降级标记");
 
             cache.evict(MATRIX_CACHE_KEY);
             assertEquals("matrix-1-v4", service.loadMatrix(cyclic));

@@ -172,7 +172,16 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     @Around("@annotation(multiCacheRefresh)")
     public Object around(ProceedingJoinPoint joinPoint, MultiCacheRefresh multiCacheRefresh)
         throws Throwable {
-        Object[] args = snapshotArgsSafely(joinPoint);
+        Object[] args = null;
+        try {
+            args = snapshotArgs(joinPoint.getArgs());
+        } catch (RuntimeException e) {
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("[ContiNew Starter] - Failed to snapshot cache refresh arguments, "
+                    + "refresh task is not registered: {}, cause: {}",
+                    joinPoint.getSignature().toShortString(), e.getMessage());
+            }
+        }
         Object result = joinPoint.proceed();
         if (args != null && !Boolean.TRUE.equals(REFRESHING.get()) && !destroyed) {
             try {
@@ -185,25 +194,6 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             }
         }
         return result;
-    }
-
-    /**
-     * 调用前拷贝实参快照，拷贝失败时跳过任务注册以免中断业务调用
-     *
-     * @param joinPoint 连接点
-     * @return 实参快照，拷贝失败时返回 null
-     */
-    private static Object[] snapshotArgsSafely(ProceedingJoinPoint joinPoint) {
-        try {
-            return snapshotArgs(joinPoint.getArgs());
-        } catch (RuntimeException e) {
-            if (LOGGER.isWarnEnabled()) {
-                LOGGER.warn("[ContiNew Starter] - Failed to snapshot cache refresh arguments, "
-                    + "refresh task is not registered: {}, cause: {}",
-                    joinPoint.getSignature().toShortString(), e.getMessage());
-            }
-            return null;
-        }
     }
 
     private void registerRefreshTask(ProceedingJoinPoint joinPoint, MultiCacheRefresh annotation,
