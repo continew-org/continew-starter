@@ -823,10 +823,13 @@ class RefreshTokenServiceImplTest {
     @Test
     void shouldRejectLoginAttemptWhoseAccountDiffersFromLockedAccount() {
         RefreshClientPolicy client = client(true, null, -1);
+        String clientId = client.clientId();
+        LoginAttempt<String> attempt =
+            new LoginAttempt<>(1L, client, null, null, () -> "issued");
 
         assertThrows(IllegalStateException.class,
-            () -> service.executeLoginPolicy("MEMBER", 1L, client.clientId(), 2L,
-                version -> new LoginAttempt<>(1L, client, null, null, () -> "issued")));
+            () -> service.executeLoginPolicy("MEMBER", 1L, clientId, 2L,
+                version -> attempt));
     }
 
     @Test

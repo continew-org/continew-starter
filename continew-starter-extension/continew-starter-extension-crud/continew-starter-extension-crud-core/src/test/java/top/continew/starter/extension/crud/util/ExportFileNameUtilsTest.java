@@ -91,9 +91,15 @@ class ExportFileNameUtilsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"用户数据.", "用户数据.  ", ".用户数据"})
+    @ValueSource(strings = {"用户数据.", "用户数据.  ", ".用户数据", ".用户数据.", "..用户数据.."})
     void shouldTrimEdgeDots(String fileName) {
         assertEquals("用户数据", ExportFileNameUtils.resolve(fileName));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {".", "..", ". .", " . . "})
+    void shouldReturnDefaultWhenOnlyEdgeCharsPresent(String fileName) {
+        assertEquals(CrudConstants.DEFAULT_EXPORT_FILE_NAME, ExportFileNameUtils.resolve(fileName));
     }
 
     private void assertSafeForResponseHeader(String fileName) {

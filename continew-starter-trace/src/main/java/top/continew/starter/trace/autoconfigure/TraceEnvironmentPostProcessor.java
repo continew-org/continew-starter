@@ -60,7 +60,7 @@ public class TraceEnvironmentPostProcessor implements EnvironmentPostProcessor, 
         if (environment.getProperty(SAMPLING_PROBABILITY) != null) {
             return;
         }
-        Map<String, Object> defaults = new HashMap<>(1);
+        Map<String, Object> defaults = HashMap.newHashMap(1);
         defaults.put(SAMPLING_PROBABILITY, 1.0F);
         environment.getPropertySources()
             .addLast(new MapPropertySource(PROPERTY_SOURCE_NAME, defaults));
