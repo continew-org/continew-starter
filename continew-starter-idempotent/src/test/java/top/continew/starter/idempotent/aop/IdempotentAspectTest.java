@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -64,9 +65,11 @@ class IdempotentAspectTest {
 
     @BeforeAll
     static void initSpringContextForRedisUtils() {
-        // RedisUtils 类加载即向容器索取 RedissonClient，mockStatic 触发类初始化需先备好空容器
+        // RedisUtils 首次访问时从容器惰性获取 RedissonClient，深层桩保证未显式 stub 的
+        // bucket 操作返回默认值而不触发 NPE
         StaticApplicationContext context = new StaticApplicationContext();
-        context.getBeanFactory().registerSingleton("redissonClient", mock(RedissonClient.class));
+        context.getBeanFactory()
+            .registerSingleton("redissonClient", mock(RedissonClient.class, RETURNS_DEEP_STUBS));
         new SpringUtil().setApplicationContext(context);
     }
 
@@ -179,8 +182,6 @@ class IdempotentAspectTest {
             mockStatic(RedisUtils.class, CALLS_REAL_METHODS)) {
             redisUtils.when(() -> RedisUtils.setIfAbsent(anyString(), any(), any()))
                 .thenReturn(true);
-            // CALLS_REAL_METHODS 下未 stub 的 delete 会打到 mock RedissonClient，需显式接管
-            redisUtils.when(() -> RedisUtils.delete(anyString())).thenReturn(true);
             ProceedingJoinPoint joinPoint = joinPoint("create", "A123");
             Idempotent idempotent = annotation("create");
             when(joinPoint.proceed()).thenThrow(new IllegalStateException("业务异常"));

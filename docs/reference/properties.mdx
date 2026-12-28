@@ -100,7 +100,7 @@ description: ContiNew Starter 各模块配置项一览表：配置前缀、配�
 |:-------|:-----|:-------|:-----|
 | `spring.data.redisson.enabled` | `boolean` | `true` | 是否启用 |
 | `spring.data.redisson.key-prefix` | `String` | — | 缓存键前缀 |
-| `spring.data.redisson.mode` | `Mode` | `SINGLE` | Redis 模式：`SINGLE`（单机）/ `CLUSTER`（集群）/ `SENTINEL`（哨兵） |
+| `spring.data.redisson.mode` | `Mode` | —（沿用 Redisson 自动配置模式，无既有模式时为 `SINGLE`） | Redis 模式：`SINGLE`（单机）/ `CLUSTER`（集群）/ `SENTINEL`（哨兵） |
 | `spring.data.redisson.single-server-config` | `SingleServerConfig` | — | 单机服务配置（Redisson 原生配置对象） |
 | `spring.data.redisson.cluster-servers-config` | `ClusterServersConfig` | — | 集群服务配置（Redisson 原生配置对象） |
 | `spring.data.redisson.sentinel-servers-config` | `SentinelServersConfig` | — | 哨兵服务配置（Redisson 原生配置对象） |

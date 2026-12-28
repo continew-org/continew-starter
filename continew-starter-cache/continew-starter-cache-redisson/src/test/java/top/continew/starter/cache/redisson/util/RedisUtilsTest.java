@@ -17,12 +17,14 @@
 package top.continew.starter.cache.redisson.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -49,6 +51,8 @@ import org.redisson.api.RateType;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.listener.MessageListener;
 import org.redisson.api.options.KeysScanOptions;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.util.Collection;
@@ -61,10 +65,10 @@ import java.util.stream.Stream;
  * RedisUtils 纯逻辑分支单测。
  *
  * <p>
- * RedisUtils 的 CLIENT 为 {@code static final}，在类初始化时经 {@link SpringUtil#getBean(Class)}
- * 取值。本测试在首次引用 RedisUtils 前通过静态模拟注入受控的 {@link RedissonClient}，
- * 触发初始化后立即关闭静态模拟（final 字段已固化为 mock 引用，不受后续关闭影响）。
- * 断言统一校验转发到 Redisson 代理的方法、参数与返回值透传，不启动真实 Redis。
+ * RedisUtils 的客户端经 {@link SpringUtil#getBean(Class)} 首次访问时惰性获取并缓存，
+ * 客户端关闭或正在关闭时重新获取。本测试通过静态模拟注入受控的 {@link RedissonClient}，
+ * 并覆盖惰性加载、Bean 缺失与关闭后刷新分支；断言统一校验转发到 Redisson 代理的方法、
+ * 参数与返回值透传，不启动真实 Redis。
  * </p>
  *
  * @author Charles7c
@@ -131,6 +135,118 @@ class RedisUtilsTest {
             assertThat(RedisUtils.formatKey("a", null, "", "  ", "b")).isEqualTo("a:b");
             assertThat(RedisUtils.formatKey()).isEmpty();
             assertThat(RedisUtils.formatKey("only")).isEqualTo("only");
+        }
+    }
+
+    @Nested
+    @DisplayName("客户端生命周期")
+    class ClientLifecycle {
+
+        @Test
+        @DisplayName("首次访问时惰性获取 RedissonClient 并缓存")
+        void shouldLazilyLoadClientOnFirstAccess() {
+            RedissonClient original = (RedissonClient) ReflectionTestUtils
+                .getField(RedisUtils.class, "client");
+            RedissonClient lazyClient = mock(RedissonClient.class);
+            ReflectionTestUtils.setField(RedisUtils.class, "client", null);
+            try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class)) {
+                springUtil.when(() -> SpringUtil.getBean(RedissonClient.class))
+                    .thenReturn(lazyClient);
+                assertThat(RedisUtils.getClient()).isSameAs(lazyClient);
+                assertThat(RedisUtils.getClient()).isSameAs(lazyClient);
+                springUtil.verify(() -> SpringUtil.getBean(RedissonClient.class), times(1));
+            } finally {
+                ReflectionTestUtils.setField(RedisUtils.class, "client", original);
+            }
+        }
+
+        @Test
+        @DisplayName("缓存客户端正常时不再访问 Spring 容器")
+        void shouldReuseHealthyCachedClient() {
+            RedissonClient original = (RedissonClient) ReflectionTestUtils
+                .getField(RedisUtils.class, "client");
+            RedissonClient healthyClient = mock(RedissonClient.class);
+            ReflectionTestUtils.setField(RedisUtils.class, "client", healthyClient);
+            try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class)) {
+                assertThat(RedisUtils.getClient()).isSameAs(healthyClient);
+                springUtil.verify(() -> SpringUtil.getBean(RedissonClient.class), never());
+            } finally {
+                ReflectionTestUtils.setField(RedisUtils.class, "client", original);
+            }
+        }
+
+        @Test
+        @DisplayName("缓存客户端已关闭时重新从容器获取并缓存")
+        void shouldReloadClientWhenCachedClientShutdown() {
+            RedissonClient original = (RedissonClient) ReflectionTestUtils
+                .getField(RedisUtils.class, "client");
+            RedissonClient shutdownClient = mock(RedissonClient.class);
+            when(shutdownClient.isShutdown()).thenReturn(true);
+            RedissonClient replacement = mock(RedissonClient.class);
+            ReflectionTestUtils.setField(RedisUtils.class, "client", shutdownClient);
+            try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class)) {
+                springUtil.when(() -> SpringUtil.getBean(RedissonClient.class))
+                    .thenReturn(replacement);
+                assertThat(RedisUtils.getClient()).isSameAs(replacement);
+                assertThat(ReflectionTestUtils.getField(RedisUtils.class, "client"))
+                    .isSameAs(replacement);
+                springUtil.verify(() -> SpringUtil.getBean(RedissonClient.class));
+            } finally {
+                ReflectionTestUtils.setField(RedisUtils.class, "client", original);
+            }
+        }
+
+        @Test
+        @DisplayName("缓存客户端正在关闭时重新从容器获取并缓存")
+        void shouldReloadClientWhenCachedClientShuttingDown() {
+            RedissonClient original = (RedissonClient) ReflectionTestUtils
+                .getField(RedisUtils.class, "client");
+            RedissonClient shuttingDownClient = mock(RedissonClient.class);
+            when(shuttingDownClient.isShuttingDown()).thenReturn(true);
+            RedissonClient replacement = mock(RedissonClient.class);
+            ReflectionTestUtils.setField(RedisUtils.class, "client", shuttingDownClient);
+            try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class)) {
+                springUtil.when(() -> SpringUtil.getBean(RedissonClient.class))
+                    .thenReturn(replacement);
+                assertThat(RedisUtils.getClient()).isSameAs(replacement);
+                assertThat(ReflectionTestUtils.getField(RedisUtils.class, "client"))
+                    .isSameAs(replacement);
+                springUtil.verify(() -> SpringUtil.getBean(RedissonClient.class));
+            } finally {
+                ReflectionTestUtils.setField(RedisUtils.class, "client", original);
+            }
+        }
+
+        @Test
+        @DisplayName("容器缺失 RedissonClient 时抛出清晰异常")
+        void shouldThrowClearExceptionWhenBeanMissing() {
+            RedissonClient original = (RedissonClient) ReflectionTestUtils
+                .getField(RedisUtils.class, "client");
+            ReflectionTestUtils.setField(RedisUtils.class, "client", null);
+            try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class)) {
+                springUtil.when(() -> SpringUtil.getBean(RedissonClient.class))
+                    .thenReturn((RedissonClient) null);
+                assertThatThrownBy(RedisUtils::getClient).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RedissonClient");
+            } finally {
+                ReflectionTestUtils.setField(RedisUtils.class, "client", original);
+            }
+        }
+
+        @Test
+        @DisplayName("容器无 RedissonClient 定义时转换为清晰异常")
+        void shouldTranslateNoSuchBeanDefinitionToIllegalState() {
+            RedissonClient original = (RedissonClient) ReflectionTestUtils
+                .getField(RedisUtils.class, "client");
+            ReflectionTestUtils.setField(RedisUtils.class, "client", null);
+            try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class)) {
+                springUtil.when(() -> SpringUtil.getBean(RedissonClient.class))
+                    .thenThrow(new NoSuchBeanDefinitionException(RedissonClient.class));
+                assertThatThrownBy(RedisUtils::getClient).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RedissonClient");
+            } finally {
+                ReflectionTestUtils.setField(RedisUtils.class, "client", original);
+            }
         }
     }
 
