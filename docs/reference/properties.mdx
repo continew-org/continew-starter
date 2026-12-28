@@ -355,7 +355,7 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `continew-starter.log.enabled` | `boolean` | `true` | 是否启用 |
 | `continew-starter.log.includes` | `Set<Include>` | `REQUEST_HEADERS`, `RESPONSE_HEADERS`, `REQUEST_PARAM`, `RESPONSE_PARAM` | 包含信息 |
 | `continew-starter.log.exclude-patterns` | `List<String>` | `[]` | 放行路由 |
-| `continew-starter.log.max-request-body-cache-bytes` | `int` | `10485760` | 请求体最大缓存字节数；超出后不缓存正文、直接透传，`0` 表示禁用缓存 |
+| `continew-starter.log.max-request-body-cache-bytes` | `int` | `10485760` | 请求体最大缓存字节数；超出后不缓存正文、直接透传（未知 Content-Length 的表单请求不缓存正文以保留容器参数解析），`0` 表示禁用缓存 |
 | `continew-starter.log.max-response-body-cache-bytes` | `int` | `1048576` | 响应体最大缓存字节数；超出后不缓存正文，`0` 表示禁用缓存 |
 | `continew-starter.log.access-log.enabled` | `boolean` | `false` | 是否打印访问日志（不记录请求日志也可单独开启） |
 | `continew-starter.log.access-log.print-request-param` | `boolean` | `false` | 是否打印请求参数（body/query/form） |

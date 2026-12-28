@@ -37,7 +37,7 @@ public Resp<Void> add(@Valid @RequestBody UserReq req) {
 | `enabled` | `boolean` | `true` | 是否启用日志模块 |
 | `includes` | `Set<Include>` | `REQUEST_HEADERS`、`REQUEST_PARAM`、`RESPONSE_HEADERS`、`RESPONSE_PARAM` | 全局包含信息 |
 | `exclude-patterns` | `List<String>` | 空 | 放行路由（Ant 风格路径） |
-| `max-request-body-cache-bytes` | `int` | `10485760` | 请求体最大缓存字节数；超出后不缓存正文、直接透传，`0` 表示禁用缓存 |
+| `max-request-body-cache-bytes` | `int` | `10485760` | 请求体最大缓存字节数；超出后不缓存正文、直接透传（未知 Content-Length 的表单请求不缓存正文以保留容器参数解析），`0` 表示禁用缓存 |
 | `max-response-body-cache-bytes` | `int` | `1048576` | 响应体最大缓存字节数；超出后不缓存正文，`0` 表示禁用缓存 |
 | `access-log.enabled` | `boolean` | `false` | 是否打印访问日志 |
 | `access-log.print-request-param` | `boolean` | `false` | 访问日志是否打印请求参数 |
@@ -47,6 +47,8 @@ public Resp<Void> add(@Valid @RequestBody UserReq req) {
 | `access-log.long-param-threshold` | `int` | `2000` | 超长参数检测阈值（字符） |
 | `access-log.long-param-max-length` | `int` | `50` | 截断后最大保留长度（字符） |
 | `access-log.long-param-suffix` | `String` | `...` | 截断后追加的后缀符号 |
+
+日志过滤器以 `PASSTHROUGH` 软模式包装请求：已知 Content-Length 的表单请求按原始正文有界缓存并保持 `getParameter*` 可用；未知 Content-Length 的表单请求跳过缓存且不读取原始流，由容器正常解析参数。若请求或响应已被上游包装为 `RepeatReadRequestWrapper` / `RepeatReadResponseWrapper`，过滤器复用上游实例及其缓存上限与策略，不重复包装。
 
 ### 包含信息（Include 枚举）
 

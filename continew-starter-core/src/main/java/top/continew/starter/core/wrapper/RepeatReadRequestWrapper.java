@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.SequenceInputStream;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -38,6 +39,10 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -50,8 +55,17 @@ import java.util.Map;
  * 或 {@code getReader()} 会抛出 {@link IllegalStateException}；未缓存时
  * {@code getContentAsString()} 返回 {@code null}。
  * </p>
+ * <p>
+ * 表单请求（{@code application/x-www-form-urlencoded}）需要同时保证正文可重复读取与参数可用：
+ * 无界与严格模式已知 Content-Length 请求按容器解析后的参数序列化缓存；严格模式未知长度请求与软模式
+ * 已知长度请求按原始正文有界缓存并由包装器自行解析参数（查询参数与正文参数合并，覆写
+ * {@code getParameter*}）；软模式未知 Content-Length 请求跳过缓存且不读取原始流，交由容器完成参数解析。
+ * 软模式已知 Content-Length 不超过上限但实际流超限时抛出 {@link RequestBodySizeExceededException}，
+ * 避免已消费原始流后参数静默丢失。
+ * </p>
  *
  * @author Jasmine
+ * @author Charles7c
  * @since 2.12.1
  */
 public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
@@ -116,6 +130,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     private boolean passthroughReaderObtained;
 
     /**
+     * 自行解析的表单参数（查询参数与已缓存正文参数合并），未接管容器参数解析时为 {@code null}
+     */
+    private final Map<String, String[]> formParameters;
+
+    /**
      * 已校验的字符集
      */
     private final Charset charset;
@@ -158,10 +177,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * 构造带缓存上限与溢出策略的包装器
      *
      * <p>{@link OverflowPolicy#REJECT} 为严格模式，超限抛出
-     * {@link RequestBodySizeExceededException}，表单请求按容器解析后的参数重新编码缓存；
+     * {@link RequestBodySizeExceededException}，已知 Content-Length 的表单请求按容器解析后的参数
+     * 重新编码缓存，未知长度的表单请求按原始正文有界缓存并自行解析参数；
      * {@link OverflowPolicy#PASSTHROUGH} 为软模式，已知 Content-Length 超限、未知长度读取超限、
-     * multipart、octet-stream 或上限为 0 时不缓存，完整透传原始请求体；表单请求同样按原始请求体
-     * 有界缓存，不解析参数。两种模式均跳过多文件上传请求；严格模式仍缓存 octet-stream 请求体。</p>
+     * multipart、octet-stream 或上限为 0 时不缓存，完整透传原始请求体；已知长度不超过上限的表单请求
+     * 按原始正文有界缓存并自行解析参数，未知 Content-Length 的表单请求跳过缓存且不读取原始流，
+     * 保留容器参数解析语义。两种模式均跳过多文件上传请求；严格模式仍缓存 octet-stream 请求体。</p>
      *
      * @param request       请求对象
      * @param maxCacheBytes 请求体缓存大小上限（字节），{@code 0} 表示不缓存
@@ -192,6 +213,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         this.cachedBody = cached.body();
         this.passthrough = cached.passthrough();
         this.passthroughInputStream = cached.overflowStream();
+        this.formParameters = cached.formBody() ? this.parseFormParameters(cached.body()) : null;
     }
 
     private CachedBody readBody(HttpServletRequest request, FastByteArrayOutputStream cache,
@@ -225,8 +247,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         if (!soft && contentLength > maxCacheBytes) {
             throw new RequestBodySizeExceededException(maxCacheBytes);
         }
-        if (!soft && ServletUtils.isForm(request)) {
-            return this.cacheStrictFormBody(cache, maxCacheBytes);
+        if (ServletUtils.isForm(request)) {
+            if (!soft && contentLength >= 0) {
+                return this.cacheStrictFormParameters(cache, maxCacheBytes);
+            }
+            return this.cacheRawFormBody(request, cache, maxCacheBytes);
         }
         if (soft) {
             return this.cacheSoftBody(request, cache, maxCacheBytes);
@@ -235,13 +260,32 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.cached(cache.toByteArray());
     }
 
-    private CachedBody cacheStrictFormBody(FastByteArrayOutputStream cache,
+    private CachedBody cacheStrictFormParameters(FastByteArrayOutputStream cache,
         long maxCacheBytes) throws IOException {
         if (!this.writeRequestParametersToCachedContent(cache, maxCacheBytes)) {
             cache.reset();
             throw new RequestBodySizeExceededException(maxCacheBytes);
         }
         return CachedBody.cached(cache.toByteArray());
+    }
+
+    /**
+     * 按原始正文有界读取表单请求体，超限立即抛出
+     * <p>
+     * 读取原始流后容器会跳过正文参数解析，因此完整缓存的正文改由包装器自行解析参数。
+     * </p>
+     *
+     * @param request       请求对象
+     * @param cache         缓存目标
+     * @param maxCacheBytes 缓存大小上限
+     * @return 原始正文已完整缓存的结果
+     * @throws IOException                      读取失败
+     * @throws RequestBodySizeExceededException 请求体超过上限
+     */
+    private CachedBody cacheRawFormBody(HttpServletRequest request,
+        FastByteArrayOutputStream cache, long maxCacheBytes) throws IOException {
+        this.copyBodyWithStrictLimit(request.getInputStream(), cache, maxCacheBytes);
+        return CachedBody.formCached(cache.toByteArray());
     }
 
     private CachedBody cacheSoftBody(HttpServletRequest request,
@@ -260,8 +304,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         if (policy != OverflowPolicy.PASSTHROUGH) {
             return false;
         }
-        return maxCacheBytes == 0 || contentLength > maxCacheBytes
-            || isOctetStream(request.getContentType());
+        if (maxCacheBytes == 0 || contentLength > maxCacheBytes
+            || isOctetStream(request.getContentType())) {
+            return true;
+        }
+        // 未知长度表单提前读取原始流会令容器跳过正文参数解析，跳过缓存以保留参数语义
+        return contentLength < 0 && ServletUtils.isForm(request);
     }
 
     /**
@@ -371,6 +419,96 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
     private boolean isPassthrough() {
         return this.passthrough || this.passthroughInputStream != null;
+    }
+
+    @Override
+    public Map<String, String[]> getParameterMap() {
+        return this.formParameters != null ? this.formParameters : super.getParameterMap();
+    }
+
+    @Override
+    public String getParameter(String name) {
+        if (this.formParameters == null) {
+            return super.getParameter(name);
+        }
+        String[] values = this.formParameters.get(name);
+        return values == null || values.length == 0 ? null : values[0];
+    }
+
+    @Override
+    public String[] getParameterValues(String name) {
+        if (this.formParameters == null) {
+            return super.getParameterValues(name);
+        }
+        String[] values = this.formParameters.get(name);
+        return values == null ? null : values.clone();
+    }
+
+    @Override
+    public Enumeration<String> getParameterNames() {
+        if (this.formParameters == null) {
+            return super.getParameterNames();
+        }
+        return Collections.enumeration(this.formParameters.keySet());
+    }
+
+    /**
+     * 合并容器解析的查询参数与自行解析的正文参数
+     *
+     * @param body 已完整缓存的表单原始正文
+     * @return 不可变参数 Map
+     */
+    private Map<String, String[]> parseFormParameters(byte[] body) {
+        Map<String, String[]> parameters = new LinkedHashMap<>();
+        Map<String, String[]> containerParameters = super.getParameterMap();
+        if (containerParameters != null) {
+            for (Map.Entry<String, String[]> entry : containerParameters.entrySet()) {
+                String name = entry.getKey();
+                String[] values = entry.getValue();
+                if (name != null && values != null) {
+                    parameters.put(name, values.clone());
+                }
+            }
+        }
+        this.appendFormBodyParameters(parameters, new String(body, this.charset));
+        return Collections.unmodifiableMap(parameters);
+    }
+
+    private void appendFormBodyParameters(Map<String, String[]> parameters, String formBody) {
+        int start = 0;
+        int length = formBody.length();
+        while (start < length) {
+            int separator = formBody.indexOf('&', start);
+            int end = separator < 0 ? length : separator;
+            if (end > start) {
+                this.appendFormParameter(parameters, formBody.substring(start, end));
+            }
+            start = end + 1;
+        }
+    }
+
+    private void appendFormParameter(Map<String, String[]> parameters, String segment) {
+        int separator = segment.indexOf('=');
+        String name = this.decodeFormComponent(separator < 0 ? segment
+            : segment.substring(0, separator));
+        String value = separator < 0 ? ""
+            : this.decodeFormComponent(segment.substring(separator + 1));
+        String[] existing = parameters.get(name);
+        if (existing == null) {
+            parameters.put(name, new String[] {value});
+            return;
+        }
+        String[] merged = Arrays.copyOf(existing, existing.length + 1);
+        merged[existing.length] = value;
+        parameters.put(name, merged);
+    }
+
+    private String decodeFormComponent(String value) {
+        try {
+            return URLDecoder.decode(value, this.charset);
+        } catch (IllegalArgumentException ignored) {
+            return value;
+        }
     }
 
     /**
@@ -585,9 +723,14 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             for (int i = 0; i < charCount; i++) {
                 this.charBuffer.put(value.charAt(index + i));
             }
+            this.encoder.reset();
             this.charBuffer.flip();
             this.byteBuffer.clear();
             this.encoder.encode(this.charBuffer, this.byteBuffer, false);
+            if (this.charBuffer.hasRemaining()) {
+                // 孤立代理项按替换字符编码，与 URLEncoder 输出长度一致
+                this.encoder.encode(this.charBuffer, this.byteBuffer, true);
+            }
             this.length += this.byteBuffer.position() * 3L;
         }
     }
@@ -679,20 +822,25 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param body           完整缓存的请求体字节
      * @param passthrough    是否跳过缓存并直接透传底层请求流
      * @param overflowStream 未知长度超限时的无损透传流
+     * @param formBody       是否为需由包装器自行解析参数的表单原始正文
      */
     private record CachedBody(byte[] body, boolean passthrough,
-        ServletInputStream overflowStream) {
+        ServletInputStream overflowStream, boolean formBody) {
 
         static CachedBody cached(byte[] body) {
-            return new CachedBody(body, false, null);
+            return new CachedBody(body, false, null, false);
+        }
+
+        static CachedBody formCached(byte[] body) {
+            return new CachedBody(body, false, null, true);
         }
 
         static CachedBody skipped() {
-            return new CachedBody(null, true, null);
+            return new CachedBody(null, true, null, false);
         }
 
         static CachedBody overflow(ServletInputStream overflowStream) {
-            return new CachedBody(null, false, overflowStream);
+            return new CachedBody(null, false, overflowStream, false);
         }
     }
 

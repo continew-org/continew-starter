@@ -31,7 +31,10 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -127,6 +130,11 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
     private boolean outputStreamObtained;
 
     private boolean writerObtained;
+
+    /**
+     * 输出流代际：reset/resetBuffer 后旧输出流写入被忽略
+     */
+    private int streamGeneration;
 
     /**
      * 构造无界缓存的响应包装器
@@ -255,6 +263,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
     public void resetBuffer() {
         boolean delegatedToRawWriter = this.delegatedWriter != null;
         super.resetBuffer();
+        this.streamGeneration++;
         this.cachedOutputStream = null;
         this.cacheDropped = delegatedToRawWriter;
         this.cachedWriter = null;
@@ -265,6 +274,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
     @Override
     public void reset() {
         super.reset();
+        this.streamGeneration++;
         this.cachedOutputStream = null;
         this.cacheDropped = false;
         this.cachedWriter = null;
@@ -392,14 +402,14 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             this.updateContentTypeFlags(value);
             return;
         }
-        String effective = this.getContentType();
-        this.updateContentTypeFlags(effective != null ? effective : value);
-        String appendedMediaType = extractMediaType(value);
-        if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(appendedMediaType)) {
-            this.isStreamingResponse = true;
-            this.dropCache();
-        } else if (isBinaryMediaType(appendedMediaType)) {
-            this.binaryContentType = true;
+        for (String mediaType : extractMediaTypes(value)) {
+            if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(mediaType)) {
+                this.isStreamingResponse = true;
+            } else if (isBinaryMediaType(mediaType)) {
+                this.binaryContentType = true;
+            }
+        }
+        if (this.isStreamingResponse || this.binaryContentType) {
             this.dropCache();
         }
     }
@@ -420,10 +430,18 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
     }
 
     private void updateContentTypeFlags(String contentType) {
-        String mediaType = extractMediaType(contentType);
-        this.isStreamingResponse = MediaType.TEXT_EVENT_STREAM_VALUE.equals(mediaType);
-        this.binaryContentType = isBinaryMediaType(mediaType);
-        if (this.isStreamingResponse || this.binaryContentType) {
+        boolean streaming = false;
+        boolean binary = false;
+        for (String mediaType : extractMediaTypes(contentType)) {
+            if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(mediaType)) {
+                streaming = true;
+            } else if (isBinaryMediaType(mediaType)) {
+                binary = true;
+            }
+        }
+        this.isStreamingResponse = streaming;
+        this.binaryContentType = binary;
+        if (streaming || binary) {
             this.dropCache();
         }
     }
@@ -445,10 +463,21 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
     }
 
-    private static String extractMediaType(String contentType) {
-        if (contentType == null) {
-            return null;
+    private static List<String> extractMediaTypes(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return Collections.emptyList();
         }
+        List<String> mediaTypes = new ArrayList<>();
+        for (String value : contentType.split(",")) {
+            String mediaType = extractMediaType(value);
+            if (!mediaType.isEmpty()) {
+                mediaTypes.add(mediaType);
+            }
+        }
+        return mediaTypes;
+    }
+
+    private static String extractMediaType(String contentType) {
         int semicolonIndex = contentType.indexOf(';');
         String raw = semicolonIndex >= 0 ? contentType.substring(0, semicolonIndex)
             : contentType;
@@ -515,8 +544,11 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         private final ServletOutputStream delegate;
 
+        private final int generation;
+
         TeeServletOutputStream(ServletOutputStream delegate) {
             this.delegate = delegate;
+            this.generation = streamGeneration;
         }
 
         @Override
@@ -531,6 +563,9 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         @Override
         public void write(int b) throws IOException {
+            if (this.isStale()) {
+                return;
+            }
             try {
                 this.delegate.write(b);
             } catch (IOException | RuntimeException ex) {
@@ -547,6 +582,9 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
+            if (this.isStale()) {
+                return;
+            }
             try {
                 this.delegate.write(b, off, len);
             } catch (IOException | RuntimeException ex) {
@@ -558,6 +596,9 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         @Override
         public void flush() throws IOException {
+            if (this.isStale()) {
+                return;
+            }
             try {
                 this.delegate.flush();
             } catch (IOException | RuntimeException ex) {
@@ -568,12 +609,19 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         @Override
         public void close() throws IOException {
+            if (this.isStale()) {
+                return;
+            }
             try {
                 this.delegate.close();
             } catch (IOException | RuntimeException ex) {
                 dropCache();
                 throw ex;
             }
+        }
+
+        private boolean isStale() {
+            return this.generation != streamGeneration;
         }
     }
 

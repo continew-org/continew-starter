@@ -31,9 +31,17 @@ import top.continew.starter.core.wrapper.RepeatReadResponseWrapper;
 import top.continew.starter.log.model.LogProperties;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 日志过滤器测试
@@ -140,5 +148,109 @@ class LogFilterTest {
         filter.doFilter(preWrappedRequest, preWrappedResponse, reuseChain);
 
         verify(reuseChain).doFilter(preWrappedRequest, preWrappedResponse);
+    }
+
+    /**
+     * 默认软模式包装已知长度表单请求后下游参数解析可用且正文可重读
+     */
+    @Test
+    @DisplayName("默认软模式包装已知长度表单请求后下游参数解析可用且正文可重读")
+    void shouldKeepFormParametersAvailableInSoftMode() throws Exception {
+        byte[] rawBody = "tag=a&tag=b&name=%E4%B8%AD%E6%96%87".getBytes(
+            StandardCharsets.UTF_8);
+        FormRequest request = new FormRequest(rawBody);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+        FilterChain chain = (req, resp) -> {
+            HttpServletRequest wrapped = (HttpServletRequest) req;
+            captured.set(wrapped);
+            assertThat(wrapped.getParameter("name")).isEqualTo("中文");
+            assertThat(wrapped.getParameterValues("tag")).containsExactly("a", "b");
+        };
+
+        new LogFilter(new LogProperties(), new MockEnvironment()).doFilter(request, response,
+            chain);
+
+        RepeatReadRequestWrapper wrapped = (RepeatReadRequestWrapper) captured.get();
+        assertThat(wrapped.isBodyCached()).isTrue();
+        assertThat(wrapped.getContentAsString()).isEqualTo("tag=a&tag=b&name=%E4%B8%AD%E6%96%87");
+        assertThat(wrapped.getInputStream().readAllBytes()).isEqualTo(rawBody);
+    }
+
+    /**
+     * 模拟真实容器语义的表单请求：读取原始流后仅返回查询参数
+     */
+    private static final class FormRequest extends MockHttpServletRequest {
+
+        private final byte[] rawBody;
+
+        private boolean usingInputStream;
+
+        FormRequest(byte[] rawBody) {
+            super("POST", "/api/form");
+            setContentType("application/x-www-form-urlencoded");
+            setCharacterEncoding("UTF-8");
+            setContent(rawBody);
+            this.rawBody = rawBody;
+        }
+
+        @Override
+        public int getContentLength() {
+            return this.rawBody.length;
+        }
+
+        @Override
+        public long getContentLengthLong() {
+            return this.rawBody.length;
+        }
+
+        @Override
+        public ServletInputStream getInputStream() {
+            this.usingInputStream = true;
+            return super.getInputStream();
+        }
+
+        @Override
+        public Map<String, String[]> getParameterMap() {
+            return this.usingInputStream ? Collections.emptyMap() : this.bodyParameters();
+        }
+
+        @Override
+        public String getParameter(String name) {
+            String[] values = this.getParameterValues(name);
+            return values == null || values.length == 0 ? null : values[0];
+        }
+
+        @Override
+        public String[] getParameterValues(String name) {
+            String[] values = this.getParameterMap().get(name);
+            return values == null ? null : values.clone();
+        }
+
+        @Override
+        public Enumeration<String> getParameterNames() {
+            return Collections.enumeration(this.getParameterMap().keySet());
+        }
+
+        private Map<String, String[]> bodyParameters() {
+            Map<String, String[]> parameters = new LinkedHashMap<>();
+            for (String segment : new String(this.rawBody, StandardCharsets.UTF_8).split("&")) {
+                if (segment.isEmpty()) {
+                    continue;
+                }
+                int separator = segment.indexOf('=');
+                String name = URLDecoder.decode(separator < 0 ? segment
+                    : segment.substring(0, separator), StandardCharsets.UTF_8);
+                String value = separator < 0 ? ""
+                    : URLDecoder.decode(segment.substring(separator + 1),
+                        StandardCharsets.UTF_8);
+                parameters.computeIfAbsent(name, key -> new String[0]);
+                String[] existing = parameters.get(name);
+                String[] merged = Arrays.copyOf(existing, existing.length + 1);
+                merged[existing.length] = value;
+                parameters.put(name, merged);
+            }
+            return parameters;
+        }
     }
 }

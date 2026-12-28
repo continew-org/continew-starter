@@ -217,6 +217,71 @@ class RepeatReadResponseWrapperTest {
     }
 
     @Test
+    @DisplayName("多值组合 Content-Type 按逗号拆分逐项判定，不丢失 SSE 与二进制标志")
+    void combinedContentTypeHeadersShouldKeepSkipFlags() throws Exception {
+        MockHttpServletResponse streamingResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper streamingWrapper =
+            new RepeatReadResponseWrapper(streamingResponse, 1024);
+        streamingWrapper.addHeader(HttpHeaders.CONTENT_TYPE, "text/event-stream");
+        streamingWrapper.addHeader(HttpHeaders.CONTENT_TYPE, "application/json");
+        assertThat(streamingWrapper.isStreamingResponse()).isTrue();
+        streamingWrapper.getOutputStream().write("data: ok\n\n".getBytes(StandardCharsets.UTF_8));
+        assertThat(streamingWrapper.getResponseContent()).isNull();
+
+        MockHttpServletResponse binaryResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper binaryWrapper =
+            new RepeatReadResponseWrapper(binaryResponse, 1024);
+        binaryWrapper.addHeader(HttpHeaders.CONTENT_TYPE, "application/json");
+        binaryWrapper.addHeader(HttpHeaders.CONTENT_TYPE, "image/png");
+        binaryWrapper.getOutputStream().write("png".getBytes(StandardCharsets.UTF_8));
+        assertThat(binaryWrapper.getResponseContent()).isNull();
+
+        MockHttpServletResponse combinedResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper combinedWrapper =
+            new RepeatReadResponseWrapper(combinedResponse, 1024);
+        combinedWrapper.setHeader(HttpHeaders.CONTENT_TYPE,
+            "application/json, text/event-stream; charset=UTF-8");
+        assertThat(combinedWrapper.isStreamingResponse()).isTrue();
+        combinedWrapper.getOutputStream().write("data: ok\n\n".getBytes(StandardCharsets.UTF_8));
+        assertThat(combinedWrapper.getResponseContent()).isNull();
+    }
+
+    @Test
+    @DisplayName("reset 与 resetBuffer 后旧输出流与 Writer 的写入被忽略")
+    void staleStreamsShouldNotWriteAfterReset() throws Exception {
+        MockHttpServletResponse resetResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper resetWrapper = new RepeatReadResponseWrapper(resetResponse, 1024);
+        resetWrapper.setContentType("application/json");
+        ServletOutputStream staleStream = resetWrapper.getOutputStream();
+        staleStream.write("old".getBytes(StandardCharsets.UTF_8));
+        resetWrapper.reset();
+        staleStream.write("stale".getBytes(StandardCharsets.UTF_8));
+        staleStream.write('x');
+        resetWrapper.setContentType("application/json");
+        resetWrapper.getOutputStream().write("new".getBytes(StandardCharsets.UTF_8));
+        assertThat(resetResponse.getContentAsByteArray())
+            .isEqualTo("new".getBytes(StandardCharsets.UTF_8));
+        assertThat(resetWrapper.getResponseContent()).isEqualTo("new");
+
+        MockHttpServletResponse resetBufferResponse = new MockHttpServletResponse();
+        resetBufferResponse.setBufferSize(Integer.MAX_VALUE);
+        RepeatReadResponseWrapper resetBufferWrapper =
+            new RepeatReadResponseWrapper(resetBufferResponse, 1024);
+        resetBufferWrapper.setContentType("application/json");
+        PrintWriter staleWriter = resetBufferWrapper.getWriter();
+        staleWriter.print("old");
+        resetBufferWrapper.resetBuffer();
+        staleWriter.print("stale");
+        staleWriter.flush();
+        resetBufferResponse.setBufferSize(Integer.MAX_VALUE);
+        resetBufferWrapper.getWriter().print("new");
+        resetBufferWrapper.flushBuffer();
+        assertThat(resetBufferResponse.getContentAsByteArray())
+            .isEqualTo("new".getBytes(StandardCharsets.UTF_8));
+        assertThat(resetBufferWrapper.getResponseContent()).isEqualTo("new");
+    }
+
+    @Test
     @DisplayName("跳过缓存后切回 JSON 不返回伪空响应内容")
     void switchedBackToJsonAfterSkipShouldNotReturnEmptyString() throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();

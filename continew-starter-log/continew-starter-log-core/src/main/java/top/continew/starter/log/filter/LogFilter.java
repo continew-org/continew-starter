@@ -64,7 +64,7 @@ public class LogFilter extends OncePerRequestFilter {
             return;
         }
 
-        // 包装可重复读取请求及响应
+        // 复用上游已包装实例，保留其缓存上限与策略，不重复包装
         RepeatReadRequestWrapper wrappedRequest =
             request instanceof RepeatReadRequestWrapper wrapped
                 ? wrapped
