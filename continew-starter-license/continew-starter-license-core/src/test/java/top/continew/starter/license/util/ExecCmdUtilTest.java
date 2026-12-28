@@ -579,7 +579,7 @@ class ExecCmdUtilTest {
         return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     }
 
-    private static void awaitProcessGone(long pid) throws Exception {
+    private static void awaitProcessGone(long pid) {
         ProcessHandle.of(pid).ifPresent(handle -> {
             try {
                 handle.onExit().get(5L, TimeUnit.SECONDS);

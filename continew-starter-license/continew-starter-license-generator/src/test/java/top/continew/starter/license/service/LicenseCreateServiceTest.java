@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 
@@ -41,6 +42,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Date;
@@ -439,6 +441,23 @@ class LicenseCreateServiceTest {
             mocked.when(() -> Files.getPosixFilePermissions(any(Path.class),
                 any(LinkOption[].class))).thenThrow(new IOException("模拟权限读取失败"));
             assertThatThrownBy(() -> service.generateLicense(parentParam))
+                .isInstanceOf(LicenseException.class)
+                .hasMessage("无法校验证书保存路径上级目录权限")
+                .hasCauseInstanceOf(IOException.class);
+        }
+        assertThat(missingRoot).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("读取上级目录属性发生 I/O 失败时 fail-closed 拒绝")
+    void shouldFailClosedWhenParentAttributesReadFails(@TempDir Path tempDir) throws Exception {
+        Path missingRoot = tempDir.resolve("missing-parent").resolve("licenses");
+        LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", missingRoot);
+        try (MockedStatic<Files> mocked = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            mocked.when(() -> Files.readAttributes(any(Path.class), eq(BasicFileAttributes.class),
+                any(LinkOption[].class))).thenThrow(new IOException("模拟目录属性读取失败"));
+            assertThatThrownBy(
+                () -> LicenseCreateService.getInstance().generateLicense(param))
                 .isInstanceOf(LicenseException.class)
                 .hasMessage("无法校验证书保存路径上级目录权限")
                 .hasCauseInstanceOf(IOException.class);

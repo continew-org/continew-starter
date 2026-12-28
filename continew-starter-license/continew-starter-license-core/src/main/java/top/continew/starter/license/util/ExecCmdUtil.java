@@ -621,8 +621,12 @@ public class ExecCmdUtil {
         return separatorIndex;
     }
 
+    private static boolean hasScheme(String token) {
+        return token.contains("://") && !token.startsWith("://");
+    }
+
     private static String sanitizeToken(String token) {
-        if (token.indexOf("://") > 0) {
+        if (hasScheme(token)) {
             return sanitizeUrl(token);
         }
         int equalsIndex = token.indexOf('=');
@@ -861,7 +865,7 @@ public class ExecCmdUtil {
     }
 
     private static void addExtractedSecrets(String token, Set<String> values) {
-        if (token.indexOf("://") > 0) {
+        if (hasScheme(token)) {
             collectUrlSecrets(token, values);
             return;
         }

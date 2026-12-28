@@ -49,6 +49,7 @@ import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
@@ -318,10 +319,11 @@ public class LicenseCreateService {
         try {
             permissions = Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS);
         } catch (UnsupportedOperationException e) {
-            // 非 POSIX 文件系统（如 Windows）不校验目录所有者与权限；I/O 读取失败按失败关闭拒绝
+            // 非 POSIX 文件系统（如 Windows）不校验目录所有者与权限
             LOGGER.debug("当前文件系统不支持 POSIX 权限，跳过所有者与权限校验: {}", directory, e);
             return;
         } catch (IOException e) {
+            // I/O 读取失败按失败关闭拒绝
             LOGGER.debug("读取目录 POSIX 权限失败: {}", directory, e);
             throw new LicenseException("无法校验证书保存路径权限", e);
         }
@@ -354,7 +356,18 @@ public class LicenseCreateService {
     private void verifyParentDirectories(Path parent) {
         Path current = parent;
         while (current != null) {
-            if (Files.isDirectory(current)) {
+            BasicFileAttributes attributes;
+            try {
+                attributes = Files.readAttributes(current, BasicFileAttributes.class);
+            } catch (NoSuchFileException e) {
+                LOGGER.debug("上级目录不存在，继续向上校验: {}", current, e);
+                current = current.getParent();
+                continue;
+            } catch (IOException e) {
+                LOGGER.debug("读取上级目录属性失败: {}", current, e);
+                throw new LicenseException("无法校验证书保存路径上级目录权限", e);
+            }
+            if (attributes.isDirectory()) {
                 verifyParentDirectoryPermissions(current);
             }
             current = current.getParent();
