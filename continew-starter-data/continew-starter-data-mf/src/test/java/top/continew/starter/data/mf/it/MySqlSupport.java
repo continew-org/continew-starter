@@ -54,9 +54,9 @@ import java.util.Map;
  * MyBatis Flex 集成测试基座：整个 Failsafe JVM 共享一个真实 MySQL 容器与数据源。
  *
  * <p>Flex 的全局配置、方言注册表与逻辑删除处理器均为 JVM 级静态状态，容器与数据源必须
- * 跨测试类共享，容器由 JVM 退出时的 Ryuk 守护进程统一回收。模块自动配置要求容器提供
- * {@link DataPermissionFilter}（必选扩展点）与 {@link DataPermissionAspect}（AOP 触发
- * {@code @DataPermission} 注解），基座以共享实例提供，测试用例经静态方法切换权限态。</p>
+ * 跨测试类共享，容器由 JVM 退出时的 Ryuk 守护进程统一回收。模块自动配置在数据权限未显式
+ * 配置时以容器提供的 {@link DataPermissionFilter} 为兼容装配前提，基座以共享实例提供并
+ * 声明自定义 {@link DataPermissionAspect} 覆盖默认切面，测试用例经静态方法切换权限态。</p>
  *
  * @author Charles7c
  * @since 3.1.0

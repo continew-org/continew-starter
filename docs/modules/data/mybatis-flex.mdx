@@ -23,9 +23,9 @@ description: continew-starter-data-mf：基于 MyBatis Flex 的数据访问增�
 | 配置项 | 说明 | 默认值 |
 |:-------|:-----|:-------|
 | `mybatis-flex.extension.enabled` | 是否启用本模块扩展（自动配置生效条件，无缺省匹配，**必须显式配置为 `true`**） | `false` |
-| `mybatis-flex.extension.data-permission.enabled` | 是否启用数据权限插件 | `false` |
+| `mybatis-flex.extension.data-permission.enabled` | 是否启用数据权限插件（显式启用后必须提供 `DataPermissionFilter` Bean；显式关闭时不装配切面与方言） | `false` |
 | `mybatis-flex.extension.pagination.enabled` | 是否启用分页插件 | `true` |
-| `mybatis-flex.extension.pagination.db-type` | 数据库类型（`com.mybatisflex.core.dialect.DbType`，如 `MYSQL`） | 未设置 |
+| `mybatis-flex.extension.pagination.db-type` | 数据库类型（`com.mybatisflex.core.dialect.DbType`，数据权限方言支持 `MYSQL` / `POSTGRE_SQL`） | 未设置 |
 | `mybatis-flex.extension.pagination.overflow` | 分页溢出处理 | `false` |
 | `mybatis-flex.extension.pagination.max-limit` | 单页分页条数限制，`-1` 表示无限制 | `-1` |
 
@@ -158,15 +158,12 @@ public class DataPermissionFilterImpl implements DataPermissionFilter {
 ```
 
 <Callout type="warn">
-- 开启数据权限（`data-permission.enabled: true`）后，**必须**提供 `DataPermissionFilter` 实现 Bean：自动配置类通过 `@Resource` 注入它并向 `DialectFactory` 注册方言（当前仅注册了 `DbType.MYSQL`），缺失该 Bean 会导致启动失败（`MybatisFlexAutoConfiguration.java:54-63`）。
-- 源码中 `DataPermissionAspect`（负责将方法上的 `@DataPermission` 注解信息传递给方言）未注册为 Spring Bean，需要在使用方项目中自行声明，例如：
-
-```java
-@Bean
-public DataPermissionAspect dataPermissionAspect() {
-    return new DataPermissionAspect();
-}
-```
+- 数据权限的切面 `DataPermissionAspect` 与方言 `DataPermissionDialect` 由自动配置装配：
+  - 显式配置 `mybatis-flex.extension.data-permission.enabled=true` 时，**必须**提供 `DataPermissionFilter` 实现 Bean，缺失会导致启动失败；同时自动注册 `DataPermissionAspect`，无需在业务项目中自行声明，如需自定义声明同类型 Bean 即可覆盖默认实现。
+  - 显式配置 `mybatis-flex.extension.data-permission.enabled=false` 时，即使容器中存在 `DataPermissionFilter` 也不注册切面与方言。
+  - 未配置 `data-permission` 配置段时，若容器中存在 `DataPermissionFilter` 则保持兼容自动注册切面与方言；不存在则不注册且不影响启动。
+- 方言按 `mybatis-flex.extension.pagination.db-type` 选择数据库类型（未设置时默认 `MYSQL`），当前仅支持 `MYSQL` 与 `POSTGRE_SQL`，配置其他数据库类型会在启动时失败。
+- 多角色条件按数据权限范围取并集（`OR` 组合），任一角色为 `ALL` 时不做改写；`SELF`、`DEPT`、`CUSTOM` 等条件值均参数化绑定，`DEPT_AND_CHILD` 在 MySQL 使用 `find_in_set(?, ancestors)`、在 PostgreSQL 使用 `position(concat(',', ?, ',') in concat(',', ancestors, ',')) > 0`。当前用户、角色或范围所需身份字段（`userId` / `deptId` / `roleId`）缺失时直接抛出异常，不会生成无过滤条件的查询。
 </Callout>
 
 <Callout type="info">

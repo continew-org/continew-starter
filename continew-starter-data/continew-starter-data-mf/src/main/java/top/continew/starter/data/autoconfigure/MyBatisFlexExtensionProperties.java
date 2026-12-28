@@ -18,14 +18,15 @@ package top.continew.starter.data.autoconfigure;
 
 import com.mybatisflex.core.dialect.DbType;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import top.continew.starter.core.constant.PropertiesConstants;
 
 /**
- * MyBatis Plus 扩展配置属性
+ * MyBatis Flex 扩展配置属性
  *
  * @author Charles7c
  * @since 1.0.0
  */
-@ConfigurationProperties("mybatis-flex.extension")
+@ConfigurationProperties(PropertiesConstants.MYBATIS_FLEX_EXTENSION)
 public class MyBatisFlexExtensionProperties {
 
     /**

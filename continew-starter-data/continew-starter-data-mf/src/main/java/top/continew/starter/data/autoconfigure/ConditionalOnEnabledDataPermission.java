@@ -34,7 +34,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Documented
-@ConditionalOnProperty(prefix = "mybatis-flex.extension.data-permission",
+@ConditionalOnProperty(prefix = PropertiesConstants.MYBATIS_FLEX_EXTENSION_DATA_PERMISSION,
     name = PropertiesConstants.ENABLED, havingValue = "true")
 public @interface ConditionalOnEnabledDataPermission {
 }
