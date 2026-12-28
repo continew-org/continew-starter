@@ -321,8 +321,7 @@ class SpringCacheAutoConfigurationContractTest {
             KeyGenerator generator = context.getBean(KeyGenerator.class);
             String key = generator.generate(new DemoService(), findById, "1").toString();
             assertThat(key).matches("FIND_BY_ID:[0-9a-f]{64}");
-            assertThat(generator.generate(new DemoService(), findById, "1").toString())
-                .isEqualTo(key);
+            assertThat(generator.generate(new DemoService(), findById, "1")).hasToString(key);
             assertThat(generator.generate(new DemoService(), findById, "2").toString())
                 .isNotEqualTo(key);
         });
@@ -412,8 +411,7 @@ class SpringCacheAutoConfigurationContractTest {
             String expected = "QUERY_MANY:" + DigestUtil.sha256Hex(json.toString());
             String key = generator.generate(new DemoService(), queryMany, params).toString();
             assertThat(key).isEqualTo(expected);
-            assertThat(generator.generate(new DemoService(), queryMany, params).toString())
-                .isEqualTo(key);
+            assertThat(generator.generate(new DemoService(), queryMany, params)).hasToString(key);
         });
     }
 

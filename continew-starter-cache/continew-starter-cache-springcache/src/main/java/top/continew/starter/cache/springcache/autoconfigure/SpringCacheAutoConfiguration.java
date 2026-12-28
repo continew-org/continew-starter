@@ -108,9 +108,9 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
             redisCacheConfiguration =
                 redisCacheConfiguration.entryTtl(Objects.requireNonNull(timeToLive));
         }
-        if (redisCacheProperties.getKeyPrefix() != null) {
-            redisCacheConfiguration =
-                redisCacheConfiguration.prefixCacheNameWith(redisCacheProperties.getKeyPrefix());
+        String keyPrefix = redisCacheProperties.getKeyPrefix();
+        if (keyPrefix != null) {
+            redisCacheConfiguration = redisCacheConfiguration.prefixCacheNameWith(keyPrefix);
         }
         if (!redisCacheProperties.isCacheNullValues()) {
             redisCacheConfiguration = redisCacheConfiguration.disableCachingNullValues();
@@ -137,7 +137,7 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
             String methodKey = CharSequenceUtil.toUnderlineCase(method.getName())
                 .toUpperCase(Locale.ROOT);
             int paramCount = params == null ? 0 : params.length;
-            Map<String, Object> paramsByIndex = new LinkedHashMap<>(paramCount);
+            Map<String, Object> paramsByIndex = LinkedHashMap.newLinkedHashMap(paramCount);
             for (int i = 0; i < paramCount; i++) {
                 paramsByIndex.put(String.valueOf(i), params[i]);
             }
