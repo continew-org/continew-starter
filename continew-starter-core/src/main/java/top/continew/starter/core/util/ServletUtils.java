@@ -215,10 +215,13 @@ public class ServletUtils extends JakartaServletUtil {
      * 检查请求是否为 {@code multipart/form-data} 格式（常用于文件上传）
      *
      * @param request 请求对象
-     * @return true: 是; false: 否
+     * @return true: 是; false: 否（请求对象为 {@code null} 时返回 false）
      * @since 2.15.1
      */
     public static boolean isMultipart(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
         return StrUtil.startWithIgnoreCase(request.getContentType(), "multipart/");
     }
 
@@ -226,11 +229,14 @@ public class ServletUtils extends JakartaServletUtil {
      * 检查 HTTP 请求是否为 {@code application/x-www-form-urlencoded} 格式（标准表单提交）
      *
      * @param request 请求对象
-     * @return true: 是; false: 否
+     * @return true: 是; false: 否（请求对象为 {@code null} 时返回 false）
      * @see MediaType#APPLICATION_FORM_URLENCODED_VALUE
      * @since 2.15.1
      */
     public static boolean isForm(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
         String contentType = request.getContentType();
         if (contentType == null) {
             return false;
@@ -245,11 +251,15 @@ public class ServletUtils extends JakartaServletUtil {
      * 检查 HTTP 响应是否为 {@code Server-Sent Events (SSE)} 流格式
      *
      * @param response 响应对象
-     * @return true: 是; false: 否
+     * @return true: 是; false: 否（响应对象为 {@code null} 时返回 false）
      * @see MediaType#TEXT_EVENT_STREAM_VALUE
      * @since 2.15.1
      */
     public static boolean isStream(HttpServletResponse response) {
-        return StrUtil.contains(response.getContentType(), MediaType.TEXT_EVENT_STREAM_VALUE);
+        if (response == null) {
+            return false;
+        }
+        return StrUtil.containsIgnoreCase(response.getContentType(),
+            MediaType.TEXT_EVENT_STREAM_VALUE);
     }
 }
