@@ -28,15 +28,28 @@ import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedReader;
+import java.lang.reflect.Method;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -575,9 +588,62 @@ class RepeatReadRequestWrapperCacheTest {
         assertThat(wrapper.getParameterValues("tag")).containsExactly("a", "b");
         assertThat(Collections.list(wrapper.getParameterNames()))
             .containsExactly("q", "tag");
+        Map<String, String[]> parameterMap = wrapper.getParameterMap();
+        parameterMap.get("tag")[0] = "mutated";
+        wrapper.getParameterValues("tag")[0] = "mutated";
+        assertThat(wrapper.getParameterValues("tag")).containsExactly("a", "b");
         assertThat(wrapper.getParameterMap().get("tag")).containsExactly("a", "b");
+        assertThat(wrapper.getParameterMap()).isUnmodifiable();
         assertThat(wrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
         assertThat(request.parameterMapCalls()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("并发首次访问表单参数时只解析一次")
+    void concurrentFormParameterAccessShouldParseOnce() throws Exception {
+        byte[] rawBody = "tag=a&tag=b".getBytes(StandardCharsets.UTF_8);
+        Map<String, String[]> queryParameters = new LinkedHashMap<>();
+        queryParameters.put("q", new String[] {"1"});
+        FormContainerRequest request = new FormContainerRequest(rawBody, queryParameters,
+            rawBody.length);
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request,
+            rawBody.length + 16L, RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+
+        int threadCount = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<String[]>> futures = new ArrayList<>();
+            for (int i = 0; i < threadCount; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    String[] values = wrapper.getParameterValues("tag");
+                    assertThat(wrapper.getParameter("q")).isEqualTo("1");
+                    return values;
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<String[]> future : futures) {
+                assertThat(future.get(5, TimeUnit.SECONDS)).containsExactly("a", "b");
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(request.parameterMapCalls()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("无进展 overflow 的自定义编码器不会导致长度估算死循环")
+    void stallingEncoderOverflowShouldNotLoopForever() throws Exception {
+        Method encodedLength = RepeatReadRequestWrapper.class.getDeclaredMethod("encodedLength",
+            String.class, Charset.class, long.class);
+        encodedLength.setAccessible(true);
+        long length = assertTimeoutPreemptively(Duration.ofSeconds(2),
+            () -> (Long) encodedLength.invoke(null, "中文", new StallingCharset(), -1L));
+        assertThat(length).isZero();
     }
 
     @Test
@@ -1261,6 +1327,40 @@ class RepeatReadRequestWrapperCacheTest {
         @Override
         public void setReadListener(ReadListener readListener) {
             // 同步测试流不支持异步监听器
+        }
+    }
+
+    private static final class StallingCharset extends Charset {
+
+        StallingCharset() {
+            super("stalling-test-charset", new String[0]);
+        }
+
+        @Override
+        public boolean contains(Charset cs) {
+            return cs == this;
+        }
+
+        @Override
+        public CharsetDecoder newDecoder() {
+            return StandardCharsets.UTF_8.newDecoder();
+        }
+
+        @Override
+        public CharsetEncoder newEncoder() {
+            return new StallingCharsetEncoder(this);
+        }
+    }
+
+    private static final class StallingCharsetEncoder extends CharsetEncoder {
+
+        StallingCharsetEncoder(Charset cs) {
+            super(cs, 1.0f, 3.0f);
+        }
+
+        @Override
+        protected CoderResult encodeLoop(CharBuffer in, ByteBuffer out) {
+            return CoderResult.OVERFLOW;
         }
     }
 }

@@ -50,6 +50,7 @@ import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 可重复读取请求体的包装器
@@ -172,7 +173,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 已解析的表单参数（延迟解析并缓存）
      */
-    private volatile Map<String, String[]> formParameters;
+    private final AtomicReference<Map<String, String[]>> formParameters = new AtomicReference<>();
 
     /**
      * 已校验的字符集
@@ -488,8 +489,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
     @Override
     public Map<String, String[]> getParameterMap() {
-        return this.selfParseFormBody ? this.parseFormParametersOnce()
-            : super.getParameterMap();
+        if (!this.selfParseFormBody) {
+            return super.getParameterMap();
+        }
+        Map<String, String[]> parameters = this.parseFormParametersOnce();
+        Map<String, String[]> copy = new LinkedHashMap<>(parameters.size());
+        for (Map.Entry<String, String[]> entry : parameters.entrySet()) {
+            copy.put(entry.getKey(), entry.getValue().clone());
+        }
+        return Collections.unmodifiableMap(copy);
     }
 
     @Override
@@ -524,16 +532,16 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * <p>构造期已消费原始请求流，容器据此跳过正文参数解析，此处调用 {@code super.getParameterMap()}
      * 仅获取容器解析的查询参数。</p>
      *
-     * @return 不可变参数 Map
+     * @return 不可变参数 Map（数组不经外部暴露）
      */
     private Map<String, String[]> parseFormParametersOnce() {
-        Map<String, String[]> parameters = this.formParameters;
+        Map<String, String[]> parameters = this.formParameters.get();
         if (parameters == null) {
             synchronized (this) {
-                parameters = this.formParameters;
+                parameters = this.formParameters.get();
                 if (parameters == null) {
                     parameters = this.parseFormParameters();
-                    this.formParameters = parameters;
+                    this.formParameters.set(parameters);
                 }
             }
         }
@@ -786,23 +794,30 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             this.byteBuffer.clear();
             CharBuffer input = CharBuffer.wrap(value, start, end);
             boolean endOfInput = false;
-            while (true) {
+            boolean encoding = true;
+            while (encoding) {
+                int inputPosition = input.position();
                 CoderResult result = this.encoder.encode(input, this.byteBuffer, endOfInput);
+                boolean progressed = input.position() > inputPosition
+                    || this.byteBuffer.position() > 0;
                 this.collectBytes();
                 if (this.exceedsLimit()) {
                     return;
                 }
-                if (result.isOverflow()) {
-                    continue;
-                }
                 if (result.isUnderflow()) {
                     if (endOfInput) {
-                        break;
+                        encoding = false;
+                    } else {
+                        endOfInput = true;
                     }
-                    endOfInput = true;
-                    continue;
+                } else if (result.isOverflow()) {
+                    if (!progressed) {
+                        // 编码器无进展时终止估算，避免死循环
+                        return;
+                    }
+                } else {
+                    encoding = false;
                 }
-                break;
             }
             this.flush();
         }

@@ -39,7 +39,7 @@ public Resp<Void> add(@Valid @RequestBody UserReq req) {
 | `exclude-patterns` | `List<String>` | 空 | 放行路由（Ant 风格路径） |
 | `max-request-body-cache-bytes` | `int` | `10485760` | 请求体最大缓存字节数；超出后不缓存正文、直接透传（未知 Content-Length 的表单请求不缓存正文以保留容器参数解析），`0` 表示禁用缓存 |
 | `max-response-body-cache-bytes` | `int` | `1048576` | 响应体最大缓存字节数；超出后不缓存正文，`0` 表示禁用缓存 |
-| `max-form-parameter-count` | `int` | `1000` | 表单参数最大个数（查询参数与正文参数合计）；超出后忽略后续正文参数并记录一次告警，不截断容器已解析的查询参数 |
+| `max-form-parameter-count` | `int` | `1000` | 表单参数最大个数（查询参数与包装器自行解析的正文参数合计）；超出后忽略后续正文参数并记录一次告警，不截断容器已解析的查询参数；仅约束包装器自行解析正文参数的路径，缓存被跳过、请求仅 chunked 传输或上游容器已解析表单时，表单参数个数仍受容器自身 max-parameter-count 限制 |
 | `access-log.enabled` | `boolean` | `false` | 是否打印访问日志 |
 | `access-log.print-request-param` | `boolean` | `false` | 访问日志是否打印请求参数 |
 | `access-log.param-sensitive` | `boolean` | `false` | 是否过滤敏感参数；开启并配置敏感字段后，仅能解析为 JSON 对象或数组的参数会被记录，其余参数因无法按字段脱敏而跳过 |
