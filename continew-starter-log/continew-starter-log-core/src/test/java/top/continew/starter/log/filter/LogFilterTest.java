@@ -22,12 +22,18 @@ import static org.mockito.Mockito.verify;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import top.continew.starter.core.wrapper.RepeatReadRequestWrapper;
+import top.continew.starter.core.wrapper.RepeatReadResponseWrapper;
 import top.continew.starter.log.model.LogProperties;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 日志过滤器测试
@@ -89,5 +95,50 @@ class LogFilterTest {
         filter.doFilter(request, response, chain);
 
         verify(chain).doFilter(request, response);
+    }
+
+    /**
+     * 正常请求按配置的请求与响应缓存上限包装，并复用已包装的请求响应实例
+     */
+    @Test
+    @DisplayName("按配置上限包装请求响应并复用已包装实例")
+    void shouldWrapRequestAndResponseWithConfiguredLimits() throws Exception {
+        LogProperties properties = new LogProperties();
+        properties.setMaxRequestBodyCacheBytes(5);
+        properties.setMaxResponseBodyCacheBytes(5);
+        LogFilter filter = new LogFilter(properties, new MockEnvironment());
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/users");
+        request.setContentType("application/json");
+        byte[] payload = "123456".getBytes(StandardCharsets.UTF_8);
+        request.setContent(payload);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = mock(FilterChain.class);
+
+        filter.doFilter(request, response, chain);
+
+        ArgumentCaptor<HttpServletRequest> requestCaptor =
+            ArgumentCaptor.forClass(HttpServletRequest.class);
+        ArgumentCaptor<HttpServletResponse> responseCaptor =
+            ArgumentCaptor.forClass(HttpServletResponse.class);
+        verify(chain).doFilter(requestCaptor.capture(), responseCaptor.capture());
+        RepeatReadRequestWrapper wrappedRequest =
+            (RepeatReadRequestWrapper) requestCaptor.getValue();
+        RepeatReadResponseWrapper wrappedResponse =
+            (RepeatReadResponseWrapper) responseCaptor.getValue();
+        assertThat(wrappedRequest.isBodyCached()).isFalse();
+        assertThat(wrappedRequest.getInputStream().readAllBytes()).isEqualTo(payload);
+        wrappedResponse.getOutputStream().write("123456".getBytes(StandardCharsets.UTF_8));
+        assertThat(wrappedResponse.getResponseContent()).isNull();
+        assertThat(response.getContentAsByteArray())
+            .isEqualTo("123456".getBytes(StandardCharsets.UTF_8));
+
+        RepeatReadRequestWrapper preWrappedRequest = new RepeatReadRequestWrapper(request, 1024L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        RepeatReadResponseWrapper preWrappedResponse =
+            new RepeatReadResponseWrapper(response, 1024);
+        FilterChain reuseChain = mock(FilterChain.class);
+        filter.doFilter(preWrappedRequest, preWrappedResponse, reuseChain);
+
+        verify(reuseChain).doFilter(preWrappedRequest, preWrappedResponse);
     }
 }

@@ -20,6 +20,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
 import top.continew.starter.core.constant.PropertiesConstants;
 import top.continew.starter.core.util.SpringUtils;
+import top.continew.starter.core.wrapper.RepeatReadRequestWrapper;
+import top.continew.starter.core.wrapper.RepeatReadResponseWrapper;
 import top.continew.starter.log.enums.Include;
 
 import java.util.ArrayList;
@@ -56,6 +58,16 @@ public class LogProperties {
      */
     private List<String> excludePatterns = new ArrayList<>();
 
+    /**
+     * 请求体最大缓存字节数（0 表示不缓存请求体）
+     */
+    private int maxRequestBodyCacheBytes = RepeatReadRequestWrapper.DEFAULT_MAX_CACHE_BYTES;
+
+    /**
+     * 响应体最大缓存字节数（0 表示不缓存响应体）
+     */
+    private int maxResponseBodyCacheBytes = RepeatReadResponseWrapper.DEFAULT_MAX_CACHE_BYTES;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -78,6 +90,54 @@ public class LogProperties {
 
     public void setExcludePatterns(List<String> excludePatterns) {
         this.excludePatterns = excludePatterns;
+    }
+
+    /**
+     * 获取请求体最大缓存字节数
+     *
+     * @return 请求体最大缓存字节数
+     * @since 3.1.0
+     */
+    public int getMaxRequestBodyCacheBytes() {
+        return maxRequestBodyCacheBytes;
+    }
+
+    /**
+     * 设置请求体最大缓存字节数
+     *
+     * @param maxRequestBodyCacheBytes 请求体最大缓存字节数，不能为负
+     * @throws IllegalArgumentException 上限为负
+     * @since 3.1.0
+     */
+    public void setMaxRequestBodyCacheBytes(int maxRequestBodyCacheBytes) {
+        if (maxRequestBodyCacheBytes < 0) {
+            throw new IllegalArgumentException("maxRequestBodyCacheBytes must not be negative");
+        }
+        this.maxRequestBodyCacheBytes = maxRequestBodyCacheBytes;
+    }
+
+    /**
+     * 获取响应体最大缓存字节数
+     *
+     * @return 响应体最大缓存字节数
+     * @since 3.1.0
+     */
+    public int getMaxResponseBodyCacheBytes() {
+        return maxResponseBodyCacheBytes;
+    }
+
+    /**
+     * 设置响应体最大缓存字节数
+     *
+     * @param maxResponseBodyCacheBytes 响应体最大缓存字节数，不能为负
+     * @throws IllegalArgumentException 上限为负
+     * @since 3.1.0
+     */
+    public void setMaxResponseBodyCacheBytes(int maxResponseBodyCacheBytes) {
+        if (maxResponseBodyCacheBytes < 0) {
+            throw new IllegalArgumentException("maxResponseBodyCacheBytes must not be negative");
+        }
+        this.maxResponseBodyCacheBytes = maxResponseBodyCacheBytes;
     }
 
     public AccessLogProperties getAccessLog() {
