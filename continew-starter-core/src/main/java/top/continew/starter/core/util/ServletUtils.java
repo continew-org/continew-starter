@@ -215,39 +215,35 @@ public class ServletUtils extends JakartaServletUtil {
      * 检查请求是否为 {@code multipart/form-data} 格式（常用于文件上传）
      *
      * @param request 请求对象
-     * @return true: 是; false: 否（请求为空或不匹配时为 false）
+     * @return true: 是; false: 否
      * @since 2.15.1
      */
     public static boolean isMultipart(HttpServletRequest request) {
-        return request != null
-            && StrUtil.startWithIgnoreCase(request.getContentType(), "multipart/");
+        return StrUtil.startWithIgnoreCase(request.getContentType(), "multipart/");
     }
 
     /**
      * 检查 HTTP 请求是否为 {@code application/x-www-form-urlencoded} 格式（标准表单提交）
      *
      * @param request 请求对象
-     * @return true: 是; false: 否（请求为空或不匹配时为 false）
+     * @return true: 是; false: 否
      * @see MediaType#APPLICATION_FORM_URLENCODED_VALUE
      * @since 2.15.1
      */
     public static boolean isForm(HttpServletRequest request) {
-        return request != null
-            && StrUtil.containsIgnoreCase(request.getContentType(),
-                MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+        return StrUtil.contains(request.getContentType(),
+            MediaType.APPLICATION_FORM_URLENCODED_VALUE);
     }
 
     /**
      * 检查 HTTP 响应是否为 {@code Server-Sent Events (SSE)} 流格式
      *
      * @param response 响应对象
-     * @return true: 是; false: 否（响应为空或不匹配时为 false）
+     * @return true: 是; false: 否
      * @see MediaType#TEXT_EVENT_STREAM_VALUE
      * @since 2.15.1
      */
     public static boolean isStream(HttpServletResponse response) {
-        return response != null
-            && StrUtil.containsIgnoreCase(response.getContentType(),
-                MediaType.TEXT_EVENT_STREAM_VALUE);
+        return StrUtil.contains(response.getContentType(), MediaType.TEXT_EVENT_STREAM_VALUE);
     }
 }
