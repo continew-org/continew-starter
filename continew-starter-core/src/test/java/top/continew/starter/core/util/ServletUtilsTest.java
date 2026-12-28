@@ -28,6 +28,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -117,5 +119,54 @@ class ServletUtilsTest {
         assertThat(ServletUtils.getHeaderMap(response))
             .containsEntry("Content-Type", "application/json")
             .containsEntry("X-Trace", "trace-1");
+    }
+
+    @Test
+    @DisplayName("isMultipart 对空请求与混合大小写 multipart 内容类型安全判断")
+    void shouldDetectMultipartRequest() {
+        assertThat(ServletUtils.isMultipart(null)).isFalse();
+        assertThat(ServletUtils.isMultipart(new MockHttpServletRequest())).isFalse();
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setContentType("multipart/form-data; boundary=abc");
+        assertThat(ServletUtils.isMultipart(request)).isTrue();
+        request.setContentType("Multipart/Form-Data");
+        assertThat(ServletUtils.isMultipart(request)).isTrue();
+        request.setContentType("application/json");
+        assertThat(ServletUtils.isMultipart(request)).isFalse();
+    }
+
+    @Test
+    @DisplayName("isForm 对空请求、带参数与混合大小写表单内容类型安全判断")
+    void shouldDetectFormRequest() {
+        assertThat(ServletUtils.isForm(null)).isFalse();
+        assertThat(ServletUtils.isForm(new MockHttpServletRequest())).isFalse();
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setContentType(MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+        assertThat(ServletUtils.isForm(request)).isTrue();
+        request.setContentType("application/x-www-form-urlencoded; charset=UTF-8");
+        assertThat(ServletUtils.isForm(request)).isTrue();
+        request.setContentType("APPLICATION/X-WWW-FORM-URLENCODED");
+        assertThat(ServletUtils.isForm(request)).isTrue();
+        request.setContentType("application/json");
+        assertThat(ServletUtils.isForm(request)).isFalse();
+    }
+
+    @Test
+    @DisplayName("isStream 对空响应、带参数与混合大小写事件流内容类型安全判断")
+    void shouldDetectEventStreamResponse() {
+        assertThat(ServletUtils.isStream(null)).isFalse();
+        assertThat(ServletUtils.isStream(new MockHttpServletResponse())).isFalse();
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        assertThat(ServletUtils.isStream(response)).isTrue();
+        response.setContentType("text/event-stream;charset=UTF-8");
+        assertThat(ServletUtils.isStream(response)).isTrue();
+        response.setContentType("TEXT/EVENT-STREAM");
+        assertThat(ServletUtils.isStream(response)).isTrue();
+        response.setContentType("application/json");
+        assertThat(ServletUtils.isStream(response)).isFalse();
     }
 }

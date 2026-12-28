@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.context.ApplicationContext;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.accept.ContentNegotiationManager;
@@ -38,7 +39,10 @@ import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.resource.ResourceHttpRequestHandler;
+import org.springframework.web.util.ServletRequestPathUtils;
 import org.springframework.web.util.UrlPathHelper;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -262,6 +266,151 @@ class SpringUtilsTest {
             springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
             SpringUtils.deRegisterResourceHandler(Map.of("/absent", "/data/absent"));
             assertThat(mapping.getHandlerMap()).containsKey("/static/**");
+        }
+    }
+
+    private static GenericWebApplicationContext buildResourceHandlerContext(
+        HandlerMapping mapping) {
+        GenericWebApplicationContext context = new GenericWebApplicationContext();
+        context.setServletContext(new MockServletContext());
+        context.getBeanFactory().registerSingleton("resourceHandlerMapping", mapping);
+        context.getBeanFactory().registerSingleton("mvcContentNegotiationManager",
+            new ContentNegotiationManager());
+        context.getBeanFactory().registerSingleton("mvcUrlPathHelper", new UrlPathHelper());
+        context.refresh();
+        return context;
+    }
+
+    private static MockHttpServletRequest buildParsedRequest(String path) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+        ServletRequestPathUtils.parseAndCache(request);
+        return request;
+    }
+
+    @Test
+    @DisplayName("启用 PathPatternParser 时注册与注销同步清理 handlerMap、pathPatternHandlerMap 与路由匹配")
+    void shouldRegisterAndDeregisterPathPatternHandlers() throws Exception {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        mapping.setPatternParser(new PathPatternParser());
+        ResourceHttpRequestHandler keptHandler = mock(ResourceHttpRequestHandler.class);
+        mapping.registerHandler("/kept/**", keptHandler);
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = buildResourceHandlerContext(mapping)) {
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(Map.of("files///", "/data/files"));
+
+            assertThat(mapping.getHandlerMap()).containsKey("/files/**").containsKey("/kept/**");
+            assertThat(mapping.getPathPatternHandlerMap().keySet())
+                .extracting(PathPattern::getPatternString)
+                .contains("/files/**", "/kept/**");
+            assertThat(mapping.getHandler(buildParsedRequest("/files/demo.png"))).isNotNull();
+
+            SpringUtils.deRegisterResourceHandler(Map.of("/files/", "/data/files"));
+
+            assertThat(mapping.getHandlerMap()).doesNotContainKey("/files/**")
+                .containsKey("/kept/**");
+            assertThat(mapping.getPathPatternHandlerMap().keySet())
+                .extracting(PathPattern::getPatternString)
+                .doesNotContain("/files/**")
+                .contains("/kept/**");
+            assertThat(mapping.getHandler(buildParsedRequest("/files/demo.png"))).isNull();
+            assertThat(mapping.getHandler(buildParsedRequest("/kept/demo.png"))).isNotNull();
+        }
+    }
+
+    @Test
+    @DisplayName("重复注册同一路径替换为新处理器且不残留旧处理器")
+    void shouldReplaceHandlerOnDuplicateRegistration() throws Exception {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        mapping.setPatternParser(new PathPatternParser());
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = buildResourceHandlerContext(mapping)) {
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(Map.of("static", "/data/v1"));
+            Object firstHandler = mapping.getHandlerMap().get("/static/**");
+            assertThat(firstHandler).isInstanceOf(ResourceHttpRequestHandler.class);
+
+            SpringUtils.registerResourceHandler(Map.of("/static/", "/data/v2"));
+            Object secondHandler = mapping.getHandlerMap().get("/static/**");
+            assertThat(secondHandler).isInstanceOf(ResourceHttpRequestHandler.class)
+                .isNotSameAs(firstHandler);
+            assertThat(mapping.getPathPatternHandlerMap().keySet())
+                .extracting(PathPattern::getPatternString)
+                .containsExactly("/static/**");
+            assertThat(mapping.getPathPatternHandlerMap().values())
+                .containsExactly(secondHandler);
+            HandlerExecutionChain chain = mapping.getHandler(buildParsedRequest("/static/a.txt"));
+            assertThat(chain).isNotNull();
+            assertThat(chain.getHandler()).isSameAs(secondHandler);
+        }
+    }
+
+    @Test
+    @DisplayName("空映射与空白路径键值被忽略，不修改既有映射也不注册根通配")
+    void shouldIgnoreEmptyAndBlankResourceHandlerEntries() {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        mapping.setPatternParser(new PathPatternParser());
+        ResourceHttpRequestHandler keptHandler = mock(ResourceHttpRequestHandler.class);
+        mapping.registerHandler("/kept/**", keptHandler);
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = buildResourceHandlerContext(mapping)) {
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(null);
+            SpringUtils.registerResourceHandler(Map.of());
+            SpringUtils.registerResourceHandler(Map.of("  ", "/data/blank"));
+            SpringUtils.registerResourceHandler(Map.of("files", "  "));
+            SpringUtils.deRegisterResourceHandler(null);
+            SpringUtils.deRegisterResourceHandler(Map.of());
+            SpringUtils.deRegisterResourceHandler(Map.of(" ", "/data/blank"));
+
+            assertThat(mapping.getHandlerMap()).containsOnlyKeys("/kept/**");
+            assertThat(mapping.getPathPatternHandlerMap().keySet())
+                .extracting(PathPattern::getPatternString)
+                .containsExactly("/kept/**");
+        }
+    }
+
+    @Test
+    @DisplayName("路径规范化折叠重复斜杠并补齐首尾斜杠")
+    void shouldNormalizeSlashesWhenRegisteringAndDeregistering() {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        mapping.setPatternParser(new PathPatternParser());
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = buildResourceHandlerContext(mapping)) {
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(new HashMap<>(Map.of("files///", "/data/files",
+                "//nested//dir//", "/data/nested", "  spaced  ", "/data/spaced")));
+            assertThat(mapping.getHandlerMap())
+                .containsOnlyKeys("/files/**", "/nested/dir/**", "/spaced/**");
+
+            SpringUtils.deRegisterResourceHandler(new HashMap<>(Map.of("//files", "/data/files",
+                "nested//dir/", "/data/nested", "spaced///", "/data/spaced")));
+            assertThat(mapping.getHandlerMap()).isEmpty();
+            assertThat(mapping.getPathPatternHandlerMap()).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("仅斜杠根路径映射到根通配 /** 并可通过斜杠变体注销")
+    void shouldMapRootPathToRootWildcardAndDeregister() throws Exception {
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        mapping.setPatternParser(new PathPatternParser());
+        try (MockedStatic<SpringUtil> springUtil = mockStatic(SpringUtil.class);
+            GenericWebApplicationContext context = buildResourceHandlerContext(mapping)) {
+            springUtil.when(SpringUtil::getApplicationContext).thenReturn(context);
+
+            SpringUtils.registerResourceHandler(Map.of("/", "/data/root"));
+            assertThat(mapping.getHandlerMap()).containsOnlyKeys("/**").doesNotContainKey("/*");
+            assertThat(mapping.getHandler(buildParsedRequest("/demo.png"))).isNotNull();
+
+            SpringUtils.deRegisterResourceHandler(Map.of("///", "/data/root"));
+            assertThat(mapping.getHandlerMap()).isEmpty();
+            assertThat(mapping.getPathPatternHandlerMap()).isEmpty();
+            assertThat(mapping.getHandler(buildParsedRequest("/demo.png"))).isNull();
         }
     }
 }
