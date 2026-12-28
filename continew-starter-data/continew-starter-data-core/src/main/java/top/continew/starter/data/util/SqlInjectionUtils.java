@@ -69,16 +69,19 @@ public class SqlInjectionUtils {
     /**
      * char 关键字匹配正则：整词匹配，避免命中 varchar、character 等标识符
      */
-    private static final Pattern CHAR_SYNTAX_KEYWORD_PATTERN = Pattern.compile("\\bchar\\b");
+    private static final String CHAR_SYNTAX_KEYWORD = "\\bchar\\b";
+
+    private static final Pattern CHAR_SYNTAX_KEYWORD_PATTERN = Pattern
+        .compile(CHAR_SYNTAX_KEYWORD);
 
     /**
      * SQL 函数检查正则
      */
-    private static final String[] SQL_FUNCTION_PATTERN =
+    private static final String[] SQL_FUNCTION_REGEXES =
         {"chr\\s*\\(", "mid\\s*\\(", "\\bchar\\s*\\(", "sleep\\s*\\(", "user\\s*\\(",
             "show\\s+tables", "show\\s+databases"};
 
-    private static final Pattern[] SQL_FUNCTION_PATTERNS = Arrays.stream(SQL_FUNCTION_PATTERN)
+    private static final Pattern[] SQL_FUNCTION_PATTERNS = Arrays.stream(SQL_FUNCTION_REGEXES)
         .map(regex -> Pattern.compile(regex, Pattern.DOTALL))
         .toArray(Pattern[]::new);
 
@@ -125,9 +128,10 @@ public class SqlInjectionUtils {
             return true;
         }
         // 检查是否包含 SQL 注入敏感函数
-        for (Pattern pattern : SQL_FUNCTION_PATTERNS) {
-            if (pattern.matcher(value).find()) {
-                LOGGER.warn(MESSAGE_TEMPLATE, value, pattern.pattern());
+        for (int i = 0; i < SQL_FUNCTION_PATTERNS.length; i++) {
+            if (SQL_FUNCTION_PATTERNS[i].matcher(value).find()) {
+                String regex = SQL_FUNCTION_REGEXES[i];
+                LOGGER.warn(MESSAGE_TEMPLATE, value, regex);
                 return true;
             }
         }
@@ -153,7 +157,7 @@ public class SqlInjectionUtils {
 
     private static boolean checkCharKeyword(String value) {
         if (CHAR_SYNTAX_KEYWORD_PATTERN.matcher(value).find()) {
-            LOGGER.warn(MESSAGE_TEMPLATE, value, CHAR_SYNTAX_KEYWORD_PATTERN.pattern());
+            LOGGER.warn(MESSAGE_TEMPLATE, value, CHAR_SYNTAX_KEYWORD);
             return true;
         }
         return false;

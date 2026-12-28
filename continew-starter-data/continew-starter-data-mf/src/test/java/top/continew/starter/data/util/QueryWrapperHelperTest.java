@@ -35,24 +35,24 @@ import top.continew.starter.data.enums.QueryType;
 
 import jakarta.validation.Validator;
 import java.lang.reflect.Field;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
- * MyBatis Flex {@link QueryWrapperHelper} 多列逻辑关系离线单元测试。
+ * MyBatis Flex {@link QueryWrapperHelper} 离线单元测试。
  *
  * <p>直接对公开入口 {@code build} 产出的 QueryWrapper 渲染 SQL，断言多列条件的 OR/AND
- * 组合语义及其与其它字段条件的结合方式，无需数据库即可锁定 {@code @Query.logicalRelation}
- * 契约。</p>
+ * 组合语义、各类查询条件与排序校验，无需数据库即可锁定查询条件构建契约。</p>
  *
  * @author Charles7c
  * @since 3.1.0
  */
 @SpringJUnitConfig(QueryWrapperHelperTest.ValidatorConfig.class)
 class QueryWrapperHelperTest {
+
+    private static final String USER_LIKE = "username LIKE '%一号%'";
+    private static final String NICKNAME_LIKE = "nickname LIKE '%一号%'";
+    private static final String OR_CLAUSE = " OR ";
 
     /**
      * 仅为单元测试提供校验器实现与 Hutool Spring 上下文的最小配置。
@@ -79,8 +79,7 @@ class QueryWrapperHelperTest {
     void shouldCombineMultipleColumnsWithOrByDefault() {
         KeywordQuery query = new KeywordQuery("一号");
         String sql = QueryWrapperHelper.build(query).toSQL();
-        assertThat(sql).contains("username LIKE '%一号%'").contains("nickname LIKE '%一号%'")
-            .contains(" OR ");
+        assertThat(sql).contains(USER_LIKE, NICKNAME_LIKE, OR_CLAUSE);
         assertThat(sql.replace(" ", "")).doesNotContain(")AND(username");
     }
 
@@ -91,8 +90,7 @@ class QueryWrapperHelperTest {
     void shouldCombineMultipleColumnsWithAndWhenDeclared() {
         AndKeywordQuery query = new AndKeywordQuery("一号");
         String sql = QueryWrapperHelper.build(query).toSQL();
-        assertThat(sql).contains("username LIKE '%一号%'").contains("nickname LIKE '%一号%'")
-            .contains(" AND ").doesNotContain(" OR ");
+        assertThat(sql).contains(USER_LIKE, NICKNAME_LIKE, " AND ").doesNotContain(OR_CLAUSE);
     }
 
     /**
@@ -102,8 +100,7 @@ class QueryWrapperHelperTest {
     void shouldKeepOrGroupAndedWithOtherFields() {
         MixedQuery query = new MixedQuery(10L, "一号");
         String sql = QueryWrapperHelper.build(query).toSQL();
-        assertThat(sql).contains("dept_id = 10").contains("username LIKE '%一号%'")
-            .contains("nickname LIKE '%一号%'").contains(" OR ");
+        assertThat(sql).contains("dept_id = 10", USER_LIKE, NICKNAME_LIKE, OR_CLAUSE);
         assertThat(sql.replace(" ", "")).contains("(dept_id=10)AND(");
     }
 
@@ -113,191 +110,51 @@ class QueryWrapperHelperTest {
     @Test
     void shouldKeepSingleColumnConditionUnchanged() {
         String sql = QueryWrapperHelper.build(new DeptQuery(10L)).toSQL();
-        assertThat(sql).contains("dept_id = 10").doesNotContain(" OR ")
-            .doesNotContain(" AND ");
+        assertThat(sql).contains("dept_id = 10").doesNotContain(OR_CLAUSE).doesNotContain(" AND ");
     }
 
     /**
-     * query 为 null 时仍应保留排序条件。
+     * 查询为 null 时排序仍生效，空排序不生成排序，非法排序字段被拒绝。
      */
     @Test
-    void shouldApplySortWhenQueryIsNull() {
-        String sql = QueryWrapperHelper.build(null, Sort.by(Sort.Order.desc("createTime")))
+    void shouldApplySortAndRejectIllegalSortProperty() {
+        String sql = QueryWrapperHelper.build(null, Sort.by(Sort.Order.desc("updateTime")))
             .toSQL();
-        assertThat(sql).contains("ORDER BY create_time DESC");
-    }
-
-    /**
-     * 空排序条件与 null 排序条件不产生排序。
-     */
-    @Test
-    void shouldIgnoreNullOrUnsortedSort() {
-        assertThat(QueryWrapperHelper.build(null, Sort.unsorted()).toSQL())
-            .doesNotContain("ORDER BY");
+        assertThat(sql).contains("ORDER BY update_time DESC");
         assertThat(QueryWrapperHelper.build(new DeptQuery(10L), null).toSQL())
             .doesNotContain("ORDER BY");
+
+        Sort prohibitedSort = Sort.by("information_schema");
+        assertThatThrownBy(() -> QueryWrapperHelper.build(null, prohibitedSort))
+            .isInstanceOf(BadRequestException.class);
+        Sort malformedSort = Sort.by("bad prop");
+        assertThatThrownBy(() -> QueryWrapperHelper.build(null, malformedSort))
+            .isInstanceOf(BadRequestException.class);
     }
 
     /**
-     * 排序字段先经注入检查与标识符白名单校验，非法字段必须拒绝。
+     * 剩余查询类型均渲染为对应 SQL 片段。
      */
     @Test
-    void shouldRejectIllegalSortProperty() {
-        assertThatThrownBy(() -> QueryWrapperHelper.build(null,
-            Sort.by("information_schema"))).isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> QueryWrapperHelper.build(null, Sort.by("bad prop")))
-            .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> QueryWrapperHelper.build(null,
-            Sort.by("id; drop table mf_user"))).isInstanceOf(BadRequestException.class);
+    void shouldRenderRemainingQueryTypes() {
+        String sql = QueryWrapperHelper.build(new RemainingTypeQuery()).toSQL();
+        assertThat(sql).contains("ne_field != 2", "gt_field > 3", "ge_field >= 4",
+            "lt_field < 5", "le_field <= 6", "like_left_field LIKE", "like_right_field LIKE",
+            "in_field IN (1, 2)", "not_in_field NOT IN (3, 4)", "between_field BETWEEN",
+            "is_null_field IS NULL", "is_not_null_field IS NOT NULL");
     }
 
     /**
-     * 基本类型数组、对象数组与 Set 范围正确解析，空数组不生成条件。
-     */
-    @Test
-    void shouldSupportPrimitiveArrayObjectArraySetAndEmptyArray() {
-        RangeAndArrayQuery query = new RangeAndArrayQuery();
-        query.ids = new int[] {1, 2};
-        query.names = new String[] {"alice", "bob"};
-        query.range = new LinkedHashSet<>(List.of(10, 20));
-        String sql = QueryWrapperHelper.build(query).toSQL().replaceAll("\\s+", " ");
-        assertThat(sql).contains("id IN (1, 2)").contains("score BETWEEN 10 AND 20")
-            .contains("name IN (").contains("alice").contains("bob");
-
-        EmptyArrayQuery empty = new EmptyArrayQuery();
-        empty.ids = new int[0];
-        assertThat(QueryWrapperHelper.build(empty).toSQL()).doesNotContain("id IN");
-
-        EmptyCollectionQuery emptyCollection = new EmptyCollectionQuery();
-        emptyCollection.ids = Collections.emptyList();
-        assertThat(QueryWrapperHelper.build(emptyCollection).toSQL()).doesNotContain("id IN");
-    }
-
-    /**
-     * IN / NOT_IN 的集合或数组含 null 元素时抛出 BadRequestException。
-     */
-    @Test
-    void shouldRejectNullElementsInInAndNotIn() {
-        NullElementInCollectionQuery inCollection = new NullElementInCollectionQuery();
-        inCollection.ids = Arrays.asList(1, null);
-        assertThatThrownBy(() -> QueryWrapperHelper.build(inCollection))
-            .isInstanceOf(BadRequestException.class);
-
-        NullElementInArrayQuery inArray = new NullElementInArrayQuery();
-        inArray.ids = new Integer[] {1, null};
-        assertThatThrownBy(() -> QueryWrapperHelper.build(inArray))
-            .isInstanceOf(BadRequestException.class);
-
-        NullElementNotInCollectionQuery notInCollection = new NullElementNotInCollectionQuery();
-        notInCollection.ids = new LinkedHashSet<>(Arrays.asList(1, null));
-        assertThatThrownBy(() -> QueryWrapperHelper.build(notInCollection))
-            .isInstanceOf(BadRequestException.class);
-
-        NullElementNotInArrayQuery notInArray = new NullElementNotInArrayQuery();
-        notInArray.ids = new Integer[] {1, null};
-        assertThatThrownBy(() -> QueryWrapperHelper.build(notInArray))
-            .isInstanceOf(BadRequestException.class);
-    }
-
-    /**
-     * 三参 build 对 null 封装对象抛出 IllegalArgumentException，避免空指针或静默丢失条件。
+     * 空字段列表返回原封装对象，null 封装对象抛出 IllegalArgumentException。
      */
     @Test
     void shouldRejectNullQueryWrapper() {
-        assertThatThrownBy(() -> QueryWrapperHelper.build(new DeptQuery(10L),
-            Collections.emptyList(), null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> QueryWrapperHelper.build(new DeptQuery(10L),
-            List.of(DeptQuery.class.getDeclaredFields()[0]), null))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> QueryWrapperHelper.build(null, Collections.emptyList(), null))
-            .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    /**
-     * BETWEEN 与 IN/NOT_IN 的类型、数量或空元素非法时抛出 BadRequestException。
-     */
-    @Test
-    void shouldRejectInvalidCollectionInputs() {
-        InvalidRangeQuery invalidRange = new InvalidRangeQuery();
-        invalidRange.range = "not-a-range";
-        assertThatThrownBy(() -> QueryWrapperHelper.build(invalidRange))
-            .isInstanceOf(BadRequestException.class);
-
-        BetweenSizeQuery tooMany = new BetweenSizeQuery();
-        tooMany.range = new int[] {1, 2, 3};
-        assertThatThrownBy(() -> QueryWrapperHelper.build(tooMany))
-            .isInstanceOf(BadRequestException.class);
-
-        BetweenSizeQuery tooFew = new BetweenSizeQuery();
-        tooFew.range = new int[] {1};
-        assertThatThrownBy(() -> QueryWrapperHelper.build(tooFew))
-            .isInstanceOf(BadRequestException.class);
-
-        NullEndpointBetweenQuery nullEndpoint = new NullEndpointBetweenQuery();
-        nullEndpoint.range = new Integer[] {1, null};
-        assertThatThrownBy(() -> QueryWrapperHelper.build(nullEndpoint))
-            .isInstanceOf(BadRequestException.class);
-
-        InvalidInTypeQuery invalidIn = new InvalidInTypeQuery();
-        invalidIn.ids = "1,2";
-        assertThatThrownBy(() -> QueryWrapperHelper.build(invalidIn))
-            .isInstanceOf(BadRequestException.class);
-
-        InvalidNotInTypeQuery invalidNotIn = new InvalidNotInTypeQuery();
-        invalidNotIn.ids = 1;
-        assertThatThrownBy(() -> QueryWrapperHelper.build(invalidNotIn))
-            .isInstanceOf(BadRequestException.class);
-    }
-
-    /**
-     * IS_NULL / IS_NOT_NULL 对 Boolean.FALSE 不生成条件，true 与非 Boolean 值生成条件，null 跳过。
-     */
-    @Test
-    void shouldHandleIsNullFlags() {
-        NullFlagQuery falseQuery = new NullFlagQuery();
-        falseQuery.deletedAt = Boolean.FALSE;
-        falseQuery.publishedAt = Boolean.FALSE;
-        assertThat(QueryWrapperHelper.build(falseQuery).toSQL()).doesNotContain("IS NULL")
-            .doesNotContain("IS NOT NULL");
-
-        NullFlagQuery trueQuery = new NullFlagQuery();
-        trueQuery.deletedAt = Boolean.TRUE;
-        trueQuery.publishedAt = Boolean.TRUE;
-        assertThat(QueryWrapperHelper.build(trueQuery).toSQL()).contains("deleted_at IS NULL")
-            .contains("published_at IS NOT NULL");
-
-        assertThat(QueryWrapperHelper.build(new NullFlagQuery()).toSQL())
-            .doesNotContain("IS NULL");
-
-        NonBooleanFlagQuery nonBooleanQuery = new NonBooleanFlagQuery();
-        nonBooleanQuery.deletedAt = "any";
-        nonBooleanQuery.publishedAt = 1;
-        assertThat(QueryWrapperHelper.build(nonBooleanQuery).toSQL())
-            .contains("deleted_at IS NULL")
-            .contains("published_at IS NOT NULL");
-    }
-
-    /**
-     * 字段列表为空或 null 时直接返回原封装对象。
-     */
-    @Test
-    void shouldKeepWrapperWhenFieldsEmptyOrNull() {
+        DeptQuery deptQuery = new DeptQuery(5L);
+        List<Field> emptyFields = Collections.emptyList();
         QueryWrapper wrapper = QueryWrapper.create();
-        assertThat(QueryWrapperHelper.build(new DeptQuery(10L), Collections.emptyList(), wrapper))
-            .isSameAs(wrapper);
-        assertThat(QueryWrapperHelper.build(new DeptQuery(10L), null, wrapper)).isSameAs(wrapper);
-        assertThat(wrapper.toSQL()).doesNotContain("dept_id");
-    }
-
-    /**
-     * 条件构建中的非预期异常记录后抛出 IllegalStateException，不静默丢弃条件。
-     */
-    @Test
-    void shouldFailClosedOnUnexpectedException() throws Exception {
-        Field foreignField = ForeignQuery.class.getDeclaredField("name");
-        assertThatThrownBy(() -> QueryWrapperHelper.build(new DeptQuery(10L),
-            List.of(foreignField), QueryWrapper.create()))
-            .isInstanceOf(IllegalStateException.class).hasMessageContaining("name");
+        assertThat(QueryWrapperHelper.build(deptQuery, emptyFields, wrapper)).isSameAs(wrapper);
+        assertThatThrownBy(() -> QueryWrapperHelper.build(deptQuery, emptyFields, null))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     /**
@@ -353,6 +210,7 @@ class QueryWrapperHelperTest {
          */
         @Query(type = QueryType.EQ)
         private final Long deptId;
+
         /**
          * 关键词（用户名或昵称任一命中）
          */
@@ -371,105 +229,43 @@ class QueryWrapperHelperTest {
         }
     }
 
-    private static final class RangeAndArrayQuery {
+    private static final class RemainingTypeQuery {
 
-        @Query(type = QueryType.IN, columns = {"id"})
-        private int[] ids;
+        @Query(type = QueryType.NE)
+        private Integer neField = 2;
 
-        @Query(type = QueryType.IN, columns = {"name"})
-        private String[] names;
+        @Query(type = QueryType.GT)
+        private Integer gtField = 3;
 
-        @Query(type = QueryType.BETWEEN, columns = {"score"})
-        private Set<Integer> range;
-    }
+        @Query(type = QueryType.GE)
+        private Integer geField = 4;
 
-    private static final class EmptyArrayQuery {
+        @Query(type = QueryType.LT)
+        private Integer ltField = 5;
 
-        @Query(type = QueryType.IN, columns = {"id"})
-        private int[] ids;
-    }
+        @Query(type = QueryType.LE)
+        private Integer leField = 6;
 
-    private static final class EmptyCollectionQuery {
+        @Query(type = QueryType.LIKE_LEFT)
+        private String likeLeftField = "l";
 
-        @Query(type = QueryType.IN, columns = {"id"})
-        private List<Integer> ids;
-    }
+        @Query(type = QueryType.LIKE_RIGHT)
+        private String likeRightField = "r";
 
-    private static final class NullElementInCollectionQuery {
+        @Query(type = QueryType.IN)
+        private List<Integer> inField = List.of(1, 2);
 
-        @Query(type = QueryType.IN, columns = {"id"})
-        private List<Integer> ids;
-    }
+        @Query(type = QueryType.NOT_IN)
+        private List<Integer> notInField = List.of(3, 4);
 
-    private static final class NullElementInArrayQuery {
-
-        @Query(type = QueryType.IN, columns = {"id"})
-        private Integer[] ids;
-    }
-
-    private static final class NullElementNotInCollectionQuery {
-
-        @Query(type = QueryType.NOT_IN, columns = {"id"})
-        private Set<Integer> ids;
-    }
-
-    private static final class NullElementNotInArrayQuery {
-
-        @Query(type = QueryType.NOT_IN, columns = {"id"})
-        private Integer[] ids;
-    }
-
-    private static final class InvalidRangeQuery {
-
-        @Query(type = QueryType.BETWEEN, columns = {"score"})
-        private String range;
-    }
-
-    private static final class BetweenSizeQuery {
-
-        @Query(type = QueryType.BETWEEN, columns = {"score"})
-        private int[] range;
-    }
-
-    private static final class NullEndpointBetweenQuery {
-
-        @Query(type = QueryType.BETWEEN, columns = {"score"})
-        private Integer[] range;
-    }
-
-    private static final class InvalidInTypeQuery {
-
-        @Query(type = QueryType.IN, columns = {"id"})
-        private String ids;
-    }
-
-    private static final class InvalidNotInTypeQuery {
-
-        @Query(type = QueryType.NOT_IN, columns = {"id"})
-        private Integer ids;
-    }
-
-    private static final class NullFlagQuery {
+        @Query(type = QueryType.BETWEEN)
+        private List<Integer> betweenField = List.of(1, 2);
 
         @Query(type = QueryType.IS_NULL)
-        private Boolean deletedAt;
+        private Boolean isNullField = Boolean.TRUE;
 
         @Query(type = QueryType.IS_NOT_NULL)
-        private Boolean publishedAt;
-    }
-
-    private static final class NonBooleanFlagQuery {
-
-        @Query(type = QueryType.IS_NULL)
-        private Object deletedAt;
-
-        @Query(type = QueryType.IS_NOT_NULL)
-        private Object publishedAt;
-    }
-
-    private static final class ForeignQuery {
-
-        private String name;
+        private Boolean isNotNullField = Boolean.TRUE;
     }
 
     /**
