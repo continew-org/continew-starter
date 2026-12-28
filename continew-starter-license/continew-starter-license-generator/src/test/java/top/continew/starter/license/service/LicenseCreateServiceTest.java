@@ -450,14 +450,14 @@ class LicenseCreateServiceTest {
 
     @Test
     @DisplayName("读取上级目录属性发生 I/O 失败时 fail-closed 拒绝")
-    void shouldFailClosedWhenParentAttributesReadFails(@TempDir Path tempDir) throws Exception {
+    void shouldFailClosedWhenParentAttributesReadFails(@TempDir Path tempDir) {
         Path missingRoot = tempDir.resolve("missing-parent").resolve("licenses");
         LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", missingRoot);
+        LicenseCreateService service = LicenseCreateService.getInstance();
         try (MockedStatic<Files> mocked = mockStatic(Files.class, CALLS_REAL_METHODS)) {
             mocked.when(() -> Files.readAttributes(any(Path.class), eq(BasicFileAttributes.class),
                 any(LinkOption[].class))).thenThrow(new IOException("模拟目录属性读取失败"));
-            assertThatThrownBy(
-                () -> LicenseCreateService.getInstance().generateLicense(param))
+            assertThatThrownBy(() -> service.generateLicense(param))
                 .isInstanceOf(LicenseException.class)
                 .hasMessage("无法校验证书保存路径上级目录权限")
                 .hasCauseInstanceOf(IOException.class);
