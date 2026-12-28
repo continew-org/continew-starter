@@ -45,8 +45,14 @@ class RepeatReadResponseWrapperTest {
     @Test
     @DisplayName("默认上限常量为 1 MB，负数上限拒绝，单参构造保持无界缓存")
     void defaultLimitAndUnboundedSingleArgShouldBeCompatible() throws Exception {
-        assertThat(RepeatReadResponseWrapper.DEFAULT_MAX_CACHE_BYTES).isEqualTo(1024 * 1024);
-        assertThatThrownBy(() -> new RepeatReadResponseWrapper(new MockHttpServletResponse(), -1))
+        int defaultMaxCacheBytes = RepeatReadResponseWrapper.DEFAULT_MAX_CACHE_BYTES;
+        assertThat(defaultMaxCacheBytes).isEqualTo(1024 * 1024);
+        MockHttpServletResponse negativeResponse = new MockHttpServletResponse();
+        assertThatThrownBy(() -> new RepeatReadResponseWrapper(negativeResponse, -1))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RepeatReadResponseWrapper(null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RepeatReadResponseWrapper(null, 1024))
             .isInstanceOf(IllegalArgumentException.class);
 
         byte[] payload = new byte[1024 * 1024 + 16];
@@ -101,7 +107,8 @@ class RepeatReadResponseWrapperTest {
     @ParameterizedTest
     @ValueSource(strings = {"text/event-stream", "text/event-stream; charset=UTF-8",
         "image/png", "video/mp4", "audio/mpeg", "application/octet-stream", "application/pdf",
-        "application/zip", "application/gzip",
+        "application/zip", "application/gzip", "application/x-tar", "application/msword",
+        "font/woff2",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})
     @DisplayName("流式与二进制响应跳过缓存并完整输出原始内容")
     void streamingAndBinaryContentTypesShouldSkipCache(String contentType) throws Exception {
@@ -190,6 +197,23 @@ class RepeatReadResponseWrapperTest {
             "inline; filename=\"report.json\"");
         inlineWrapper.getOutputStream().write(payload);
         assertThat(inlineWrapper.getResponseContent()).isEqualTo("{\"ok\":true}");
+
+        MockHttpServletResponse appendedBinaryResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper appendedBinaryWrapper =
+            new RepeatReadResponseWrapper(appendedBinaryResponse, 1024);
+        appendedBinaryWrapper.setContentType("application/json");
+        appendedBinaryWrapper.addHeader(HttpHeaders.CONTENT_TYPE, "image/png");
+        appendedBinaryWrapper.getOutputStream().write(payload);
+        assertThat(appendedBinaryWrapper.getResponseContent()).isNull();
+
+        MockHttpServletResponse appendedInlineResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper appendedInlineWrapper =
+            new RepeatReadResponseWrapper(appendedInlineResponse, 1024);
+        appendedInlineWrapper.setContentType("application/json");
+        appendedInlineWrapper.addHeader(HttpHeaders.CONTENT_DISPOSITION,
+            "inline; filename=\"report.json\"");
+        appendedInlineWrapper.getOutputStream().write(payload);
+        assertThat(appendedInlineWrapper.getResponseContent()).isEqualTo("{\"ok\":true}");
     }
 
     @Test
@@ -217,7 +241,7 @@ class RepeatReadResponseWrapperTest {
         PrintWriter writer = wrapper.getWriter();
         assertThat(writer).isSameAs(response.getWriter());
         writer.write("data: 消息\n\n");
-        writer.flush();
+        wrapper.flushBuffer();
 
         assertThat(response.getContentAsByteArray())
             .isEqualTo("data: 消息\n\n".getBytes(StandardCharsets.UTF_8));
@@ -415,8 +439,9 @@ class RepeatReadResponseWrapperTest {
         RepeatReadResponseWrapper firstFailureWrapper =
             new RepeatReadResponseWrapper(firstFailureResponse, 1024);
         firstFailureWrapper.setContentType("application/json");
-        assertThatThrownBy(() -> firstFailureWrapper.getOutputStream()
-            .write("payload".getBytes(StandardCharsets.UTF_8)))
+        ServletOutputStream firstFailureOutput = firstFailureWrapper.getOutputStream();
+        byte[] firstPayload = "payload".getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> firstFailureOutput.write(firstPayload))
             .isInstanceOf(IOException.class);
         assertThat(firstFailureWrapper.getResponseContent()).isNull();
 
@@ -426,9 +451,10 @@ class RepeatReadResponseWrapperTest {
         RepeatReadResponseWrapper secondFailureWrapper =
             new RepeatReadResponseWrapper(secondFailureResponse, 1024);
         secondFailureWrapper.setContentType("application/json");
-        secondFailureWrapper.getOutputStream().write('a');
+        ServletOutputStream secondFailureOutput = secondFailureWrapper.getOutputStream();
+        secondFailureOutput.write('a');
         assertThat(secondFailureWrapper.getResponseContent()).isEqualTo("a");
-        assertThatThrownBy(() -> secondFailureWrapper.getOutputStream().write('b'))
+        assertThatThrownBy(() -> secondFailureOutput.write('b'))
             .isInstanceOf(IOException.class);
         assertThat(secondFailureWrapper.getResponseContent()).isNull();
         assertThat(secondFailureStream.received.toString(StandardCharsets.UTF_8)).isEqualTo("a");
@@ -454,7 +480,177 @@ class RepeatReadResponseWrapperTest {
             .isEqualTo("中文".getBytes(StandardCharsets.UTF_8));
     }
 
-    private MockHttpServletResponse failingResponse(FailingServletOutputStream stream) {
+    @Test
+    @DisplayName("缓存输出流支持就绪状态、写监听器、零长度写入与单字节溢出丢弃缓存")
+    void outputStreamShouldHandleWriteListenerAndSingleByteOverflow() throws Exception {
+        ToggleFailingServletOutputStream delegate = new ToggleFailingServletOutputStream();
+        RepeatReadResponseWrapper wrapper =
+            new RepeatReadResponseWrapper(failingResponse(delegate), 2);
+        wrapper.setContentType("application/json");
+        ServletOutputStream stream = wrapper.getOutputStream();
+
+        assertThat(stream.isReady()).isTrue();
+        WriteListener writeListener = new WriteListener() {
+
+            @Override
+            public void onWritePossible() {
+                // 同步测试流不回调写事件
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                // 同步测试流不回调错误事件
+            }
+        };
+        stream.setWriteListener(writeListener);
+        assertThat(delegate.writeListener).isSameAs(writeListener);
+        stream.write('a');
+        stream.write('b');
+        stream.write(new byte[0]);
+        assertThat(wrapper.getResponseContent()).isEqualTo("ab");
+
+        stream.write('c');
+        assertThat(wrapper.getResponseContent()).isNull();
+        assertThat(delegate.received.toString(StandardCharsets.UTF_8)).isEqualTo("abc");
+    }
+
+    @Test
+    @DisplayName("JSON 与 +json 响应未声明字符集时按 UTF-8 解码，非法或缺失字符集安全回退")
+    void responseCharsetResolutionShouldCoverJsonAndInvalidCases() throws Exception {
+        byte[] chinese = "中文".getBytes(StandardCharsets.UTF_8);
+
+        MockHttpServletResponse plusJsonResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper plusJsonWrapper =
+            new RepeatReadResponseWrapper(plusJsonResponse, 1024);
+        plusJsonWrapper.setContentType("application/problem+json");
+        plusJsonWrapper.getOutputStream().write(chinese);
+        assertThat(plusJsonWrapper.getResponseContent()).isEqualTo("中文");
+
+        MockHttpServletResponse noContentTypeResponse = new MockHttpServletResponse();
+        noContentTypeResponse.setCharacterEncoding("UTF-8");
+        RepeatReadResponseWrapper noContentTypeWrapper =
+            new RepeatReadResponseWrapper(noContentTypeResponse, 1024);
+        noContentTypeWrapper.getOutputStream().write(chinese);
+        assertThat(noContentTypeWrapper.getResponseContent()).isEqualTo("中文");
+
+        MockHttpServletResponse invalidContentTypeResponse = new MockHttpServletResponse();
+        invalidContentTypeResponse.setCharacterEncoding("UTF-8");
+        RepeatReadResponseWrapper invalidContentTypeWrapper =
+            new RepeatReadResponseWrapper(invalidContentTypeResponse, 1024);
+        invalidContentTypeWrapper.setContentType("invalid");
+        invalidContentTypeWrapper.getOutputStream().write(chinese);
+        assertThat(invalidContentTypeWrapper.getResponseContent()).isEqualTo("中文");
+
+        MockHttpServletResponse declaredCharsetResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper declaredCharsetWrapper =
+            new RepeatReadResponseWrapper(declaredCharsetResponse, 1024);
+        declaredCharsetWrapper.setContentType("application/json;charset=UTF-8");
+        declaredCharsetWrapper.getOutputStream().write(chinese);
+        assertThat(declaredCharsetWrapper.getResponseContent()).isEqualTo("中文");
+
+        MockHttpServletResponse emptyEncodingResponse = new MockHttpServletResponse() {
+
+            @Override
+            public String getCharacterEncoding() {
+                return "";
+            }
+        };
+        RepeatReadResponseWrapper emptyEncodingWrapper =
+            new RepeatReadResponseWrapper(emptyEncodingResponse, 1024);
+        emptyEncodingWrapper.setContentType("text/plain");
+        emptyEncodingWrapper.getOutputStream().write(chinese);
+        assertThat(emptyEncodingWrapper.getResponseContent()).isEqualTo("中文");
+    }
+
+    @Test
+    @DisplayName("原始流 flush 或 close 失败时丢弃缓存并向上抛出异常")
+    void originalStreamFlushAndCloseFailureShouldDropCache() throws Exception {
+        ToggleFailingServletOutputStream flushFailureStream =
+            new ToggleFailingServletOutputStream();
+        flushFailureStream.failFlush = true;
+        RepeatReadResponseWrapper flushFailureWrapper =
+            new RepeatReadResponseWrapper(failingResponse(flushFailureStream), 1024);
+        flushFailureWrapper.setContentType("application/json");
+        ServletOutputStream flushFailureOutput = flushFailureWrapper.getOutputStream();
+        flushFailureOutput.write("abc".getBytes(StandardCharsets.UTF_8));
+        assertThat(flushFailureWrapper.getResponseContent()).isEqualTo("abc");
+        assertThatThrownBy(flushFailureOutput::flush).isInstanceOf(IOException.class);
+        assertThat(flushFailureWrapper.getResponseContent()).isNull();
+
+        ToggleFailingServletOutputStream closeFailureStream =
+            new ToggleFailingServletOutputStream();
+        closeFailureStream.failClose = true;
+        RepeatReadResponseWrapper closeFailureWrapper =
+            new RepeatReadResponseWrapper(failingResponse(closeFailureStream), 1024);
+        closeFailureWrapper.setContentType("application/json");
+        ServletOutputStream closeFailureOutput = closeFailureWrapper.getOutputStream();
+        closeFailureOutput.write("abc".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(closeFailureOutput::close).isInstanceOf(IOException.class);
+        assertThat(closeFailureWrapper.getResponseContent()).isNull();
+    }
+
+    @Test
+    @DisplayName("原始流抛出运行时异常时同样丢弃缓存并原样抛出")
+    void originalStreamRuntimeFailureShouldDropCache() throws Exception {
+        MockHttpServletResponse response = failingResponse(new ServletOutputStream() {
+
+            @Override
+            public boolean isReady() {
+                return true;
+            }
+
+            @Override
+            public void setWriteListener(WriteListener writeListener) {
+                // 同步测试流不支持异步监听器
+            }
+
+            @Override
+            public void write(int b) {
+                throw new IllegalStateException("runtime failure");
+            }
+        });
+        RepeatReadResponseWrapper wrapper = new RepeatReadResponseWrapper(response, 1024);
+        wrapper.setContentType("application/json");
+        ServletOutputStream output = wrapper.getOutputStream();
+
+        assertThatThrownBy(() -> output.write('a')).isInstanceOf(IllegalStateException.class);
+        assertThat(wrapper.getResponseContent()).isNull();
+    }
+
+    @Test
+    @DisplayName("Writer 写入或刷新失败时丢弃缓存，关闭后已写入内容保留")
+    void writerFailureAndCloseShouldControlCache() throws Exception {
+        ToggleFailingServletOutputStream writeFailureStream =
+            new ToggleFailingServletOutputStream();
+        writeFailureStream.failWrite = true;
+        RepeatReadResponseWrapper writeFailureWrapper =
+            new RepeatReadResponseWrapper(failingResponse(writeFailureStream), 1024);
+        writeFailureWrapper.setContentType("application/json");
+        writeFailureWrapper.getWriter().print("abc");
+        writeFailureWrapper.getWriter().flush();
+        assertThat(writeFailureWrapper.getResponseContent()).isNull();
+
+        ToggleFailingServletOutputStream flushFailureStream =
+            new ToggleFailingServletOutputStream();
+        flushFailureStream.failFlush = true;
+        RepeatReadResponseWrapper flushFailureWrapper =
+            new RepeatReadResponseWrapper(failingResponse(flushFailureStream), 1024);
+        flushFailureWrapper.setContentType("application/json");
+        flushFailureWrapper.getWriter().print("abc");
+        flushFailureWrapper.getWriter().flush();
+        assertThat(flushFailureWrapper.getResponseContent()).isNull();
+
+        MockHttpServletResponse closeResponse = new MockHttpServletResponse();
+        RepeatReadResponseWrapper closeWrapper =
+            new RepeatReadResponseWrapper(closeResponse, 1024);
+        closeWrapper.setContentType("application/json");
+        PrintWriter writer = closeWrapper.getWriter();
+        writer.print("abc");
+        writer.close();
+        assertThat(closeWrapper.getResponseContent()).isEqualTo("abc");
+    }
+
+    private MockHttpServletResponse failingResponse(ServletOutputStream stream) {
         return new MockHttpServletResponse() {
 
             @Override
@@ -462,6 +658,59 @@ class RepeatReadResponseWrapperTest {
                 return stream;
             }
         };
+    }
+
+    private static final class ToggleFailingServletOutputStream extends ServletOutputStream {
+
+        private final ByteArrayOutputStream received = new ByteArrayOutputStream();
+
+        private boolean failWrite;
+
+        private boolean failFlush;
+
+        private boolean failClose;
+
+        private WriteListener writeListener;
+
+        @Override
+        public void write(int b) throws IOException {
+            if (this.failWrite) {
+                throw new IOException("original stream write failure");
+            }
+            this.received.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            if (this.failWrite) {
+                throw new IOException("original stream write failure");
+            }
+            this.received.write(b, off, len);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            if (this.failFlush) {
+                throw new IOException("original stream flush failure");
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (this.failClose) {
+                throw new IOException("original stream close failure");
+            }
+        }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
+
+        @Override
+        public void setWriteListener(WriteListener writeListener) {
+            this.writeListener = writeListener;
+        }
     }
 
     private static final class FailingServletOutputStream extends ServletOutputStream {

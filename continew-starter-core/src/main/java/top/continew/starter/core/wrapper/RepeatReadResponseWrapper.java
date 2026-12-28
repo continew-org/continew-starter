@@ -207,65 +207,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             return this.getOriginalOutputStream();
         }
         final ServletOutputStream original = this.getOriginalOutputStream();
-        this.cachingOutputStream = new ServletOutputStream() {
-
-            @Override
-            public boolean isReady() {
-                return original.isReady();
-            }
-
-            @Override
-            public void setWriteListener(WriteListener writeListener) {
-                original.setWriteListener(writeListener);
-            }
-
-            @Override
-            public void write(int b) throws IOException {
-                try {
-                    original.write(b);
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-                mirrorToCache(b);
-            }
-
-            @Override
-            public void write(byte[] b) throws IOException {
-                this.write(b, 0, b.length);
-            }
-
-            @Override
-            public void write(byte[] b, int off, int len) throws IOException {
-                try {
-                    original.write(b, off, len);
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-                mirrorToCache(b, off, len);
-            }
-
-            @Override
-            public void flush() throws IOException {
-                try {
-                    original.flush();
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-            }
-
-            @Override
-            public void close() throws IOException {
-                try {
-                    original.close();
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-            }
-        };
+        this.cachingOutputStream = new TeeServletOutputStream(original);
         return this.cachingOutputStream;
     }
 
@@ -289,50 +231,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
         final ServletOutputStream original = this.getOriginalOutputStream();
         // 字符按响应编码编码为字节后，直接写入原始字节流，避免 byte -> String -> byte 往返导致的乱码
-        OutputStream teeOutputStream = new OutputStream() {
-
-            @Override
-            public void write(int b) throws IOException {
-                try {
-                    original.write(b);
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-                mirrorToCache(b);
-            }
-
-            @Override
-            public void write(byte[] b, int off, int len) throws IOException {
-                try {
-                    original.write(b, off, len);
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-                mirrorToCache(b, off, len);
-            }
-
-            @Override
-            public void flush() throws IOException {
-                try {
-                    original.flush();
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-            }
-
-            @Override
-            public void close() throws IOException {
-                try {
-                    original.close();
-                } catch (IOException | RuntimeException ex) {
-                    dropCache();
-                    throw ex;
-                }
-            }
-        };
+        OutputStream teeOutputStream = new TeeServletOutputStream(original);
         this.writerCharset = this.getCharset();
         this.cachedWriter =
             new PrintWriter(new OutputStreamWriter(teeOutputStream, this.writerCharset), true);
@@ -391,6 +290,10 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         if (this.cachedWriter != null) {
             this.cachedWriter.flush();
         }
+        return this.readCachedContent();
+    }
+
+    private String readCachedContent() {
         if (this.cacheDropped) {
             return null;
         }
@@ -433,7 +336,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             int currentSize = this.cachedOutputStream != null
                 ? this.cachedOutputStream.size()
                 : 0;
-            if ((long) currentSize + 1L > this.maxCacheBytes) {
+            if (currentSize + 1L > this.maxCacheBytes) {
                 this.dropCache();
                 return;
             }
@@ -473,45 +376,46 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         this.cacheDropped = true;
     }
 
-    private void clearCacheOnSkip() {
-        this.cachedOutputStream = null;
-        this.cacheDropped = true;
-    }
-
     private void updateHeaderFlags(String name, String value, boolean append) {
         if (name == null) {
             return;
         }
         if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
-            if (!append) {
-                this.updateContentTypeFlags(value);
-                return;
-            }
-            String effective = this.getContentType();
-            this.updateContentTypeFlags(effective != null ? effective : value);
-            String appendedMediaType = extractMediaType(value);
-            if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(appendedMediaType)) {
-                this.isStreamingResponse = true;
-                this.clearCacheOnSkip();
-            } else if (isBinaryMediaType(appendedMediaType)) {
-                this.binaryContentType = true;
-                this.clearCacheOnSkip();
+            this.updateContentTypeHeader(value, append);
+        } else if (HttpHeaders.CONTENT_DISPOSITION.equalsIgnoreCase(name)) {
+            this.updateContentDispositionHeader(value, append);
+        }
+    }
+
+    private void updateContentTypeHeader(String value, boolean append) {
+        if (!append) {
+            this.updateContentTypeFlags(value);
+            return;
+        }
+        String effective = this.getContentType();
+        this.updateContentTypeFlags(effective != null ? effective : value);
+        String appendedMediaType = extractMediaType(value);
+        if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(appendedMediaType)) {
+            this.isStreamingResponse = true;
+            this.dropCache();
+        } else if (isBinaryMediaType(appendedMediaType)) {
+            this.binaryContentType = true;
+            this.dropCache();
+        }
+    }
+
+    private void updateContentDispositionHeader(String value, boolean append) {
+        boolean attachment = isAttachmentDisposition(value);
+        if (append) {
+            if (attachment) {
+                this.attachmentDisposition = true;
+                this.dropCache();
             }
             return;
         }
-        if (HttpHeaders.CONTENT_DISPOSITION.equalsIgnoreCase(name)) {
-            if (append) {
-                if (isAttachmentDisposition(value)) {
-                    this.attachmentDisposition = true;
-                    this.clearCacheOnSkip();
-                }
-            } else {
-                boolean attachment = isAttachmentDisposition(value);
-                this.attachmentDisposition = attachment;
-                if (attachment) {
-                    this.clearCacheOnSkip();
-                }
-            }
+        this.attachmentDisposition = attachment;
+        if (attachment) {
+            this.dropCache();
         }
     }
 
@@ -520,7 +424,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         this.isStreamingResponse = MediaType.TEXT_EVENT_STREAM_VALUE.equals(mediaType);
         this.binaryContentType = isBinaryMediaType(mediaType);
         if (this.isStreamingResponse || this.binaryContentType) {
-            this.clearCacheOnSkip();
+            this.dropCache();
         }
     }
 
@@ -537,7 +441,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
         this.attachmentDisposition = attachment;
         if (attachment) {
-            this.clearCacheOnSkip();
+            this.dropCache();
         }
     }
 
@@ -601,6 +505,75 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
                     || APPLICATION_PLUS_JSON.includes(mediaType));
         } catch (InvalidMediaTypeException ignored) {
             return false;
+        }
+    }
+
+    /**
+     * 同时写入原始响应流与有界缓存的输出流
+     */
+    private final class TeeServletOutputStream extends ServletOutputStream {
+
+        private final ServletOutputStream delegate;
+
+        TeeServletOutputStream(ServletOutputStream delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean isReady() {
+            return this.delegate.isReady();
+        }
+
+        @Override
+        public void setWriteListener(WriteListener writeListener) {
+            this.delegate.setWriteListener(writeListener);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            try {
+                this.delegate.write(b);
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+            mirrorToCache(b);
+        }
+
+        @Override
+        public void write(byte[] b) throws IOException {
+            this.write(b, 0, b.length);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            try {
+                this.delegate.write(b, off, len);
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+            mirrorToCache(b, off, len);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            try {
+                this.delegate.flush();
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            try {
+                this.delegate.close();
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
         }
     }
 

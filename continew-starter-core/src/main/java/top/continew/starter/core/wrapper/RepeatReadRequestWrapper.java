@@ -175,6 +175,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         this(request, requireNonNull(policy), requireNonNegative(maxCacheBytes));
     }
 
+    @SuppressWarnings("java:S2095")
     private RepeatReadRequestWrapper(HttpServletRequest request, OverflowPolicy policy,
         long maxCacheBytes) throws IOException {
         super(requireRequest(request));
@@ -184,51 +185,74 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         int initialCapacity = contentLength > 0
             ? (int) Math.min(contentLength, MAX_INITIAL_BUFFER_SIZE)
             : 256;
+        // 缓存缓冲区由字段持有并对外暴露，生命周期覆盖整个请求，不随构造结束关闭
         FastByteArrayOutputStream cache = new FastByteArrayOutputStream(initialCapacity);
-        byte[] body = null;
-        boolean skipCache = false;
-        ServletInputStream overflowStream = null;
-        if (ServletUtils.isMultipart(request)) {
-            skipCache = true;
-        } else if (maxCacheBytes < 0) {
-            if (ServletUtils.isForm(request)) {
-                writeRequestParametersToCachedContent(cache, -1L);
-                body = cache.toByteArray();
-            } else {
-                StreamUtils.copy(request.getInputStream(), cache);
-                body = cache.toByteArray();
-            }
-        } else {
-            skipCache = shouldSkipSoftCaching(request, contentLength, maxCacheBytes, policy);
-            if (!skipCache) {
-                boolean soft = policy == OverflowPolicy.PASSTHROUGH;
-                if (!soft && contentLength > maxCacheBytes) {
-                    throw new RequestBodySizeExceededException(maxCacheBytes);
-                }
-                if (!soft && ServletUtils.isForm(request)) {
-                    if (!writeRequestParametersToCachedContent(cache, maxCacheBytes)) {
-                        cache.reset();
-                        throw new RequestBodySizeExceededException(maxCacheBytes);
-                    }
-                    body = cache.toByteArray();
-                } else if (soft) {
-                    overflowStream = copyBodyWithSoftLimit(request.getInputStream(), cache,
-                        maxCacheBytes);
-                    if (overflowStream == null) {
-                        body = cache.toByteArray();
-                    } else {
-                        cache.reset();
-                    }
-                } else {
-                    copyBodyWithStrictLimit(request.getInputStream(), cache, maxCacheBytes);
-                    body = cache.toByteArray();
-                }
-            }
-        }
+        CachedBody cached = this.readBody(request, cache, contentLength, maxCacheBytes, policy);
         this.cachedContent = cache;
-        this.cachedBody = body;
-        this.passthrough = skipCache;
-        this.passthroughInputStream = overflowStream;
+        this.cachedBody = cached.body();
+        this.passthrough = cached.passthrough();
+        this.passthroughInputStream = cached.overflowStream();
+    }
+
+    private CachedBody readBody(HttpServletRequest request, FastByteArrayOutputStream cache,
+        long contentLength, long maxCacheBytes, OverflowPolicy policy) throws IOException {
+        if (ServletUtils.isMultipart(request)) {
+            return CachedBody.skipped();
+        }
+        if (maxCacheBytes < 0) {
+            return this.cacheUnboundedBody(request, cache);
+        }
+        if (shouldSkipSoftCaching(request, contentLength, maxCacheBytes, policy)) {
+            return CachedBody.skipped();
+        }
+        return this.cacheBoundedBody(request, cache, contentLength, maxCacheBytes, policy);
+    }
+
+    private CachedBody cacheUnboundedBody(HttpServletRequest request,
+        FastByteArrayOutputStream cache) throws IOException {
+        if (ServletUtils.isForm(request)) {
+            this.writeRequestParametersToCachedContent(cache, -1L);
+        } else {
+            StreamUtils.copy(request.getInputStream(), cache);
+        }
+        return CachedBody.cached(cache.toByteArray());
+    }
+
+    private CachedBody cacheBoundedBody(HttpServletRequest request,
+        FastByteArrayOutputStream cache, long contentLength, long maxCacheBytes,
+        OverflowPolicy policy) throws IOException {
+        boolean soft = policy == OverflowPolicy.PASSTHROUGH;
+        if (!soft && contentLength > maxCacheBytes) {
+            throw new RequestBodySizeExceededException(maxCacheBytes);
+        }
+        if (!soft && ServletUtils.isForm(request)) {
+            return this.cacheStrictFormBody(cache, maxCacheBytes);
+        }
+        if (soft) {
+            return this.cacheSoftBody(request, cache, maxCacheBytes);
+        }
+        this.copyBodyWithStrictLimit(request.getInputStream(), cache, maxCacheBytes);
+        return CachedBody.cached(cache.toByteArray());
+    }
+
+    private CachedBody cacheStrictFormBody(FastByteArrayOutputStream cache,
+        long maxCacheBytes) throws IOException {
+        if (!this.writeRequestParametersToCachedContent(cache, maxCacheBytes)) {
+            cache.reset();
+            throw new RequestBodySizeExceededException(maxCacheBytes);
+        }
+        return CachedBody.cached(cache.toByteArray());
+    }
+
+    private CachedBody cacheSoftBody(HttpServletRequest request,
+        FastByteArrayOutputStream cache, long maxCacheBytes) throws IOException {
+        ServletInputStream overflowStream = this.copyBodyWithSoftLimit(request.getInputStream(),
+            cache, maxCacheBytes);
+        if (overflowStream == null) {
+            return CachedBody.cached(cache.toByteArray());
+        }
+        cache.reset();
+        return CachedBody.overflow(overflowStream);
     }
 
     private static boolean shouldSkipSoftCaching(HttpServletRequest request, long contentLength,
@@ -300,7 +324,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             if (read == 0) {
                 continue;
             }
-            if ((long) read > remaining) {
+            if (read > remaining) {
                 throw new RequestBodySizeExceededException(maxCacheBytes);
             }
             cache.write(buffer, 0, read);
@@ -368,32 +392,39 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         }
         boolean firstSegment = true;
         for (Map.Entry<String, String[]> entry : form.entrySet()) {
-            String name = entry.getKey();
-            if (name == null) {
-                continue;
+            int written = writeFormEntry(cache, entry, firstSegment, maxCacheBytes);
+            if (written < 0) {
+                return false;
             }
-            String[] values = entry.getValue();
-            boolean written = false;
-            if (values != null) {
-                for (String value : values) {
-                    if (value == null) {
-                        continue;
-                    }
-                    if (!writeFormSegment(cache, name, value, firstSegment, maxCacheBytes)) {
-                        return false;
-                    }
-                    firstSegment = false;
-                    written = true;
-                }
-            }
-            if (!written) {
-                if (!writeFormSegment(cache, name, "", firstSegment, maxCacheBytes)) {
-                    return false;
-                }
-                firstSegment = false;
-            }
+            firstSegment = firstSegment && written == 0;
         }
         return true;
+    }
+
+    private int writeFormEntry(FastByteArrayOutputStream cache, Map.Entry<String, String[]> entry,
+        boolean firstSegment, long maxCacheBytes) throws IOException {
+        String name = entry.getKey();
+        if (name == null) {
+            return 0;
+        }
+        int written = 0;
+        String[] values = entry.getValue();
+        if (values != null) {
+            for (String value : values) {
+                if (value == null) {
+                    continue;
+                }
+                if (!writeFormSegment(cache, name, value, firstSegment && written == 0,
+                    maxCacheBytes)) {
+                    return -1;
+                }
+                written++;
+            }
+        }
+        if (written == 0) {
+            return writeFormSegment(cache, name, "", firstSegment, maxCacheBytes) ? 1 : -1;
+        }
+        return written;
     }
 
     /**
@@ -407,34 +438,42 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         long total = 0L;
         boolean firstSegment = true;
         for (Map.Entry<String, String[]> entry : form.entrySet()) {
-            String name = entry.getKey();
-            if (name == null) {
+            if (entry.getKey() == null) {
                 continue;
             }
-            String[] values = entry.getValue();
-            boolean emitted = false;
-            if (values != null) {
-                for (String value : values) {
-                    if (value == null) {
-                        continue;
-                    }
-                    total = addSegmentLength(total, firstSegment, name, value, maxCacheBytes);
-                    if (total > maxCacheBytes) {
-                        return true;
-                    }
-                    firstSegment = false;
-                    emitted = true;
-                }
+            total = addEntryLength(total, firstSegment, entry, maxCacheBytes);
+            if (total > maxCacheBytes) {
+                return true;
             }
-            if (!emitted) {
-                total = addSegmentLength(total, firstSegment, name, "", maxCacheBytes);
-                if (total > maxCacheBytes) {
-                    return true;
+            firstSegment = false;
+        }
+        return false;
+    }
+
+    private long addEntryLength(long total, boolean firstSegment,
+        Map.Entry<String, String[]> entry, long maxCacheBytes) {
+        String name = entry.getKey();
+        long length = total;
+        boolean first = firstSegment;
+        boolean emitted = false;
+        String[] values = entry.getValue();
+        if (values != null) {
+            for (String value : values) {
+                if (value == null) {
+                    continue;
                 }
-                firstSegment = false;
+                length = addSegmentLength(length, first, name, value, maxCacheBytes);
+                if (length > maxCacheBytes) {
+                    return length;
+                }
+                first = false;
+                emitted = true;
             }
         }
-        return total > maxCacheBytes;
+        if (!emitted) {
+            return addSegmentLength(length, first, name, "", maxCacheBytes);
+        }
+        return length;
     }
 
     private long addSegmentLength(long total, boolean firstSegment, String name, String value,
@@ -468,7 +507,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             .getBytes(StandardCharsets.UTF_8);
         byte[] valueBytes = URLEncoder.encode(value, this.charset)
             .getBytes(StandardCharsets.UTF_8);
-        long needed = (long) nameBytes.length + 1L + valueBytes.length
+        long needed = nameBytes.length + 1L + valueBytes.length
             + (firstSegment ? 0L : 1L);
         if (maxCacheBytes >= 0 && cache.size() + needed > maxCacheBytes) {
             return false;
@@ -485,48 +524,72 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 计算字符串经 URL 编码后的长度，超过 {@code limit} 时提前返回
      *
-     * @param value  原始字符串
+     * @param value   原始字符串
      * @param charset 字符集
-     * @param limit  长度上限（负数表示不限制）
+     * @param limit   长度上限（负数表示不限制）
      * @return 编码后长度，超过上限时返回大于上限的值
      */
     private static long encodedLength(String value, Charset charset, long limit) {
-        long length = 0L;
+        EncodedLengthCounter counter = new EncodedLengthCounter(charset);
         int index = 0;
         int valueLength = value.length();
-        CharsetEncoder encoder = null;
-        CharBuffer charBuffer = null;
-        ByteBuffer byteBuffer = null;
         while (index < valueLength) {
             char ch = value.charAt(index);
             if (ch < 0x80) {
-                length += (isUrlSafeAscii(ch) || ch == ' ') ? 1L : 3L;
+                counter.addAscii(ch);
                 index++;
             } else {
-                if (encoder == null) {
-                    encoder = charset.newEncoder()
-                        .onMalformedInput(CodingErrorAction.REPLACE)
-                        .onUnmappableCharacter(CodingErrorAction.REPLACE);
-                    charBuffer = CharBuffer.allocate(2);
-                    byteBuffer = ByteBuffer.allocate(16);
-                }
-                int charCount = Character.isHighSurrogate(ch) && index + 1 < valueLength
-                    && Character.isLowSurrogate(value.charAt(index + 1)) ? 2 : 1;
-                charBuffer.clear();
-                for (int i = 0; i < charCount; i++) {
-                    charBuffer.put(value.charAt(index + i));
-                }
-                charBuffer.flip();
-                byteBuffer.clear();
-                encoder.encode(charBuffer, byteBuffer, false);
-                length += (long) byteBuffer.position() * 3L;
+                int charCount = isSurrogatePair(value, index) ? 2 : 1;
+                counter.addNonAscii(value, index, charCount);
                 index += charCount;
             }
-            if (limit >= 0 && length > limit) {
-                return length;
+            if (limit >= 0 && counter.length > limit) {
+                return counter.length;
             }
         }
-        return length;
+        return counter.length;
+    }
+
+    private static boolean isSurrogatePair(String value, int index) {
+        return Character.isHighSurrogate(value.charAt(index)) && index + 1 < value.length()
+            && Character.isLowSurrogate(value.charAt(index + 1));
+    }
+
+    private static final class EncodedLengthCounter {
+
+        private final Charset charset;
+
+        private final CharBuffer charBuffer = CharBuffer.allocate(2);
+
+        private final ByteBuffer byteBuffer = ByteBuffer.allocate(16);
+
+        private CharsetEncoder encoder;
+
+        private long length;
+
+        EncodedLengthCounter(Charset charset) {
+            this.charset = charset;
+        }
+
+        void addAscii(char ch) {
+            this.length += isUrlSafeAscii(ch) || ch == ' ' ? 1L : 3L;
+        }
+
+        void addNonAscii(String value, int index, int charCount) {
+            if (this.encoder == null) {
+                this.encoder = this.charset.newEncoder()
+                    .onMalformedInput(CodingErrorAction.REPLACE)
+                    .onUnmappableCharacter(CodingErrorAction.REPLACE);
+            }
+            this.charBuffer.clear();
+            for (int i = 0; i < charCount; i++) {
+                this.charBuffer.put(value.charAt(index + i));
+            }
+            this.charBuffer.flip();
+            this.byteBuffer.clear();
+            this.encoder.encode(this.charBuffer, this.byteBuffer, false);
+            this.length += this.byteBuffer.position() * 3L;
+        }
     }
 
     private static boolean isUrlSafeAscii(char ch) {
@@ -608,6 +671,29 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      */
     public boolean isBodyCached() {
         return this.cachedBody != null;
+    }
+
+    /**
+     * 构造期间解析出的请求体缓存结果
+     *
+     * @param body           完整缓存的请求体字节
+     * @param passthrough    是否跳过缓存并直接透传底层请求流
+     * @param overflowStream 未知长度超限时的无损透传流
+     */
+    private record CachedBody(byte[] body, boolean passthrough,
+        ServletInputStream overflowStream) {
+
+        static CachedBody cached(byte[] body) {
+            return new CachedBody(body, false, null);
+        }
+
+        static CachedBody skipped() {
+            return new CachedBody(null, true, null);
+        }
+
+        static CachedBody overflow(ServletInputStream overflowStream) {
+            return new CachedBody(null, false, overflowStream);
+        }
     }
 
     /**

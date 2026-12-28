@@ -27,7 +27,9 @@ import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedReader;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -42,7 +44,8 @@ class RepeatReadRequestWrapperCacheTest {
     @Test
     @DisplayName("默认上限与单参无界语义保持兼容，不存在(int)构造重载")
     void defaultLimitAndUnboundedSingleArgShouldBeCompatible() throws Exception {
-        assertThat(RepeatReadRequestWrapper.DEFAULT_MAX_CACHE_BYTES).isEqualTo(10 * 1024 * 1024);
+        int defaultMaxCacheBytes = RepeatReadRequestWrapper.DEFAULT_MAX_CACHE_BYTES;
+        assertThat(defaultMaxCacheBytes).isEqualTo(10 * 1024 * 1024);
         assertThatThrownBy(() -> RepeatReadRequestWrapper.class
             .getConstructor(HttpServletRequest.class, int.class))
             .isInstanceOf(NoSuchMethodException.class);
@@ -452,6 +455,225 @@ class RepeatReadRequestWrapperCacheTest {
         assertThat(invalidCharsetWrapper.getReader().readLine()).isEqualTo("{\"msg\":\"中文\"}");
     }
 
+    @Test
+    @DisplayName("跳过缓存的透传请求 getReader 只可读取一次且与 getInputStream 互斥")
+    void skippedPassthroughReaderShouldOnlyBeReadOnce() throws Exception {
+        byte[] body = "{\"msg\":\"中文\"}".getBytes(StandardCharsets.UTF_8);
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(jsonRequest(body), 0L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+
+        BufferedReader reader = wrapper.getReader();
+        assertThat(reader.readLine()).isEqualTo("{\"msg\":\"中文\"}");
+        assertThatThrownBy(wrapper::getReader).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(wrapper::getInputStream).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("表单请求无参数时缓存为空正文且不视为未缓存")
+    void emptyFormShouldCacheEmptyBody() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/form");
+        request.setContentType("application/x-www-form-urlencoded");
+
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request, 1024L);
+
+        assertThat(wrapper.isBodyCached()).isTrue();
+        assertThat(wrapper.getContentAsString()).isEmpty();
+        assertThat(wrapper.getCachedContent().size()).isZero();
+        assertThat(wrapper.getInputStream().readAllBytes()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("表单包含空名称、空值数组或空值元素时跳过空名称并按空值序列化其余项")
+    void formWithNullEntriesShouldSerializeNonNullSegments() throws Exception {
+        Map<String, String[]> form = new LinkedHashMap<>();
+        form.put(null, new String[] {"ignored"});
+        form.put("empty", null);
+        form.put("mixed", new String[] {null, "v"});
+        form.put("blank", new String[0]);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/form") {
+
+            @Override
+            public Map<String, String[]> getParameterMap() {
+                return form;
+            }
+        };
+        request.setContentType("application/x-www-form-urlencoded");
+        String expected = "empty=&mixed=v&blank=";
+
+        RepeatReadRequestWrapper strict = new RepeatReadRequestWrapper(request, 1024L);
+        assertThat(strict.getContentAsString()).isEqualTo(expected);
+
+        MockHttpServletRequest unboundedRequest = new MockHttpServletRequest("POST", "/form") {
+
+            @Override
+            public Map<String, String[]> getParameterMap() {
+                return form;
+            }
+        };
+        unboundedRequest.setContentType("application/x-www-form-urlencoded");
+        RepeatReadRequestWrapper unbounded = new RepeatReadRequestWrapper(unboundedRequest);
+        assertThat(unbounded.getContentAsString()).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("表单非 ASCII 与代理对参数按字符集编码，长度预检与写入结果一致")
+    void formUnicodeParametersShouldEncodeAndCheckLength() throws Exception {
+        String value = "中文😀 a/b";
+        String expected = "tag=" + URLEncoder.encode(value, StandardCharsets.UTF_8);
+        int serializedLength = expected.length();
+
+        MockHttpServletRequest boundaryRequest = formRequest("UTF-8", "tag", value);
+        RepeatReadRequestWrapper boundary = new RepeatReadRequestWrapper(boundaryRequest,
+            serializedLength);
+        assertThat(boundary.isBodyCached()).isTrue();
+        assertThat(boundary.getContentAsString()).isEqualTo(expected);
+
+        MockHttpServletRequest overLimitRequest = formRequest("UTF-8", "tag", value);
+        assertThatThrownBy(
+            () -> new RepeatReadRequestWrapper(overLimitRequest, serializedLength - 1))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+
+        MockHttpServletRequest unboundedRequest = formRequest("UTF-8", "tag", value);
+        RepeatReadRequestWrapper unbounded = new RepeatReadRequestWrapper(unboundedRequest);
+        assertThat(unbounded.getContentAsString()).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("表单序列化长度边界按名称、等号与值逐段校验")
+    void formSerializedBoundaryShouldBeCheckedSegmentBySegment() throws Exception {
+        MockHttpServletRequest nameFilledRequest = formRequest("UTF-8", "a", "1");
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(nameFilledRequest, 1L))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+
+        MockHttpServletRequest noValueRoomRequest = formRequest("UTF-8", "a", "1");
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(noValueRoomRequest, 2L))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+
+        MockHttpServletRequest exactRequest = formRequest("UTF-8", "a", "1");
+        RepeatReadRequestWrapper exact = new RepeatReadRequestWrapper(exactRequest, 3L);
+        assertThat(exact.getContentAsString()).isEqualTo("a=1");
+
+        MockHttpServletRequest longNameRequest = formRequest("UTF-8", "a".repeat(50), "1");
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(longNameRequest, 10L))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+
+        MockHttpServletRequest longValueRequest = formRequest("UTF-8", "a", "x".repeat(50));
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(longValueRequest, 10L))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+    }
+
+    @Test
+    @DisplayName("表单多参数超出上限时预检拒绝且分号前后长度累计正确")
+    void multipleFormSegmentsShouldCountSeparators() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/form");
+        request.setContentType("application/x-www-form-urlencoded");
+        request.setCharacterEncoding("UTF-8");
+        request.addParameter("a", "1");
+        request.addParameter("b", "2");
+
+        RepeatReadRequestWrapper exact = new RepeatReadRequestWrapper(request, 7L);
+        assertThat(exact.getContentAsString()).isEqualTo("a=1&b=2");
+
+        MockHttpServletRequest overflowRequest = new MockHttpServletRequest("POST", "/form");
+        overflowRequest.setContentType("application/x-www-form-urlencoded");
+        overflowRequest.setCharacterEncoding("UTF-8");
+        overflowRequest.addParameter("a", "1");
+        overflowRequest.addParameter("b", "2");
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(overflowRequest, 6L))
+            .isInstanceOf(RequestBodySizeExceededException.class);
+    }
+
+    @Test
+    @DisplayName("缓存输入流支持可用字节、跳过、单字节与数组读取、关闭及监听器拒绝")
+    void cachedInputStreamShouldSupportStandardOperations() throws Exception {
+        byte[] body = "abcdef".getBytes(StandardCharsets.UTF_8);
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(jsonRequest(body));
+        ServletInputStream stream = wrapper.getInputStream();
+
+        assertThat(stream.available()).isEqualTo(body.length);
+        assertThat(stream.skip(2)).isEqualTo(2);
+        assertThat(stream.read()).isEqualTo('c');
+        byte[] single = new byte[1];
+        assertThat(stream.read(single)).isEqualTo(1);
+        assertThat(single[0]).isEqualTo((byte) 'd');
+        byte[] remaining = new byte[2];
+        assertThat(stream.read(remaining, 0, 2)).isEqualTo(2);
+        assertThat(remaining).isEqualTo("ef".getBytes(StandardCharsets.UTF_8));
+        assertThat(stream.isFinished()).isTrue();
+        assertThat(stream.read()).isEqualTo(-1);
+        assertThatThrownBy(() -> stream.setReadListener(null))
+            .isInstanceOf(UnsupportedOperationException.class);
+        stream.close();
+    }
+
+    @Test
+    @DisplayName("未知长度溢出透传流支持逐字节、数组、跳过、关闭与监听器拒绝")
+    void overflowPassthroughStreamShouldSupportStandardOperations() throws Exception {
+        byte[] body = "abcdef".getBytes(StandardCharsets.UTF_8);
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(
+            unknownLengthRequest(new CountingServletInputStream(body, 2)), 3L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        ServletInputStream stream = wrapper.getInputStream();
+
+        assertThat(stream.isFinished()).isFalse();
+        assertThat(stream.read()).isEqualTo('a');
+        assertThat(stream.skip(1)).isEqualTo(1);
+        byte[] single = new byte[1];
+        assertThat(stream.read(single)).isEqualTo(1);
+        assertThat(single[0]).isEqualTo((byte) 'c');
+        assertThat(stream.available()).isNotNegative();
+        assertThat(stream.readAllBytes()).isEqualTo("def".getBytes(StandardCharsets.UTF_8));
+        assertThat(stream.isFinished()).isTrue();
+        assertThat(stream.read()).isEqualTo(-1);
+        assertThatThrownBy(() -> stream.setReadListener(null))
+            .isInstanceOf(UnsupportedOperationException.class);
+        stream.close();
+    }
+
+    @Test
+    @DisplayName("请求字符集声明为空时回退 UTF-8")
+    void emptyCharacterEncodingShouldFallbackUtf8() throws Exception {
+        byte[] body = "{\"msg\":\"中文\"}".getBytes(StandardCharsets.UTF_8);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/test") {
+
+            @Override
+            public String getCharacterEncoding() {
+                return "";
+            }
+        };
+        request.setContentType("application/json");
+        request.setContent(body);
+
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request);
+
+        assertThat(wrapper.getCharacterEncoding()).isEqualTo("UTF-8");
+        assertThat(wrapper.getContentAsString()).isEqualTo("{\"msg\":\"中文\"}");
+    }
+
+    @Test
+    @DisplayName("请求流偶发返回 0 字节时继续读取直到结束")
+    void zeroReadChunksShouldBeSkipped() throws Exception {
+        byte[] body = "abcdef".getBytes(StandardCharsets.UTF_8);
+        ZeroFirstServletInputStream strictStream = new ZeroFirstServletInputStream(body);
+        RepeatReadRequestWrapper strict = new RepeatReadRequestWrapper(
+            unknownLengthRequest(strictStream), 100L);
+        assertThat(strict.getContentAsString()).isEqualTo("abcdef");
+
+        ZeroFirstServletInputStream softStream = new ZeroFirstServletInputStream(body);
+        RepeatReadRequestWrapper soft = new RepeatReadRequestWrapper(
+            unknownLengthRequest(softStream), 100L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(soft.getContentAsString()).isEqualTo("abcdef");
+    }
+
+    private MockHttpServletRequest formRequest(String encoding, String name, String value) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/form");
+        request.setContentType("application/x-www-form-urlencoded");
+        request.setCharacterEncoding(encoding);
+        request.addParameter(name, value);
+        return request;
+    }
+
     private MockHttpServletRequest jsonRequest(byte[] body) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/test");
         request.setContentType("application/json");
@@ -530,6 +752,54 @@ class RepeatReadRequestWrapperCacheTest {
 
         int bytesRead() {
             return this.stream.bytesRead;
+        }
+    }
+
+    private static final class ZeroFirstServletInputStream extends ServletInputStream {
+
+        private final byte[] data;
+
+        private int position;
+
+        private boolean returnedZero;
+
+        ZeroFirstServletInputStream(byte[] data) {
+            this.data = data;
+        }
+
+        @Override
+        public int read() {
+            return this.position >= this.data.length ? -1 : this.data[this.position++] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            if (this.position >= this.data.length) {
+                return -1;
+            }
+            if (!this.returnedZero) {
+                this.returnedZero = true;
+                return 0;
+            }
+            int count = Math.min(len, this.data.length - this.position);
+            System.arraycopy(this.data, this.position, b, off, count);
+            this.position += count;
+            return count;
+        }
+
+        @Override
+        public boolean isFinished() {
+            return this.position >= this.data.length;
+        }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
+
+        @Override
+        public void setReadListener(ReadListener readListener) {
+            // 同步测试流不支持异步监听器
         }
     }
 
