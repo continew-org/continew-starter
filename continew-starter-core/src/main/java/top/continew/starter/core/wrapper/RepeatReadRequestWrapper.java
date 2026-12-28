@@ -16,6 +16,7 @@
 
 package top.continew.starter.core.wrapper;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -282,7 +283,8 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         this.formParametersIncludeBody = cached.formBody || cached.containerFormParameters;
     }
 
-    private CachedBody readBody(HttpServletRequest request, FastByteArrayOutputStream cache,
+    private CachedBody readBody(@NonNull HttpServletRequest request,
+        FastByteArrayOutputStream cache,
         long contentLength, long maxCacheBytes, OverflowPolicy policy) throws IOException {
         if (ServletUtils.isMultipart(request)) {
             return CachedBody.skipped();
@@ -296,7 +298,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return this.cacheBoundedBody(request, cache, contentLength, maxCacheBytes, policy);
     }
 
-    private CachedBody cacheUnboundedBody(HttpServletRequest request,
+    private CachedBody cacheUnboundedBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache) throws IOException {
         if (ServletUtils.isForm(request)) {
             this.writeRequestParametersToCachedContent(cache, -1L);
@@ -306,7 +308,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.cached(cache.toByteArray());
     }
 
-    private CachedBody cacheBoundedBody(HttpServletRequest request,
+    private CachedBody cacheBoundedBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache, long contentLength, long maxCacheBytes,
         OverflowPolicy policy) throws IOException {
         boolean soft = policy == OverflowPolicy.PASSTHROUGH;
@@ -348,13 +350,13 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @throws IOException                      读取失败
      * @throws RequestBodySizeExceededException 请求体超过上限
      */
-    private CachedBody cacheRawFormBody(HttpServletRequest request,
+    private CachedBody cacheRawFormBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache, long maxCacheBytes) throws IOException {
         this.copyBodyWithStrictLimit(request.getInputStream(), cache, maxCacheBytes);
         return CachedBody.formCached(cache.toByteArray());
     }
 
-    private CachedBody cacheSoftBody(HttpServletRequest request,
+    private CachedBody cacheSoftBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache, long maxCacheBytes) throws IOException {
         ServletInputStream overflowStream = this.copyBodyWithSoftLimit(request.getInputStream(),
             cache, maxCacheBytes);
@@ -365,7 +367,8 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.overflow(overflowStream);
     }
 
-    private static boolean shouldSkipSoftCaching(HttpServletRequest request, long contentLength,
+    private static boolean shouldSkipSoftCaching(@NonNull HttpServletRequest request,
+        long contentLength,
         long maxCacheBytes, OverflowPolicy policy) {
         if (policy != OverflowPolicy.PASSTHROUGH) {
             return false;

@@ -44,6 +44,12 @@
             <artifactId>spring-webmvc</artifactId>
         </dependency>
 
+        <!-- JSpecify 空安全注解（与 Spring 7 保持一致） -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
         <!-- Jakarta Servlet（原 Javax Servlet） -->
         <dependency>
             <groupId>jakarta.servlet</groupId>
