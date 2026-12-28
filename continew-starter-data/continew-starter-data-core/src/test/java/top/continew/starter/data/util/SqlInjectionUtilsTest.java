@@ -66,6 +66,22 @@ class SqlInjectionUtilsTest {
     }
 
     /**
+     * 单引号后的关键字或注释符号跨行出现时仍命中注释检测；引号后无敏感特征时不误报。
+     */
+    @Test
+    void shouldDetectCommentAcrossLinesAndBoundaries() {
+        assertTrue(SqlInjectionUtils.check("abc'\n or 1=1"));
+        assertTrue(SqlInjectionUtils.check("abc'\nunion\nselect 1"));
+        assertTrue(SqlInjectionUtils.check("abc'\n--comment"));
+        assertTrue(SqlInjectionUtils.check("abc'\n/* comment */"));
+        assertTrue(SqlInjectionUtils.check("abc'\nsafe; another"));
+        assertTrue(SqlInjectionUtils.check("a'\nnormal line\nb' or '1'='1"));
+        assertFalse(SqlInjectionUtils.check("a'\nsafe\nb"));
+        assertFalse(SqlInjectionUtils.check("'single line string'"));
+        assertFalse(SqlInjectionUtils.check("it's fine text"));
+    }
+
+    /**
      * 语句结构与永真条件命中语法检测。
      */
     @Test

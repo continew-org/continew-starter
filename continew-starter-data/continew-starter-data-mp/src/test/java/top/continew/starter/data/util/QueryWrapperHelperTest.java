@@ -83,18 +83,21 @@ class QueryWrapperHelperTest {
         QueryWrapper<Object> ignored = new QueryWrapper<>();
         QueryWrapperHelper.sort(ignored, null);
         QueryWrapperHelper.sort(ignored, Sort.unsorted());
-        QueryWrapperHelper.sort(null, Sort.by("id"));
         assertThat(ignored.getSqlSegment()).doesNotContain("ORDER BY");
+        assertThatThrownBy(() -> QueryWrapperHelper.sort(null, Sort.by("id")))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
+        assertThatThrownBy(() -> QueryWrapperHelper.sort(null, null))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
 
         Sort prohibitedSort = Sort.by("information_schema");
         assertThatThrownBy(() -> QueryWrapperHelper.sort(ignored, prohibitedSort))
-            .isInstanceOf(BadRequestException.class);
+            .isInstanceOf(BadRequestException.class).hasMessageContaining("排序字段");
         Sort malformedSort = Sort.by("bad prop");
         assertThatThrownBy(() -> QueryWrapperHelper.build(null, malformedSort))
-            .isInstanceOf(BadRequestException.class);
+            .isInstanceOf(BadRequestException.class).hasMessageContaining("无效的排序字段");
         Sort injectedSort = Sort.by("id; drop table mp_user");
         assertThatThrownBy(() -> QueryWrapperHelper.build(null, injectedSort))
-            .isInstanceOf(BadRequestException.class);
+            .isInstanceOf(BadRequestException.class).hasMessageContaining("排序字段");
     }
 
     /**
@@ -145,16 +148,21 @@ class QueryWrapperHelperTest {
     }
 
     /**
-     * 空字段列表返回原封装对象，null 封装对象抛出 IllegalArgumentException。
+     * 空字段列表或空查询返回原封装对象并保留已有条件与排序，null 封装对象抛出
+     * IllegalArgumentException。
      */
     @Test
-    void shouldRejectNullQueryWrapper() {
+    void shouldRejectNullQueryWrapperAndPreserveExistingWrapper() {
         DeptQuery query = new DeptQuery(10L);
         List<Field> emptyFields = Collections.emptyList();
         QueryWrapper<Object> wrapper = new QueryWrapper<>();
+        wrapper.eq("existing_col", "v").orderByDesc("existing_col");
+        QueryWrapper<Object> result = QueryWrapperHelper.build(null, emptyFields, wrapper);
+        assertThat(result).isSameAs(wrapper);
+        assertThat(result.getSqlSegment()).contains("existing_col =", "ORDER BY existing_col DESC");
         assertThat(QueryWrapperHelper.build(query, emptyFields, wrapper)).isSameAs(wrapper);
         assertThatThrownBy(() -> QueryWrapperHelper.build(query, emptyFields, null))
-            .isInstanceOf(IllegalArgumentException.class);
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
     }
 
     /**

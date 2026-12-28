@@ -20,8 +20,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import cn.hutool.extra.spring.SpringUtil;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -86,6 +91,25 @@ class QueryConditionUtilsTest {
         QueryConditionUtils.applyConditions(new ColumnQuery(), Collections.emptyList(), wrapper,
             new RecordingApplier());
         assertThat(wrapper.sql.toString()).isEmpty();
+    }
+
+    /**
+     * 公开方法在封装对象为 null 时统一抛出 IllegalArgumentException，与三参 build 契约一致。
+     */
+    @Test
+    void shouldRejectNullQueryWrapper() {
+        RecordingApplier applier = new RecordingApplier();
+        assertThatThrownBy(() -> QueryConditionUtils.applyConditions(null, Collections.emptyList(),
+            null, applier)).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("queryWrapper 不能为空");
+        assertThatThrownBy(() -> QueryConditionUtils.applyConditions(new ColumnQuery(),
+            Collections.emptyList(), null, applier)).isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("queryWrapper 不能为空");
+        assertThatThrownBy(() -> QueryConditionUtils.applySort(null, null, applier))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
+        assertThatThrownBy(
+            () -> QueryConditionUtils.applySort(null, Sort.by("id"), applier))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
     }
 
     /**
@@ -255,6 +279,29 @@ class QueryConditionUtilsTest {
     }
 
     /**
+     * 条件构建的非预期异常日志仅记录查询对象类型与字段名，不输出查询对象或字段值。
+     */
+    @Test
+    void shouldRedactQueryValuesInErrorLog() throws Exception {
+        ListAppender<ILoggingEvent> appender = attachLogAppender();
+        try {
+            Field foreignField = ForeignQuery.class.getDeclaredField("name");
+            SensitiveQuery query = new SensitiveQuery();
+            assertThatThrownBy(() -> QueryConditionUtils.applyConditions(query,
+                List.of(foreignField), new RecordingWrapper(), new RecordingApplier()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Build query wrapper failed for field: name");
+            assertThat(appender.list).hasSize(1);
+            ILoggingEvent event = appender.list.get(0);
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getFormattedMessage()).contains("QueryType: SensitiveQuery",
+                "Field: name").doesNotContain(SensitiveQuery.SECRET);
+        } finally {
+            detachLogAppender(appender);
+        }
+    }
+
+    /**
      * 排序字段先经注入检查与标识符白名单校验，再按升序/降序转换列名后应用。
      */
     @Test
@@ -269,15 +316,44 @@ class QueryConditionUtilsTest {
         RecordingWrapper emptyWrapper = new RecordingWrapper();
         QueryConditionUtils.applySort(emptyWrapper, Sort.unsorted(), applier);
         QueryConditionUtils.applySort(emptyWrapper, null, applier);
-        QueryConditionUtils.applySort(null, Sort.by("id"), applier);
         assertThat(emptyWrapper.sql.toString()).isEmpty();
 
         Sort injectedSort = Sort.by("id; drop table t");
         assertThatThrownBy(() -> QueryConditionUtils.applySort(wrapper, injectedSort, applier))
-            .isInstanceOf(BadRequestException.class);
+            .isInstanceOf(BadRequestException.class).hasMessageContaining("排序字段");
         Sort badPropSort = Sort.by("bad prop");
         assertThatThrownBy(() -> QueryConditionUtils.applySort(wrapper, badPropSort, applier))
-            .isInstanceOf(BadRequestException.class);
+            .isInstanceOf(BadRequestException.class).hasMessageContaining("无效的排序字段");
+    }
+
+    /**
+     * 挂载日志收集器，用于断言异常日志的脱敏内容。
+     *
+     * @return 已启动的日志收集器
+     */
+    private static ListAppender<ILoggingEvent> attachLogAppender() {
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger().addAppender(appender);
+        return appender;
+    }
+
+    /**
+     * 卸载日志收集器。
+     *
+     * @param appender 日志收集器
+     */
+    private static void detachLogAppender(ListAppender<ILoggingEvent> appender) {
+        logger().detachAppender(appender);
+    }
+
+    /**
+     * 获取查询条件工具类使用的日志记录器。
+     *
+     * @return logback 日志记录器
+     */
+    private static Logger logger() {
+        return (Logger) LoggerFactory.getLogger(QueryConditionUtils.class);
     }
 
     /**
@@ -480,12 +556,18 @@ class QueryConditionUtilsTest {
     }
 
     /**
-     * 空集合条件对象。
+     * 空集合与空数组条件对象。
      */
     private static final class EmptyCollectionQuery {
 
         @Query(type = QueryType.IN)
         private List<Integer> ids = Collections.emptyList();
+
+        @Query(type = QueryType.IN)
+        private int[] arrayIds = {};
+
+        @Query(type = QueryType.NOT_IN)
+        private Set<Integer> excludedIds = Collections.emptySet();
     }
 
     /**
@@ -601,6 +683,19 @@ class QueryConditionUtilsTest {
 
         @Query(type = QueryType.EQ)
         private Long deptId = 10L;
+    }
+
+    /**
+     * 含敏感字段且 toString 暴露字段值的查询条件对象。
+     */
+    private static final class SensitiveQuery {
+
+        private static final String SECRET = "secret-password-value";
+
+        @Override
+        public String toString() {
+            return "SensitiveQuery{password='" + SECRET + "'}";
+        }
     }
 
     /**

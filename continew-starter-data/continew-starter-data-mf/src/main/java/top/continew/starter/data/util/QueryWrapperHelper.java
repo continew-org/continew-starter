@@ -18,6 +18,7 @@ package top.continew.starter.data.util;
 
 import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.data.domain.Sort;
+import top.continew.starter.core.exception.BadRequestException;
 import top.continew.starter.core.util.ReflectUtils;
 
 import java.lang.reflect.Field;
@@ -53,10 +54,13 @@ public class QueryWrapperHelper {
     /**
      * 构建 QueryWrapper
      *
+     * <p>query 为 null 时仍应用排序；sort 为 null 或未排序时不设置排序。</p>
+     *
      * @param query 查询条件
      * @param sort  排序条件
      * @param <Q>   查询条件数据类型
      * @return QueryWrapper
+     * @throws BadRequestException 如果排序字段包含 SQL 注入特征或不是合法标识符
      * @since 2.5.2
      */
     public static <Q> QueryWrapper build(Q query, Sort sort) {
@@ -74,9 +78,11 @@ public class QueryWrapperHelper {
     /**
      * 构建 QueryWrapper
      *
+     * <p>query 为 null 或 fields 为 null、空时不做任何条件处理并返回原封装对象。</p>
+     *
      * @param query        查询条件
      * @param fields       查询条件字段列表
-     * @param queryWrapper QueryWrapper
+     * @param queryWrapper QueryWrapper，不能为 null
      * @param <Q>          查询条件数据类型
      * @return QueryWrapper
      * @throws IllegalArgumentException 如果 queryWrapper 为 null

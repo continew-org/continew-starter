@@ -55,17 +55,23 @@ public class QueryConditionUtils {
     /**
      * 解析查询条件对象的字段并应用查询条件
      *
+     * <p>query 为 null 或 fields 为 null、空时不做任何处理。</p>
+     *
      * @param query        查询条件
      * @param fields       查询条件字段列表
-     * @param queryWrapper 查询条件封装对象
+     * @param queryWrapper 查询条件封装对象，不能为 null
      * @param applier      查询条件应用器
      * @param <W>          查询条件封装对象类型
+     * @throws IllegalArgumentException 如果 queryWrapper 为 null
      * @since 3.1.0
      */
     public static <W> void applyConditions(Object query,
         List<Field> fields,
         W queryWrapper,
         QueryConditionApplier<W> applier) {
+        if (queryWrapper == null) {
+            throw new IllegalArgumentException("queryWrapper 不能为空");
+        }
         if (query == null || CollUtil.isEmpty(fields)) {
             return;
         }
@@ -80,15 +86,23 @@ public class QueryConditionUtils {
     /**
      * 校验并应用排序条件
      *
-     * @param queryWrapper 查询条件封装对象
+     * <p>sort 为 null 或未排序时不应用任何排序条件。排序字段先按原始值做 SQL 注入检查，
+     * 再经标识符白名单校验后转换为下划线列名。</p>
+     *
+     * @param queryWrapper 查询条件封装对象，不能为 null
      * @param sort         排序条件
      * @param applier      查询条件应用器
      * @param <W>          查询条件封装对象类型
+     * @throws IllegalArgumentException 如果 queryWrapper 为 null
+     * @throws BadRequestException      如果排序字段包含 SQL 注入特征或不是合法标识符
      * @since 3.1.0
      */
     public static <W> void applySort(W queryWrapper, Sort sort,
         QueryConditionApplier<W> applier) {
-        if (queryWrapper == null || sort == null || sort.isUnsorted()) {
+        if (queryWrapper == null) {
+            throw new IllegalArgumentException("queryWrapper 不能为空");
+        }
+        if (sort == null || sort.isUnsorted()) {
             return;
         }
         for (Sort.Order order : sort) {
@@ -138,9 +152,10 @@ public class QueryConditionUtils {
         } catch (BadRequestException e) {
             throw e;
         } catch (Exception e) {
-            LOGGER.error("Build query wrapper occurred an error. Query: {}, Field: {}.", query,
-                field, e);
+            String queryType = query == null ? "null" : query.getClass().getSimpleName();
             String fieldName = field == null ? "null" : field.getName();
+            LOGGER.error("Build query wrapper occurred an error. QueryType: {}, Field: {}.",
+                queryType, fieldName, e);
             throw new IllegalStateException("Build query wrapper failed for field: " + fieldName,
                 e);
         }
@@ -194,13 +209,11 @@ public class QueryConditionUtils {
             case LIKE_RIGHT -> consumers.add(q -> applier.likeRight(q, columnName, fieldValue));
             case IN -> {
                 List<Object> values = toValueList(fieldValue, columnName);
-                ValidationUtils.throwIfEmpty(values, "[{}] 不能为空", columnName);
                 ValidationUtils.throwIf(values.contains(null), "[{}] 不能包含空元素", columnName);
                 consumers.add(q -> applier.in(q, columnName, values));
             }
             case NOT_IN -> {
                 List<Object> values = toValueList(fieldValue, columnName);
-                ValidationUtils.throwIfEmpty(values, "[{}] 不能为空", columnName);
                 ValidationUtils.throwIf(values.contains(null), "[{}] 不能包含空元素", columnName);
                 consumers.add(q -> applier.notIn(q, columnName, values));
             }
