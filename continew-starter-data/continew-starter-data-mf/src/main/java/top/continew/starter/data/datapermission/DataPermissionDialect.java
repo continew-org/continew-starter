@@ -69,14 +69,27 @@ public class DataPermissionDialect extends CommonsDialectImpl {
 
     @Override
     public String forSelectByQuery(QueryWrapper queryWrapper) {
-        if (!dataPermissionFilter.isFilter() || Boolean.TRUE.equals(CPI
-            .getContext(queryWrapper, DATA_PERMISSION_APPLIED_KEY))) {
+        if (shouldSkip(queryWrapper)) {
             return super.forSelectByQuery(queryWrapper);
         }
         DataPermission dataPermission = DataPermissionAspect.currentDataPermission();
         if (dataPermission == null) {
             return super.forSelectByQuery(queryWrapper);
         }
+        DataPermissionCurrentUser currentUser = resolveCurrentUser();
+        if (isAllScope(currentUser.getRoles())) {
+            return super.forSelectByQuery(queryWrapper);
+        }
+        applyCondition(queryWrapper, dataPermission, currentUser);
+        return super.forSelectByQuery(queryWrapper);
+    }
+
+    private boolean shouldSkip(QueryWrapper queryWrapper) {
+        return !dataPermissionFilter.isFilter() || Boolean.TRUE.equals(CPI
+            .getContext(queryWrapper, DATA_PERMISSION_APPLIED_KEY));
+    }
+
+    private DataPermissionCurrentUser resolveCurrentUser() {
         DataPermissionCurrentUser currentUser = dataPermissionFilter.getCurrentUser();
         if (currentUser == null) {
             throw new IllegalStateException("Data permission current user must not be null");
@@ -85,6 +98,10 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         if (roles == null || roles.isEmpty()) {
             throw new IllegalStateException("Data permission roles must not be empty");
         }
+        return currentUser;
+    }
+
+    private static boolean isAllScope(Set<DataPermissionCurrentUser.CurrentUserRole> roles) {
         boolean allScope = false;
         for (DataPermissionCurrentUser.CurrentUserRole role : roles) {
             if (role == null) {
@@ -96,20 +113,23 @@ public class DataPermissionDialect extends CommonsDialectImpl {
             }
             allScope = allScope || DataScope.ALL.equals(dataScope);
         }
-        if (allScope) {
-            return super.forSelectByQuery(queryWrapper);
+        return allScope;
+    }
+
+    private void applyCondition(QueryWrapper queryWrapper, DataPermission dataPermission,
+        DataPermissionCurrentUser currentUser) {
+        QueryCondition combined = buildCombinedCondition(dataPermission, currentUser,
+            currentUser.getRoles());
+        if (combined == null) {
+            return;
         }
-        QueryCondition combined = buildCombinedCondition(dataPermission, currentUser, roles);
-        if (combined != null) {
-            QueryCondition wrappedPermission = new Brackets(combined);
-            QueryCondition existingWhere = CPI.getWhereQueryCondition(queryWrapper);
-            QueryCondition whereCondition = existingWhere != null && existingWhere.checkEffective()
-                ? new Brackets(existingWhere).and(wrappedPermission)
-                : wrappedPermission;
-            CPI.setWhereQueryCondition(queryWrapper, whereCondition);
-            CPI.putContext(queryWrapper, DATA_PERMISSION_APPLIED_KEY, Boolean.TRUE);
-        }
-        return super.forSelectByQuery(queryWrapper);
+        QueryCondition wrappedPermission = new Brackets(combined);
+        QueryCondition existingWhere = CPI.getWhereQueryCondition(queryWrapper);
+        QueryCondition whereCondition = existingWhere != null && existingWhere.checkEffective()
+            ? new Brackets(existingWhere).and(wrappedPermission)
+            : wrappedPermission;
+        CPI.setWhereQueryCondition(queryWrapper, whereCondition);
+        CPI.putContext(queryWrapper, DATA_PERMISSION_APPLIED_KEY, Boolean.TRUE);
     }
 
     private QueryCondition buildCombinedCondition(DataPermission dataPermission,

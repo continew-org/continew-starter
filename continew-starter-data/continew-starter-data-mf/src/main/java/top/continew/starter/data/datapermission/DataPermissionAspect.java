@@ -67,39 +67,42 @@ public class DataPermissionAspect {
 
     /**
      * 保留的兼容入口：注解上下文由 {@link #aroundMethod} 统一维护，本方法不带 advice 注解，
-     * 切面织入不会重复压栈。
+     * 切面织入不会重复压栈；保留至 4.0.0 移除。
      *
      * @param dataPermission 数据权限注解
      * @since 3.1.0
      * @deprecated 直接调用 {@link #aroundMethod} 或由切面自动织入维护上下文
      */
     @Deprecated(since = "3.1.0")
+    @SuppressWarnings("java:S1133")
     public void beforeMethod(DataPermission dataPermission) {
         push(dataPermission);
     }
 
     /**
      * 保留的兼容入口：注解上下文由 {@link #aroundMethod} 统一维护，本方法不带 advice 注解，
-     * 切面织入不会重复清理。
+     * 切面织入不会重复清理；保留至 4.0.0 移除。
      *
      * @param dataPermission 数据权限注解
      * @since 3.1.0
      * @deprecated 直接调用 {@link #aroundMethod} 或由切面自动织入维护上下文
      */
     @Deprecated(since = "3.1.0")
+    @SuppressWarnings("java:S1133")
     public void afterMethod(DataPermission dataPermission) {
         pop();
     }
 
     /**
      * 保留的兼容入口：注解上下文由 {@link #aroundMethod} 统一维护，本方法不带 advice 注解，
-     * 切面织入不会重复清理。
+     * 切面织入不会重复清理；保留至 4.0.0 移除。
      *
      * @param dataPermission 数据权限注解
      * @since 3.1.0
      * @deprecated 直接调用 {@link #aroundMethod} 或由切面自动织入维护上下文
      */
     @Deprecated(since = "3.1.0")
+    @SuppressWarnings("java:S1133")
     public void afterThrowingMethod(DataPermission dataPermission) {
         pop();
     }
