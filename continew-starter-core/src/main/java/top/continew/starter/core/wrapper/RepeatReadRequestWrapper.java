@@ -493,7 +493,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             return super.getParameterMap();
         }
         Map<String, String[]> parameters = this.parseFormParametersOnce();
-        Map<String, String[]> copy = new LinkedHashMap<>(parameters.size());
+        Map<String, String[]> copy = LinkedHashMap.newLinkedHashMap(parameters.size());
         for (Map.Entry<String, String[]> entry : parameters.entrySet()) {
             copy.put(entry.getKey(), entry.getValue().clone());
         }
@@ -793,40 +793,42 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             this.encoder.reset();
             this.byteBuffer.clear();
             CharBuffer input = CharBuffer.wrap(value, start, end);
+            if (this.encodeRange(input)) {
+                this.flush();
+            }
+        }
+
+        private boolean encodeRange(CharBuffer input) {
             boolean endOfInput = false;
-            boolean encoding = true;
-            while (encoding) {
+            while (true) {
                 int inputPosition = input.position();
                 CoderResult result = this.encoder.encode(input, this.byteBuffer, endOfInput);
                 boolean progressed = input.position() > inputPosition
                     || this.byteBuffer.position() > 0;
                 this.collectBytes();
                 if (this.exceedsLimit()) {
-                    return;
+                    return false;
                 }
-                if (result.isUnderflow()) {
-                    if (endOfInput) {
-                        encoding = false;
-                    } else {
-                        endOfInput = true;
-                    }
-                } else if (result.isOverflow()) {
+                if (result.isOverflow()) {
                     if (!progressed) {
                         // 编码器无进展时终止估算，避免死循环
-                        return;
+                        return false;
                     }
-                } else {
-                    encoding = false;
+                    continue;
                 }
+                if (!result.isUnderflow() || endOfInput) {
+                    return true;
+                }
+                endOfInput = true;
             }
-            this.flush();
         }
 
         private void flush() {
             while (true) {
                 CoderResult result = this.encoder.flush(this.byteBuffer);
+                boolean progressed = this.byteBuffer.position() > 0;
                 this.collectBytes();
-                if (this.exceedsLimit() || !result.isOverflow()) {
+                if (this.exceedsLimit() || !result.isOverflow() || !progressed) {
                     return;
                 }
             }
