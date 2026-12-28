@@ -42,9 +42,14 @@ public class ExportFileNameUtils {
         Pattern.compile("[\\\\/:*?\"<>|;\\p{Cntrl}]");
 
     /**
-     * 首尾残留的点与空白：结尾的点与空格在 Windows 下非法，开头的点会形成隐藏文件
+     * 开头的点与空白：开头的点会形成隐藏文件
      */
-    private static final Pattern EDGE_CHAR_PATTERN = Pattern.compile("^[.\\s]+|[.\\s]+$");
+    private static final Pattern LEADING_EDGE_CHAR_PATTERN = Pattern.compile("^[.\\s]+");
+
+    /**
+     * 结尾的点与空白：结尾的点与空格在 Windows 下非法
+     */
+    private static final Pattern TRAILING_EDGE_CHAR_PATTERN = Pattern.compile("[.\\s]+$");
 
     private ExportFileNameUtils() {
     }
@@ -69,7 +74,8 @@ public class ExportFileNameUtils {
         if (name.length() > MAX_LENGTH) {
             name = name.substring(0, MAX_LENGTH);
         }
-        name = EDGE_CHAR_PATTERN.matcher(name).replaceAll(StringConstants.EMPTY);
+        name = LEADING_EDGE_CHAR_PATTERN.matcher(name).replaceAll(StringConstants.EMPTY);
+        name = TRAILING_EDGE_CHAR_PATTERN.matcher(name).replaceAll(StringConstants.EMPTY);
         return CharSequenceUtil.isBlank(name) ? CrudConstants.DEFAULT_EXPORT_FILE_NAME : name;
     }
 }

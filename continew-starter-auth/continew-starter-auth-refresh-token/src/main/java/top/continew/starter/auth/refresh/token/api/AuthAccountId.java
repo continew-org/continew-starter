@@ -39,7 +39,7 @@ public record AuthAccountId(String accountType, Long userId) {
 
     private static final String SEPARATOR = "-";
 
-    private static final Pattern ACCOUNT_TYPE_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
+    private static final Pattern ACCOUNT_TYPE_PATTERN = Pattern.compile("[A-Za-z]\\w*");
 
     public AuthAccountId {
         Objects.requireNonNull(userId, "用户 ID 不能为空");
