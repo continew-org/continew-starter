@@ -102,28 +102,43 @@ public class FileUploadUtils {
                 throw new IOException("非法文件名: " + originalFilename);
             }
             Files.createDirectories(basePath);
-            // 写入目标目录内的临时文件后再原子替换，避免跟随已存在的目标符号链接写穿目录外
-            Path tempPath = Files.createTempFile(basePath, ".upload-", ".tmp");
-            try {
-                try (InputStream inputStream = multipartFile.getInputStream()) {
-                    Files.copy(inputStream, tempPath, StandardCopyOption.REPLACE_EXISTING);
-                }
-                moveReplacing(tempPath, destPath);
-                tempPath = null;
-                return destPath.toFile();
-            } finally {
-                if (tempPath != null) {
-                    try {
-                        Files.deleteIfExists(tempPath);
-                    } catch (IOException e) {
-                        LOGGER.warn("删除上传临时文件失败: {}", tempPath, e);
-                    }
-                }
-            }
+            writeFile(multipartFile, basePath, destPath);
+            return destPath.toFile();
         } catch (Exception e) {
             LOGGER.error(e.getMessage(), e);
         }
         return null;
+    }
+
+    private static void writeFile(MultipartFile multipartFile, Path basePath,
+        Path destPath) throws IOException {
+        // 写入目标目录内的临时文件后再原子替换，避免跟随已存在的目标符号链接写穿目录外；
+        // 临时文件（.upload-*.tmp）在替换或清理前于目标目录内短暂可见
+        Path tempPath = Files.createTempFile(basePath, ".upload-", ".tmp");
+        try {
+            copyToTempFile(multipartFile, tempPath);
+            moveReplacing(tempPath, destPath);
+            tempPath = null;
+        } finally {
+            if (tempPath != null) {
+                deleteTempFileQuietly(tempPath);
+            }
+        }
+    }
+
+    private static void copyToTempFile(MultipartFile multipartFile,
+        Path tempPath) throws IOException {
+        try (InputStream inputStream = multipartFile.getInputStream()) {
+            Files.copy(inputStream, tempPath, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void deleteTempFileQuietly(Path tempPath) {
+        try {
+            Files.deleteIfExists(tempPath);
+        } catch (IOException e) {
+            LOGGER.warn("删除上传临时文件失败: {}", tempPath, e);
+        }
     }
 
     private static String resolveFilenamePrefix(String filename) {

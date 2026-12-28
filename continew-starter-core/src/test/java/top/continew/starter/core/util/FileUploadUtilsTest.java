@@ -105,19 +105,23 @@ class FileUploadUtilsTest {
     void shouldStripPathComponentsOnUpload(String originalFilename, @TempDir Path tempDir) {
         MockMultipartFile multipartFile = new MockMultipartFile("file", originalFilename,
             MediaType.TEXT_PLAIN_VALUE, "upload".getBytes(StandardCharsets.UTF_8));
-        File dest = FileUploadUtils.upload(multipartFile, tempDir.toString(), false);
-        assertThat(dest).isNotNull().hasParent(tempDir.toFile());
-        assertThat(dest.getName()).matches(UUID_NAME_PATTERN);
+        File uuidDest = FileUploadUtils.upload(multipartFile, tempDir.toString(), false);
+        assertThat(uuidDest).isNotNull().hasParent(tempDir.toFile());
+        assertThat(uuidDest.getName()).matches(UUID_NAME_PATTERN);
+
+        File keepDest = FileUploadUtils.upload(multipartFile, tempDir.toString(), true);
+        assertThat(keepDest).isNotNull().hasParent(tempDir.toFile());
+        assertThat(keepDest.getName()).matches("^evil-\\d{17}\\.txt$");
     }
 
     @Test
-    @DisplayName("上传失败时返回 null 且不留下临时文件")
+    @DisplayName("目标目录路径被同名文件占用时上传返回 null 且不残留文件")
     void shouldReturnNullWhenUploadFails(@TempDir Path tempDir) throws IOException {
         File blockingFile = tempDir.resolve("blocked.txt").toFile();
         assertThat(blockingFile.createNewFile()).isTrue();
         MockMultipartFile multipartFile = new MockMultipartFile("file", "report.txt",
             MediaType.TEXT_PLAIN_VALUE, "upload".getBytes(StandardCharsets.UTF_8));
-        // 目标路径是一个已存在的文件而非目录，父目录创建失败后写入必然失败
+        // 目标目录路径已存在同名文件，创建目录失败，上传在写入临时文件前即终止
         File dest = FileUploadUtils.upload(multipartFile, blockingFile.getPath(), true);
         assertThat(dest).isNull();
         try (Stream<Path> entries = Files.list(tempDir)) {
@@ -174,7 +178,8 @@ class FileUploadUtilsTest {
     void shouldRejectNullOrBlankUploadArguments(@TempDir Path tempDir) {
         MockMultipartFile multipartFile = new MockMultipartFile("file", "report.txt",
             MediaType.TEXT_PLAIN_VALUE, "upload".getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> FileUploadUtils.upload(null, tempDir.toString(), false))
+        String tempPath = tempDir.toString();
+        assertThatThrownBy(() -> FileUploadUtils.upload(null, tempPath, false))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> FileUploadUtils.upload(multipartFile, null, false))
             .isInstanceOf(IllegalArgumentException.class);
@@ -199,8 +204,7 @@ class FileUploadUtilsTest {
         try (MockedStatic<IdUtil> idUtil = mockStatic(IdUtil.class)) {
             idUtil.when(IdUtil::fastSimpleUUID).thenReturn(FIXED_UUID);
             File dest = FileUploadUtils.upload(multipartFile, tempDir.toString(), false);
-            assertThat(dest).isNotNull();
-            assertThat(dest.getName()).isEqualTo(FIXED_UUID + ".txt");
+            assertThat(dest).isNotNull().hasName(FIXED_UUID + ".txt");
         }
         assertThat(Files.isSymbolicLink(destPath)).isFalse();
         assertThat(Files.readAllBytes(destPath)).isEqualTo(content);
@@ -359,14 +363,15 @@ class FileUploadUtilsTest {
     @DisplayName("下载参数为空时抛出 NullPointerException")
     void shouldRejectNullDownloadArguments(@TempDir Path tempDir) throws IOException {
         File file = Files.writeString(tempDir.resolve("report.txt"), "content").toFile();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        InputStream inputStream = new ByteArrayInputStream(new byte[0]);
         assertThatThrownBy(() -> FileUploadUtils.download(null, file))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> FileUploadUtils.download(new MockHttpServletResponse(),
-            (File) null)).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> FileUploadUtils.download(null,
-            new ByteArrayInputStream(new byte[0]), "report.txt"))
+        assertThatThrownBy(() -> FileUploadUtils.download(response, (File) null))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> FileUploadUtils.download(new MockHttpServletResponse(),
-            (InputStream) null, "report.txt")).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> FileUploadUtils.download(null, inputStream, "report.txt"))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> FileUploadUtils.download(response, (InputStream) null,
+            "report.txt")).isInstanceOf(NullPointerException.class);
     }
 }
