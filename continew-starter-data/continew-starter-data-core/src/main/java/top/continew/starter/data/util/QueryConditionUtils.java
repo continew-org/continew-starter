@@ -218,12 +218,12 @@ public class QueryConditionUtils {
                 consumers.add(q -> applier.notIn(q, columnName, values));
             }
             case IS_NULL -> {
-                if (!(fieldValue instanceof Boolean flag) || flag) {
+                if (!Boolean.FALSE.equals(fieldValue)) {
                     consumers.add(q -> applier.isNull(q, columnName));
                 }
             }
             case IS_NOT_NULL -> {
-                if (!(fieldValue instanceof Boolean flag) || flag) {
+                if (!Boolean.FALSE.equals(fieldValue)) {
                     consumers.add(q -> applier.isNotNull(q, columnName));
                 }
             }
