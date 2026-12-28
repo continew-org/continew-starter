@@ -68,6 +68,7 @@ class AuthPolicyWriteLockAspectTest {
 
         @AuthPolicyWriteLocked(MemberResolver.class)
         void change() {
+            // 空方法，仅作为切面拦截目标
         }
     }
 

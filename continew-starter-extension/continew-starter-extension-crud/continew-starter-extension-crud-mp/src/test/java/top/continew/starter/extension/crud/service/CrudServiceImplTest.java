@@ -37,6 +37,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -369,16 +370,21 @@ class CrudServiceImplTest {
     }
 
     /**
-     * 指定文件名称导出时，响应头应使用该名称。
+     * 指定文件名称导出时响应头应使用该名称；文件名称缺失或空白时回退默认名称。
+     *
+     * @param fileName 文件名称
+     * @param expected 响应头中应包含的文件名称
      */
-    @Test
-    void shouldExportWithCustomFileName() {
+    @ParameterizedTest
+    @CsvSource(nullValues = "null", value = {"'用户数据','用户数据'", "null,'导出数据'",
+        "'  ','导出数据'"})
+    void shouldExportWithCustomFileNameOrFallbackToDefault(String fileName, String expected) {
         when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        service.export(null, null, "用户数据", response);
+        service.export(null, null, fileName, response);
 
-        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("用户数据");
+        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains(expected);
     }
 
     /**
@@ -413,9 +419,8 @@ class CrudServiceImplTest {
         service.export(null, null, fileName, response);
 
         String contentDisposition = URLUtil.decode(response.getHeader("Content-disposition"));
-        assertThat(contentDisposition).contains("导出数据");
         // 名称为空时，时间戳会紧跟在 filename=_ 之后
-        assertThat(contentDisposition).doesNotContain("filename=_");
+        assertThat(contentDisposition).contains("导出数据").doesNotContain("filename=_");
     }
 
     /**
@@ -445,32 +450,6 @@ class CrudServiceImplTest {
         assertThat(contentDisposition).doesNotContain("\n").doesNotContain("%0A")
             .doesNotContain("%22");
         assertThat(URLUtil.decode(contentDisposition)).contains("用户_数据");
-    }
-
-    /**
-     * 未指定文件名称时回退到默认名称。
-     */
-    @Test
-    void shouldFallbackToDefaultFileNameWhenNull() {
-        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
-        MockHttpServletResponse response = new MockHttpServletResponse();
-
-        service.export(null, null, null, response);
-
-        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("导出数据");
-    }
-
-    /**
-     * 文件名称为空白时回退到默认名称。
-     */
-    @Test
-    void shouldFallbackToDefaultFileNameWhenBlank() {
-        when(mapper.selectList(any())).thenReturn(List.of(createEntity(1L, "alice")));
-        MockHttpServletResponse response = new MockHttpServletResponse();
-
-        service.export(null, null, "  ", response);
-
-        assertThat(URLUtil.decode(response.getHeader("Content-disposition"))).contains("导出数据");
     }
 
     /**
