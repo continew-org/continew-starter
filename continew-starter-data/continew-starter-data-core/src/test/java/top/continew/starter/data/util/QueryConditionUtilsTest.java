@@ -203,7 +203,7 @@ class QueryConditionUtilsTest {
     }
 
     /**
-     * IS_NULL / IS_NOT_NULL 对 Boolean.FALSE 跳过，对非 Boolean 值生成条件。
+     * IS_NULL / IS_NOT_NULL 对 Boolean.FALSE 与 null 跳过，对 Boolean.TRUE 与非 Boolean 值生成条件。
      */
     @Test
     void shouldHandleIsNullFlags() {
@@ -212,6 +212,19 @@ class QueryConditionUtilsTest {
             ReflectUtils.getNonStaticFields(FalseFlagQuery.class), falseWrapper,
             new RecordingApplier());
         assertThat(falseWrapper.sql.toString()).isEmpty();
+
+        RecordingWrapper nullWrapper = new RecordingWrapper();
+        QueryConditionUtils.applyConditions(new NullFlagQuery(),
+            ReflectUtils.getNonStaticFields(NullFlagQuery.class), nullWrapper,
+            new RecordingApplier());
+        assertThat(nullWrapper.sql.toString()).isEmpty();
+
+        RecordingWrapper trueWrapper = new RecordingWrapper();
+        QueryConditionUtils.applyConditions(new TrueFlagQuery(),
+            ReflectUtils.getNonStaticFields(TrueFlagQuery.class), trueWrapper,
+            new RecordingApplier());
+        assertThat(trueWrapper.sql)
+            .hasToString("AND(isNull:deleted_at;)AND(isNotNull:published_at;)");
 
         RecordingWrapper nonBooleanWrapper = new RecordingWrapper();
         QueryConditionUtils.applyConditions(new NonBooleanFlagQuery(),
@@ -609,6 +622,30 @@ class QueryConditionUtilsTest {
 
         @Query(type = QueryType.IS_NOT_NULL)
         private Boolean publishedAt = Boolean.FALSE;
+    }
+
+    /**
+     * IS_NULL / IS_NOT_NULL 标记为 null 的条件对象。
+     */
+    private static final class NullFlagQuery {
+
+        @Query(type = QueryType.IS_NULL)
+        private Object deletedAt;
+
+        @Query(type = QueryType.IS_NOT_NULL)
+        private Object publishedAt;
+    }
+
+    /**
+     * IS_NULL / IS_NOT_NULL 标记均为 true 的条件对象。
+     */
+    private static final class TrueFlagQuery {
+
+        @Query(type = QueryType.IS_NULL)
+        private Boolean deletedAt = Boolean.TRUE;
+
+        @Query(type = QueryType.IS_NOT_NULL)
+        private Boolean publishedAt = Boolean.TRUE;
     }
 
     /**

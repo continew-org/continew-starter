@@ -189,6 +189,10 @@ public class QueryConditionUtils {
         Object fieldValue,
         QueryConditionApplier<W> applier,
         List<Consumer<W>> consumers) {
+        if (Boolean.FALSE.equals(fieldValue)
+            && (queryType == QueryType.IS_NULL || queryType == QueryType.IS_NOT_NULL)) {
+            return;
+        }
         switch (queryType) {
             case EQ -> consumers.add(q -> applier.eq(q, columnName, fieldValue));
             case NE -> consumers.add(q -> applier.ne(q, columnName, fieldValue));
@@ -217,16 +221,8 @@ public class QueryConditionUtils {
                 ValidationUtils.throwIf(values.contains(null), "[{}] 不能包含空元素", columnName);
                 consumers.add(q -> applier.notIn(q, columnName, values));
             }
-            case IS_NULL -> {
-                if (!Boolean.FALSE.equals(fieldValue)) {
-                    consumers.add(q -> applier.isNull(q, columnName));
-                }
-            }
-            case IS_NOT_NULL -> {
-                if (!Boolean.FALSE.equals(fieldValue)) {
-                    consumers.add(q -> applier.isNotNull(q, columnName));
-                }
-            }
+            case IS_NULL -> consumers.add(q -> applier.isNull(q, columnName));
+            case IS_NOT_NULL -> consumers.add(q -> applier.isNotNull(q, columnName));
             default -> throw new IllegalArgumentException("暂不支持 [%s] 查询类型".formatted(queryType));
         }
     }
