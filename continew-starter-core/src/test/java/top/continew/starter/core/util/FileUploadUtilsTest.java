@@ -23,6 +23,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import cn.hutool.core.util.IdUtil;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -98,10 +99,11 @@ class FileUploadUtilsTest {
         assertThat(dest.getName()).matches(UUID_NAME_PATTERN);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"../../evil.txt", "..\\..\\evil.txt"})
     @DisplayName("上传剥离原文件名中的目录成分，路径穿越字符不落盘（锁定当前行为）")
-    void shouldStripPathComponentsOnUpload(@TempDir Path tempDir) {
-        MockMultipartFile multipartFile = new MockMultipartFile("file", "../../evil.txt",
+    void shouldStripPathComponentsOnUpload(String originalFilename, @TempDir Path tempDir) {
+        MockMultipartFile multipartFile = new MockMultipartFile("file", originalFilename,
             MediaType.TEXT_PLAIN_VALUE, "upload".getBytes(StandardCharsets.UTF_8));
         File dest = FileUploadUtils.upload(multipartFile, tempDir.toString(), false);
         assertThat(dest).isNotNull().hasParent(tempDir.toFile());
@@ -184,6 +186,7 @@ class FileUploadUtilsTest {
     @DisplayName("目标路径在写入前被替换为目录外符号链接时不被写穿")
     void shouldNotWriteThroughSymlinkedDestination(@TempDir Path tempDir,
         @TempDir Path outsideDir) throws IOException {
+        assumeSymbolicLinksSupported(tempDir);
         Path outsideFile = Files.writeString(outsideDir.resolve("target.txt"), "outside");
         Path destPath = tempDir.resolve(FIXED_UUID + ".txt");
         byte[] content = "uploaded".getBytes(StandardCharsets.UTF_8);
@@ -208,6 +211,7 @@ class FileUploadUtilsTest {
     @DisplayName("目标文件已是目录外符号链接时拒绝上传且不修改链接目标")
     void shouldRejectPreExistingSymlinkDestination(@TempDir Path tempDir,
         @TempDir Path outsideDir) throws IOException {
+        assumeSymbolicLinksSupported(tempDir);
         Path outsideFile = Files.writeString(outsideDir.resolve("target.txt"), "outside");
         Path destPath = tempDir.resolve(FIXED_UUID + ".txt");
         Files.createSymbolicLink(destPath, outsideFile);
@@ -225,6 +229,27 @@ class FileUploadUtilsTest {
         try (Stream<Path> entries = Files.list(tempDir)) {
             assertThat(entries).noneMatch(path -> path.getFileName().toString().endsWith(".tmp"));
         }
+    }
+
+    private static void assumeSymbolicLinksSupported(Path tempDir) {
+        Path probeTarget = tempDir.resolve("symlink-probe-target");
+        Path probeLink = tempDir.resolve("symlink-probe-link");
+        boolean supported;
+        try {
+            Files.writeString(probeTarget, "probe");
+            Files.createSymbolicLink(probeLink, probeTarget);
+            supported = true;
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            supported = false;
+        } finally {
+            try {
+                Files.deleteIfExists(probeLink);
+                Files.deleteIfExists(probeTarget);
+            } catch (IOException e) {
+                // 探测文件清理失败不影响用例结果
+            }
+        }
+        Assumptions.assumeTrue(supported, "当前环境不支持或无权限创建符号链接，跳过相关用例");
     }
 
     @Test
@@ -297,6 +322,23 @@ class FileUploadUtilsTest {
         assertThat(response.getHeader(HttpHeaders.CONTENT_LENGTH)).isNull();
         assertThat(response.getContentType()).startsWith(MediaType.APPLICATION_OCTET_STREAM_VALUE);
         assertThat(response.getContentAsByteArray()).isEqualTo(content);
+        assertThat(closed).isTrue();
+    }
+
+    @Test
+    @DisplayName("按流下载时 response 为 null 仍关闭输入流")
+    void shouldCloseInputStreamWhenDownloadResponseIsNull() {
+        AtomicBoolean closed = new AtomicBoolean(false);
+        InputStream inputStream = new ByteArrayInputStream(new byte[0]) {
+
+            @Override
+            public void close() throws IOException {
+                closed.set(true);
+                super.close();
+            }
+        };
+        assertThatThrownBy(() -> FileUploadUtils.download(null, inputStream, "report.txt"))
+            .isInstanceOf(NullPointerException.class);
         assertThat(closed).isTrue();
     }
 

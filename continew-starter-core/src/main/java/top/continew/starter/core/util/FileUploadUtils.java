@@ -195,9 +195,9 @@ public class FileUploadUtils {
     public static void download(HttpServletResponse response,
         InputStream inputStream,
         String fileName) throws IOException {
-        Objects.requireNonNull(response, "response must not be null");
         Objects.requireNonNull(inputStream, "inputStream must not be null");
         try (inputStream) {
+            Objects.requireNonNull(response, "response must not be null");
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
             response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
             response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
