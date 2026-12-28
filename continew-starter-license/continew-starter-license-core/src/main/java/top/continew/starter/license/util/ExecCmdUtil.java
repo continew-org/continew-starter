@@ -46,6 +46,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 运行命令行工具类
@@ -65,15 +67,28 @@ public class ExecCmdUtil {
 
     private static final int MAX_ARGUMENT_LENGTH = 120;
 
+    private static final int MAX_OUTPUT_CHARS = 1024 * 1024;
+
+    private static final int MAX_EXCEPTION_OUTPUT_CHARS = 4 * 1024;
+
+    private static final String OUTPUT_TRUNCATED_MARKER = "[... output truncated ...]";
+
+    private static final Pattern ARGUMENT_TOKEN_PATTERN =
+        Pattern.compile("[^\\s&;,]+|[\\s&;,]+");
+
     private static final int TOKEN_LENGTH = 168;
 
     private static final char[] TOKEN_ALPHABET =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
             .toCharArray();
 
-    private static final Set<String> SENSITIVE_OPTIONS =
-        Set.of("-storepass", "-keypass", "-password",
-            "--password");
+    private static final Set<String> SENSITIVE_OPTIONS = Set.of("-storepass", "-keypass",
+        "-password", "--password", "-passwd", "--passwd", "-pass", "--pass", "-passin",
+        "-passout", "-p", "-token", "--token", "-secret", "--secret", "-apikey", "--apikey",
+        "-api-key", "--api-key");
+
+    private static final Set<String> NON_SECRET_REFERENCES = Set.of("env", "file", "stdin",
+        "stdout");
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -82,6 +97,9 @@ public class ExecCmdUtil {
 
     /**
      * 直接执行命令参数数组，不经过系统 shell 解释器
+     *
+     * <p>标准输出与标准错误合并读取，最多保留 1 MiB 字符，超出时丢弃后续内容并追加截断标记；
+     * 非 0 退出码异常中的输出先脱敏再截断至 4 KiB。</p>
      *
      * @param command 命令及参数数组
      * @return 合并后的标准输出与标准错误内容
@@ -99,6 +117,9 @@ public class ExecCmdUtil {
     /**
      * 直接执行命令参数列表，不经过系统 shell 解释器
      *
+     * <p>标准输出与标准错误合并读取，最多保留 1 MiB 字符，超出时丢弃后续内容并追加截断标记；
+     * 非 0 退出码异常中的输出先脱敏再截断至 4 KiB。</p>
+     *
      * @param command 命令及参数列表
      * @return 合并后的标准输出与标准错误内容
      * @throws IOException              命令启动失败、超时、被中断、读取输出失败或返回非 0 退出码时抛出
@@ -112,7 +133,8 @@ public class ExecCmdUtil {
     /**
      * 直接执行命令参数列表并附加环境变量，不经过系统 shell 解释器
      *
-     * <p>敏感参数（如密码）应通过环境变量传递，避免出现在进程命令行中；环境变量值不会写入异常信息或日志。</p>
+     * <p>敏感参数（如密码）应通过环境变量传递，避免出现在进程命令行中；环境变量值不会写入异常信息或日志。
+     * 标准输出与标准错误合并读取，最多保留 1 MiB 字符，超出时丢弃后续内容并追加截断标记；非 0 退出码异常中的输出先脱敏再截断至 4 KiB。</p>
      *
      * @param command     命令及参数列表
      * @param environment 附加环境变量，可为 {@code null} 或空
@@ -128,6 +150,9 @@ public class ExecCmdUtil {
 
     /**
      * 直接执行命令参数列表并附加环境变量与自定义超时时间
+     *
+     * <p>标准输出与标准错误合并读取，最多保留 1 MiB 字符，超出时丢弃后续内容并追加截断标记；
+     * 非 0 退出码异常中的输出先脱敏再截断至 4 KiB。</p>
      *
      * @param command     命令及参数列表
      * @param environment 附加环境变量，可为 {@code null} 或空
@@ -151,7 +176,7 @@ public class ExecCmdUtil {
         CommandResult result = execute(builder, summary, timeout, false, false);
         if (result.exitCode() != 0) {
             throw new IOException("命令执行失败 [" + summary + "], exitCode=" + result.exitCode()
-                + ", output=" + redactSecrets(result.stdout(), secrets));
+                + ", output=" + summarizeFailureOutput(result.stdout(), secrets));
         }
         return result.stdout();
     }
@@ -159,8 +184,10 @@ public class ExecCmdUtil {
     /**
      * 执行命令（Unix 下经 {@code /bin/sh -c} 解释脚本，Windows 下单元素参数按空白分词后直连执行）
      *
-     * <p>该入口保留历史脚本语义，不会将多个参数拼接为命令字符串；标准输出与标准错误以单个空格拼接返回，
-     * 不因非 0 退出码抛出异常，最长等待 30 秒。由不可信输入拼装的命令请改用 {@link #execCommand(String...)}。</p>
+     * <p>该入口保留历史脚本语义，不会将多个参数拼接为命令字符串；执行前关闭子进程标准输入，标准输出与标准错误分别读取后以单个空格拼接返回，
+     * 不因非 0 退出码抛出异常，最长等待 30 秒。单路输出最多保留 1 MiB 字符，超出时丢弃后续内容并追加截断标记；
+     * 异常信息中的命令摘要按敏感选项与键名脱敏并截断至 120 字符。该入口不防注入，不得传入密码、令牌或不可信输入，
+     * 此类场景请使用 {@link #execCommand(List, Map)} 并通过环境变量传递敏感值。</p>
      *
      * @param cmd Unix sh 脚本或 Windows 命令及参数
      * @return 标准输出与标准错误以单个空格拼接后的内容
@@ -183,8 +210,9 @@ public class ExecCmdUtil {
         }
         validateCommand(command);
         ProcessBuilder builder = new ProcessBuilder(command);
-        CommandResult result = execute(builder, summarizeCommand(command), DEFAULT_TIMEOUT, true,
-            true);
+        List<String> secrets = collectSensitiveValues(command, null);
+        String summary = redactSecrets(summarizeCommand(command), secrets);
+        CommandResult result = execute(builder, summary, DEFAULT_TIMEOUT, true, true);
         return result.stdout() + " " + result.stderr();
     }
 
@@ -364,6 +392,8 @@ public class ExecCmdUtil {
     /**
      * 读取进程输出并按平台编码解码，保留原始换行
      *
+     * <p>最多保留 {@value #MAX_OUTPUT_CHARS} 个字符，超出部分继续读取丢弃以避免阻塞子进程，并追加截断标记。</p>
+     *
      * @param in 输入流
      * @return 解码后的输出，读取失败返回空字符串
      */
@@ -371,10 +401,21 @@ public class ExecCmdUtil {
         try (BufferedReader reader =
             new BufferedReader(new InputStreamReader(in, consoleCharset()))) {
             StringBuilder sb = new StringBuilder();
-            char[] buffer = new char[1024];
+            boolean truncated = false;
+            char[] buffer = new char[4096];
             int length;
             while ((length = reader.read(buffer)) != -1) {
-                sb.append(buffer, 0, length);
+                int remaining = MAX_OUTPUT_CHARS - sb.length();
+                if (remaining > 0) {
+                    int appendLength = Math.min(length, remaining);
+                    sb.append(buffer, 0, appendLength);
+                    truncated |= appendLength < length;
+                } else {
+                    truncated = true;
+                }
+            }
+            if (truncated) {
+                sb.append(OUTPUT_TRUNCATED_MARKER);
             }
             return sb.toString();
         } catch (IOException e) {
@@ -386,6 +427,8 @@ public class ExecCmdUtil {
     /**
      * 读取进程输出并按行拼接（不保留换行），用于兼容旧版 {@link #exec(String...)} 返回格式
      *
+     * <p>最多保留 {@value #MAX_OUTPUT_CHARS} 个字符，超出部分继续读取丢弃以避免阻塞子进程，并追加截断标记。</p>
+     *
      * @param in 输入流
      * @return 逐行拼接后的输出，读取失败返回空字符串
      */
@@ -393,9 +436,23 @@ public class ExecCmdUtil {
         try (BufferedReader reader =
             new BufferedReader(new InputStreamReader(in, consoleCharset()))) {
             StringBuilder sb = new StringBuilder();
+            boolean truncated = false;
             String line;
             while ((line = reader.readLine()) != null) {
-                sb.append(line);
+                int remaining = MAX_OUTPUT_CHARS - sb.length();
+                if (remaining <= 0) {
+                    truncated = true;
+                    continue;
+                }
+                if (line.length() <= remaining) {
+                    sb.append(line);
+                } else {
+                    sb.append(line, 0, remaining);
+                    truncated = true;
+                }
+            }
+            if (truncated) {
+                sb.append(OUTPUT_TRUNCATED_MARKER);
             }
             return sb.toString();
         } catch (IOException e) {
@@ -422,7 +479,7 @@ public class ExecCmdUtil {
     }
 
     /**
-     * 生成用于异常信息的命令摘要，敏感参数值以 {@code ***} 脱敏且不包含环境变量
+     * 生成用于异常信息的命令摘要，敏感选项与键值对的值以 {@code ***} 脱敏且不包含环境变量
      *
      * @param command 命令及参数列表
      * @return 脱敏后的命令摘要
@@ -442,41 +499,89 @@ public class ExecCmdUtil {
                 redactNext = false;
                 continue;
             }
-            String sanitized = sanitizeArgument(argument);
-            summary.append(sanitized);
-            if (argument != null && SENSITIVE_OPTIONS.contains(argument.toLowerCase(Locale.ROOT))) {
-                redactNext = true;
-            }
+            boolean[] pending = {false};
+            summary.append(sanitizeArgument(argument, pending));
+            redactNext = pending[0];
         }
         return summary.toString();
     }
 
-    private static String sanitizeArgument(String argument) {
+    private static String sanitizeArgument(String argument, boolean[] pendingRedact) {
         if (argument == null) {
             return "";
         }
-        int equalsIndex = argument.indexOf('=');
-        String result = argument;
-        if (equalsIndex > 0 && isSensitiveKey(argument.substring(0, equalsIndex))) {
-            result = argument.substring(0, equalsIndex + 1) + "***";
+        StringBuilder result = new StringBuilder();
+        Matcher matcher = ARGUMENT_TOKEN_PATTERN.matcher(argument);
+        while (matcher.find()) {
+            String token = matcher.group();
+            if (isDelimiterToken(token)) {
+                result.append(token);
+                continue;
+            }
+            if (pendingRedact[0]) {
+                result.append("***");
+                pendingRedact[0] = false;
+                continue;
+            }
+            if (SENSITIVE_OPTIONS.contains(token.toLowerCase(Locale.ROOT))) {
+                result.append(token);
+                pendingRedact[0] = true;
+                continue;
+            }
+            result.append(sanitizeToken(token));
         }
         if (result.length() > MAX_ARGUMENT_LENGTH) {
             return result.substring(0, MAX_ARGUMENT_LENGTH) + "...";
         }
-        return result;
+        return result.toString();
+    }
+
+    private static String sanitizeToken(String token) {
+        int equalsIndex = token.indexOf('=');
+        if (equalsIndex > 0 && isSensitiveKey(token.substring(0, equalsIndex))) {
+            return token.substring(0, equalsIndex + 1) + "***";
+        }
+        if (token.indexOf("://") < 0) {
+            int colonIndex = token.indexOf(':');
+            if (colonIndex > 0) {
+                String key = token.substring(0, colonIndex);
+                String value = token.substring(colonIndex + 1);
+                if (isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key,
+                    value)) {
+                    return key + ":***";
+                }
+            }
+        }
+        return token;
+    }
+
+    private static boolean isDelimiterToken(String token) {
+        char first = token.charAt(0);
+        return Character.isWhitespace(first) || first == '&' || first == ';' || first == ',';
+    }
+
+    private static boolean isSimpleKey(String key) {
+        return key.indexOf('/') < 0 && key.indexOf('\\') < 0;
+    }
+
+    private static boolean isNonSecretReference(String key, String value) {
+        return key.startsWith("-")
+            && NON_SECRET_REFERENCES.contains(value.toLowerCase(Locale.ROOT));
     }
 
     private static boolean isSensitiveKey(String key) {
         if (key == null) {
             return false;
         }
-        String lower = key.toLowerCase(Locale.ROOT);
-        return lower.contains("pass") || lower.contains("pwd") || lower.contains("secret")
-            || lower.contains("token") || lower.contains("credential") || lower.endsWith("key");
+        String normalized = key.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "")
+            .replace(".", "");
+        return normalized.contains("pass") || normalized.contains("pwd")
+            || normalized.contains("secret") || normalized.contains("token")
+            || normalized.contains("credential") || normalized.endsWith("key");
     }
 
     /**
-     * 收集需要从异常信息中脱敏的敏感值：附带环境变量中的敏感项与命令行敏感选项的取值
+     * 收集需要从异常信息中脱敏的敏感值：附带环境变量中的敏感项与命令行敏感选项、键值对的取值
      *
      * @param command     命令及参数列表
      * @param environment 附带环境变量，可为 null
@@ -494,33 +599,79 @@ public class ExecCmdUtil {
                 }
             }
         }
-        boolean redactNext = false;
-        for (String argument : command) {
-            if (argument == null) {
-                continue;
-            }
-            if (redactNext) {
-                if (!argument.isEmpty()) {
-                    values.add(argument);
+        if (command != null) {
+            boolean redactNext = false;
+            for (String argument : command) {
+                if (argument == null) {
+                    continue;
                 }
-                redactNext = false;
-                continue;
-            }
-            if (SENSITIVE_OPTIONS.contains(argument.toLowerCase(Locale.ROOT))) {
-                redactNext = true;
-                continue;
-            }
-            int equalsIndex = argument.indexOf('=');
-            if (equalsIndex > 0 && isSensitiveKey(argument.substring(0, equalsIndex))) {
-                String value = argument.substring(equalsIndex + 1);
-                if (!value.isEmpty()) {
-                    values.add(value);
+                if (redactNext) {
+                    addSecretValue(argument, values);
+                    redactNext = false;
+                    continue;
                 }
+                boolean[] pending = {false};
+                collectTokenSecrets(argument, values, pending);
+                redactNext = pending[0];
             }
         }
         List<String> sorted = new ArrayList<>(values);
         sorted.sort(Comparator.comparingInt(String::length).reversed());
         return sorted;
+    }
+
+    private static void collectTokenSecrets(String argument, Set<String> values,
+        boolean[] pendingRedact) {
+        Matcher matcher = ARGUMENT_TOKEN_PATTERN.matcher(argument);
+        while (matcher.find()) {
+            String token = matcher.group();
+            if (isDelimiterToken(token)) {
+                continue;
+            }
+            if (pendingRedact[0]) {
+                addSecretValue(token, values);
+                pendingRedact[0] = false;
+                continue;
+            }
+            if (SENSITIVE_OPTIONS.contains(token.toLowerCase(Locale.ROOT))) {
+                pendingRedact[0] = true;
+                continue;
+            }
+            String secret = extractSensitiveValue(token);
+            if (secret != null && !secret.isEmpty()) {
+                values.add(secret);
+            }
+        }
+    }
+
+    private static void addSecretValue(String value, Set<String> values) {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        values.add(value);
+        String extracted = extractSensitiveValue(value);
+        if (extracted != null && !extracted.isEmpty()) {
+            values.add(extracted);
+        }
+    }
+
+    private static String extractSensitiveValue(String token) {
+        int equalsIndex = token.indexOf('=');
+        if (equalsIndex > 0 && isSensitiveKey(token.substring(0, equalsIndex))) {
+            return token.substring(equalsIndex + 1);
+        }
+        if (token.indexOf("://") < 0) {
+            int colonIndex = token.indexOf(':');
+            if (colonIndex > 0) {
+                String key = token.substring(0, colonIndex);
+                String value = token.substring(colonIndex + 1);
+                if (isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key,
+                    value)) {
+                    return value;
+                }
+            }
+        }
+        return null;
     }
 
     private static String redactSecrets(String text, Collection<String> secrets) {
@@ -534,6 +685,14 @@ public class ExecCmdUtil {
             }
         }
         return result;
+    }
+
+    private static String summarizeFailureOutput(String output, Collection<String> secrets) {
+        String redacted = redactSecrets(output, secrets);
+        if (redacted.length() <= MAX_EXCEPTION_OUTPUT_CHARS) {
+            return redacted;
+        }
+        return redacted.substring(0, MAX_EXCEPTION_OUTPUT_CHARS) + OUTPUT_TRUNCATED_MARKER;
     }
 
     private static boolean isWindows() {

@@ -77,8 +77,13 @@ public class LicenseController {
 
 <Callout type="info">
 - 生成路径：未设置 `licenseSavePath` 时，Windows 下默认输出到 `C:/license/`，Linux/macOS 下默认输出到 `/data/license/`（见 `LicenseCreateService.relativePath`）。
-- 生成器会在运行环境调用 `keytool` 命令，请确保运行环境中 JDK 的 `keytool` 可执行（JDK 17 及以上会自动追加 `-keyalg DSA` 参数）。
+- `licenseSavePath` 建议使用绝对路径并指向仅运行账户可访问的受控目录：相对路径按进程工作目录解析；保存路径拒绝符号链接目录与非目录，POSIX 下同时拒绝其他用户可写目录，也拒绝包含控制字符或行分隔符的路径。
+- POSIX 文件系统下，新建的保存目录与客户输出目录权限为 `0700`，产物文件权限为 `0600`；Windows 依赖默认 ACL，请自行收紧目录权限或使用仅运行账户可访问的受控目录。
+- 生成器会在运行环境调用 `keytool` 命令，工具路径固定取当前 JDK 的 `java.home/bin/keytool`（Windows 为 `keytool.exe`），不存在或不可执行时直接失败而不回退 `PATH`（JDK 17 及以上会自动追加 `-keyalg DSA` 参数）。
+- `storePass` 与 `keyPass` 通过环境变量传递（`-storepass:env` / `-keypass:env`），需要 JDK 9+（项目运行基线为 Java 21），不会出现在进程命令行或异常信息中。
 - 硬件信息采集建议在**目标部署服务器**上执行 `getServerInfo()`（或由客户提供其服务器信息），否则校验端会因硬件不匹配而验证失败。
-- `customerName` 会作为输出目录名与 keytool 别名前缀，不能为 `.`/`..`、包含 `..`、以 `-` 开头或以 `.` 结尾，且不允许路径分隔符、控制字符及 `< > : " | ? *` 等非法路径字符；`licenseSavePath` 不允许包含控制字符。
-- keytool 以参数数组直连执行，不经过 shell 解释；`storePass` 与 `keyPass` 通过环境变量传递（`-storepass:env` / `-keypass:env`），不会出现在进程命令行或异常信息中。生成失败时会清理本次创建的半成品目录。
+- `customerName` 会作为输出目录名与 keytool 别名前缀，不能为 `.`/`..`、包含 `..`、以 `-` 开头或以 `.` 结尾，且不允许路径分隔符、控制字符（含 Unicode 行分隔符）及 `< > : " | ? *` 等非法路径字符；`licenseSavePath` 不允许包含控制字符或行分隔符。
+- keytool 以参数数组直连执行，不经过 shell 解释；写入关键文件前会校验客户输出目录仍为普通目录且实际路径位于保存目录之下，发现被替换为符号链接或越界时直接失败。
+- 生成失败时会清理本次创建的半成品目录：清理不跟随符号链接，符号链接仅删除链接本身，不会进入链接目标目录。
+- 底层 `ExecCmdUtil.exec` 为兼容旧调用保留 `/bin/sh -c` 等 shell 脚本语义（Windows 下单元素参数按空白分词），执行前关闭 stdin，最长等待 30 秒，单路输出最多保留 1 MiB 字符（超出追加截断标记），异常摘要按常见敏感选项与键名脱敏并截断至 120 字符；该入口不防注入，不得传入密码、令牌或不可信输入，敏感值应改用 `ExecCmdUtil.execCommand` 通过环境变量传递（合并输出上限同为 1 MiB，异常中的输出先脱敏再截断至 4 KiB）。
 </Callout>

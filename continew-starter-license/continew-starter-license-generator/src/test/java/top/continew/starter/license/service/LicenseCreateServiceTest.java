@@ -26,6 +26,8 @@ import net.lingala.zip4j.ZipFile;
 import net.lingala.zip4j.model.FileHeader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import top.continew.starter.license.exception.LicenseException;
@@ -126,7 +128,8 @@ class LicenseCreateServiceTest {
             assertGenerateFails(buildParam(unsafeName, "pass1234", "pass1234", saveRoot),
                 "客户名称不能包含路径分隔符或上级目录引用");
         }
-        for (String controlName : List.of("acme\nbad", "acme\u0001bad", "acme\u007fbad")) {
+        for (String controlName : List.of("acme\nbad", "acme\u0001bad", "acme\u007fbad",
+            "acme\u0085bad", "acme\u2028bad", "acme\u2029bad")) {
             assertGenerateFails(buildParam(controlName, "pass1234", "pass1234", saveRoot),
                 "客户名称不能包含控制字符");
         }
@@ -239,6 +242,105 @@ class LicenseCreateServiceTest {
     }
 
     @Test
+    @DisplayName("当前 JDK 缺少 keytool 时 fail-closed，不回退 PATH 并清理半成品目录")
+    void shouldFailClosedWhenKeytoolMissing(@TempDir Path tempDir) throws Exception {
+        Path saveRoot = tempDir.resolve("licenses");
+        Path fakeJavaHome = Files.createDirectory(tempDir.resolve("fake-jdk"));
+        LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+        String originalJavaHome = System.getProperty("java.home");
+        try {
+            System.setProperty("java.home", fakeJavaHome.toString());
+            assertThatThrownBy(() -> LicenseCreateService.getInstance().generateLicense(param))
+                .isInstanceOf(LicenseException.class)
+                .hasMessage("生成证书失败")
+                .satisfies(e -> assertThat(e.getCause()).isInstanceOf(IOException.class)
+                    .hasMessageContaining("keytool"));
+        } finally {
+            restoreProperty("java.home", originalJavaHome);
+        }
+        assertDirectoryEmpty(saveRoot);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("保存路径拒绝符号链接目录与其他用户可写目录")
+    void shouldRejectUnsafeBaseDirectory(@TempDir Path tempDir) throws Exception {
+        Path realBase = Files.createDirectory(tempDir.resolve("real-base"));
+        Path linkBase = tempDir.resolve("link-base");
+        Files.createSymbolicLink(linkBase, realBase);
+        assertGenerateFails(buildParam("acme", "pass1234", "pass1234", linkBase),
+            "证书保存路径不能为符号链接");
+        assertDirectoryEmpty(realBase);
+
+        Files.setPosixFilePermissions(realBase, PosixFilePermissions.fromString("rwxrwxrwx"));
+        assertGenerateFails(buildParam("acme", "pass1234", "pass1234", realBase),
+            "证书保存路径不能为其他用户可写目录");
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("失败清理遇到符号链接仅删除链接本身，不删除目标目录内容")
+    void shouldDeleteSymlinkWithoutTouchingTargetWhenCleanup(@TempDir Path tempDir)
+        throws Exception {
+        Path saveRoot = tempDir.resolve("licenses");
+        Path targetDir = Files.createDirectory(tempDir.resolve("target"));
+        Path sentinel = Files.writeString(targetDir.resolve("sentinel.txt"), "keep");
+        LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+        try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
+            mocked.when(() -> ExecCmdUtil.execCommand(anyList(), anyMap()))
+                .thenAnswer(invocation -> {
+                    List<String> command = invocation.getArgument(0);
+                    if (command.contains("-genkeypair")) {
+                        Path keystore = Path.of(valueAfter(command, "-keystore"));
+                        Files.writeString(keystore, "private");
+                        Files.createSymbolicLink(keystore.getParent().resolve("escape-link"),
+                            targetDir);
+                        throw new IOException("模拟 keytool 失败");
+                    }
+                    return "";
+                });
+            assertGenerateFails(param, "生成证书失败");
+        }
+        assertThat(sentinel).hasContent("keep");
+        assertThat(Files.exists(targetDir.resolve("escape-link"))).isFalse();
+        assertDirectoryEmpty(saveRoot);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("关键步骤前发现输出目录被替换为符号链接时失败，且清理不删除目标内容")
+    void shouldRejectReplacedOutputDirectorySymlink(@TempDir Path tempDir) throws Exception {
+        Path saveRoot = tempDir.resolve("licenses");
+        Path outsideDir = Files.createDirectory(tempDir.resolve("outside"));
+        Path sentinel = Files.writeString(outsideDir.resolve("sentinel.txt"), "keep");
+        LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+        try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
+            mocked.when(() -> ExecCmdUtil.execCommand(anyList(), anyMap()))
+                .thenAnswer(invocation -> {
+                    List<String> command = invocation.getArgument(0);
+                    if (command.contains("-genkeypair")) {
+                        Path keystore = Path.of(valueAfter(command, "-keystore"));
+                        Path customerDir = keystore.getParent();
+                        Files.writeString(outsideDir.resolve("privateKeys.keystore"), "private");
+                        Files.delete(customerDir);
+                        Files.createSymbolicLink(customerDir, outsideDir);
+                    }
+                    return "";
+                });
+            assertGenerateFails(param, "证书输出目录异常");
+        }
+        assertThat(sentinel).hasContent("keep");
+        assertThat(outsideDir.resolve("privateKeys.keystore")).exists();
+        assertDirectoryEmpty(saveRoot);
+    }
+
+    @Test
     @DisplayName("真实 keytool 生成证书：支持特殊字符客户名与密码且不触发 shell 注入")
     void shouldGenerateLicenseEndToEndWithoutShellInjection(@TempDir Path tempDir)
         throws Exception {
@@ -265,6 +367,12 @@ class LicenseCreateServiceTest {
                 assertThat(
                     PosixFilePermissions.toString(Files.getPosixFilePermissions(customerDir)))
                     .isEqualTo("rwx------");
+                for (String fileName : List.of("privateKeys.keystore", "publicCerts.keystore",
+                    "clientConfig.json", "clientLicense.zip", "license.lic")) {
+                    assertThat(PosixFilePermissions
+                        .toString(Files.getPosixFilePermissions(customerDir.resolve(fileName))))
+                        .isEqualTo("rw-------");
+                }
             }
             try (ZipFile zip = new ZipFile(customerDir.resolve("clientLicense.zip").toFile())) {
                 assertThat(zip.getFileHeaders()).extracting(FileHeader::getFileName)

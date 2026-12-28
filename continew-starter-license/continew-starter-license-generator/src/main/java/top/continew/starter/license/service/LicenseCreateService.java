@@ -45,15 +45,19 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -83,6 +87,12 @@ public class LicenseCreateService {
     private static final String INVALID_CUSTOMER_NAME_CHARS = "/\\:*?\"<>|";
 
     private static final long DAY_MILLIS = 24L * 3600L * 1000L;
+
+    private static final Set<PosixFilePermission> PRIVATE_DIR_PERMISSIONS =
+        PosixFilePermissions.fromString("rwx------");
+
+    private static final Set<PosixFilePermission> PRIVATE_FILE_PERMISSIONS =
+        PosixFilePermissions.fromString("rw-------");
 
     private LicenseCreateService() {
     }
@@ -129,14 +139,19 @@ public class LicenseCreateService {
             throw new LicenseException("生成证书失败", e);
         }
         LicenseCreatorParam param = buildCreatorResp.getParam();
-        Path customerDirPath = Paths.get(param.getLicensePath()).getParent();
+        Path licensePath = Paths.get(param.getLicensePath());
+        Path customerDirPath = licensePath.getParent();
+        Path baseDirPath = customerDirPath == null ? null : customerDirPath.getParent();
         boolean completed = false;
         try {
             try (ZipFile clientZipFile = buildCreatorResp.getClientZipFile()) {
+                verifyCustomerDirectory(customerDirPath, baseDirPath);
                 LicenseParam licenseParam = initLicenseParam(param);
                 LicenseManager licenseManager = new ServerLicenseManager(licenseParam);
                 LicenseContent licenseContent = initLicenseContent(param);
                 licenseManager.store(licenseContent, new File(param.getLicensePath()));
+                restrictFilePermissions(licensePath);
+                verifyCustomerDirectory(customerDirPath, baseDirPath);
                 LOGGER.info("{} 证书生成成功 路径: {}", param.getSubject(), param.getLicensePath());
                 clientZipFile.addFile(param.getLicensePath());
             }
@@ -165,7 +180,7 @@ public class LicenseCreateService {
             throw new LicenseException("证书过期时间必须晚于当前时间");
         }
         Path baseDir = resolveBaseDir(paramVO);
-        Files.createDirectories(baseDir);
+        createBaseDirectory(baseDir);
         Path customerDirPath = baseDir.resolve(customerName + IdUtil.fastSimpleUUID()).normalize();
         if (!customerDirPath.startsWith(baseDir) || customerDirPath.equals(baseDir)) {
             throw new LicenseException("客户名称不能包含路径分隔符或上级目录引用");
@@ -174,6 +189,7 @@ public class LicenseCreateService {
         try {
             createPrivateDirectory(customerDirPath);
             customerDirCreated = true;
+            verifyCustomerDirectory(customerDirPath, baseDir);
             String privateAlias = customerName + "-private-alias";
             String publicAlias = customerName + "-public-alias";
             String privateKeystore = customerDirPath.resolve("privateKeys.keystore").toString();
@@ -187,8 +203,9 @@ public class LicenseCreateService {
             param.setDescription(paramVO.getDescription());
             param.setLicenseExtraModel(paramVO.getLicenseExtraModel());
 
-            generateKeystores(customerDirPath, param, publicAlias, validity);
-            ZipFile clientZipFile = generateClientConfig(param, customerDirPath, publicAlias);
+            generateKeystores(customerDirPath, baseDir, param, publicAlias, validity);
+            ZipFile clientZipFile = generateClientConfig(param, customerDirPath, baseDir,
+                publicAlias);
             return new BuildCreatorResp(param, clientZipFile);
         } catch (IOException | RuntimeException e) {
             if (customerDirCreated) {
@@ -226,7 +243,7 @@ public class LicenseCreateService {
     private void validateCustomerName(String customerName) {
         for (int i = 0; i < customerName.length(); i++) {
             char ch = customerName.charAt(i);
-            if (ch < 0x20 || ch == 0x7F) {
+            if (Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029') {
                 throw new LicenseException("客户名称不能包含控制字符");
             }
         }
@@ -251,45 +268,160 @@ public class LicenseCreateService {
         String savePath = relativePath(paramVO);
         for (int i = 0; i < savePath.length(); i++) {
             char ch = savePath.charAt(i);
-            if (ch < 0x20 || ch == 0x7F) {
+            if (Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029') {
                 throw new LicenseException("证书保存路径不合法");
             }
         }
+        Path baseDir;
         try {
-            return Paths.get(savePath).toAbsolutePath().normalize();
+            baseDir = Paths.get(savePath).toAbsolutePath().normalize();
         } catch (InvalidPathException e) {
             throw new LicenseException("证书保存路径不合法", e);
         }
+        verifyBaseDirectory(baseDir);
+        return baseDir;
+    }
+
+    private void verifyBaseDirectory(Path baseDir) {
+        if (baseDir == null) {
+            throw new LicenseException("证书保存路径不合法");
+        }
+        if (Files.isSymbolicLink(baseDir)) {
+            throw new LicenseException("证书保存路径不能为符号链接");
+        }
+        if (!Files.exists(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!Files.isDirectory(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new LicenseException("证书保存路径必须为目录");
+        }
+        if (isWritableByOthers(baseDir)) {
+            throw new LicenseException("证书保存路径不能为其他用户可写目录");
+        }
+    }
+
+    private boolean isWritableByOthers(Path directory) {
+        try {
+            Set<PosixFilePermission> permissions =
+                Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS);
+            return permissions.contains(PosixFilePermission.GROUP_WRITE)
+                || permissions.contains(PosixFilePermission.OTHERS_WRITE);
+        } catch (IOException | UnsupportedOperationException e) {
+            return false;
+        }
+    }
+
+    private void createBaseDirectory(Path baseDir) throws IOException {
+        if (Files.isDirectory(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try {
+            Files.createDirectories(baseDir, privateDirAttribute());
+        } catch (UnsupportedOperationException e) {
+            Files.createDirectories(baseDir);
+        }
+        verifyBaseDirectory(baseDir);
     }
 
     private void createPrivateDirectory(Path directory) throws IOException {
         try {
-            Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE);
-            Files.createDirectory(directory, PosixFilePermissions.asFileAttribute(perms));
+            Files.createDirectory(directory, privateDirAttribute());
         } catch (UnsupportedOperationException e) {
-            Files.createDirectory(directory);
+            try {
+                Files.createDirectory(directory);
+            } catch (FileAlreadyExistsException existsException) {
+                throw new IOException("证书输出目录已存在: " + directory, existsException);
+            }
         } catch (FileAlreadyExistsException e) {
             throw new IOException("证书输出目录已存在: " + directory, e);
         }
     }
 
+    private FileAttribute<Set<PosixFilePermission>> privateDirAttribute() {
+        return PosixFilePermissions.asFileAttribute(PRIVATE_DIR_PERMISSIONS);
+    }
+
+    private void restrictFilePermissions(Path file) throws IOException {
+        try {
+            Files.setPosixFilePermissions(file, PRIVATE_FILE_PERMISSIONS);
+        } catch (UnsupportedOperationException ignored) {
+            // 非 POSIX 文件系统沿用平台默认权限
+        }
+    }
+
+    private void verifyCustomerDirectory(Path customerDirPath, Path baseDirPath)
+        throws IOException {
+        verifyBaseDirectory(baseDirPath);
+        if (customerDirPath == null || Files.isSymbolicLink(customerDirPath)
+            || !Files.isDirectory(customerDirPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new LicenseException("证书输出目录异常");
+        }
+        Path realBasePath = baseDirPath.toRealPath();
+        Path realCustomerPath = customerDirPath.toRealPath();
+        if (!realCustomerPath.startsWith(realBasePath) || realCustomerPath
+            .equals(realBasePath)) {
+            throw new LicenseException("证书输出目录越界");
+        }
+    }
+
     private void deleteQuietly(Path dir, Throwable primary) {
-        if (dir == null) {
+        if (dir == null || !Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
+        List<IOException> failures = new ArrayList<>();
         try {
-            FileUtil.del(dir);
-        } catch (RuntimeException ex) {
-            if (primary != null) {
+            // 不跟随符号链接：链接本身按文件删除，不会进入链接目标
+            Files.walkFileTree(dir, new SimpleFileVisitor<>() {
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    deleteEntry(file, failures);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    failures.add(exc);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path directory, IOException exc) {
+                    if (exc != null) {
+                        failures.add(exc);
+                    }
+                    deleteEntry(directory, failures);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException | RuntimeException ex) {
+            if (ex instanceof IOException ioException) {
+                failures.add(ioException);
+            } else if (primary != null) {
                 primary.addSuppressed(ex);
             } else {
                 LOGGER.warn("清理失败的证书目录异常: {}", dir, ex);
             }
         }
+        if (!failures.isEmpty()) {
+            if (primary != null) {
+                failures.forEach(primary::addSuppressed);
+            } else {
+                failures.forEach(ex -> LOGGER.warn("清理失败的证书目录异常: {}", dir, ex));
+            }
+        }
+    }
+
+    private void deleteEntry(Path entry, List<IOException> failures) {
+        try {
+            Files.deleteIfExists(entry);
+        } catch (IOException e) {
+            failures.add(e);
+        }
     }
 
     private void generateKeystores(Path customerDirPath,
+        Path baseDirPath,
         LicenseCreatorParam param,
         String publicAlias,
         int validity) throws IOException {
@@ -311,36 +443,43 @@ public class LicenseCreateService {
             .addAll(List.of("-keysize", "1024", "-validity", String.valueOf(validity), "-alias",
                 privateAlias, "-keystore", privateKeystore, "-storepass:env", KEYTOOL_STOREPASS_ENV,
                 "-keypass:env", KEYTOOL_KEYPASS_ENV, "-dname", DEFAULT_DNAME));
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         ExecCmdUtil.execCommand(genKeyCmd, keytoolEnv);
+        restrictFilePermissions(Path.of(privateKeystore));
 
         Path certPath = customerDirPath.resolve("certfile.cer");
         List<String> exportCertCmd = List.of(keytool, "-exportcert", "-alias", privateAlias,
             "-keystore", privateKeystore, "-storepass:env", KEYTOOL_STOREPASS_ENV, "-file", certPath
                 .toString());
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         ExecCmdUtil.execCommand(exportCertCmd, keytoolEnv);
+        restrictFilePermissions(certPath);
 
         String publicKeystore = customerDirPath.resolve("publicCerts.keystore").toString();
         List<String> importCertCmd = List.of(keytool, "-noprompt", "-import", "-alias", publicAlias,
             "-file", certPath.toString(), "-keystore", publicKeystore, "-storepass:env",
             KEYTOOL_STOREPASS_ENV);
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         ExecCmdUtil.execCommand(importCertCmd, keytoolEnv);
+        restrictFilePermissions(Path.of(publicKeystore));
         Files.deleteIfExists(certPath);
     }
 
-    private String resolveKeytoolExecutable() {
+    private String resolveKeytoolExecutable() throws IOException {
         String javaHome = System.getProperty("java.home");
-        if (StrUtil.isNotBlank(javaHome)) {
-            try {
-                Path keytoolPath =
-                    Paths.get(javaHome, "bin", isWindows() ? "keytool.exe" : "keytool");
-                if (Files.isExecutable(keytoolPath)) {
-                    return keytoolPath.toAbsolutePath().toString();
-                }
-            } catch (InvalidPathException e) {
-                LOGGER.warn("解析 keytool 路径失败，回退 PATH: {}", e.getMessage());
-            }
+        if (StrUtil.isBlank(javaHome)) {
+            throw new IOException("未找到可执行的 keytool: java.home 未设置");
         }
-        return "keytool";
+        try {
+            Path keytoolPath =
+                Paths.get(javaHome, "bin", isWindows() ? "keytool.exe" : "keytool");
+            if (Files.isRegularFile(keytoolPath) && Files.isExecutable(keytoolPath)) {
+                return keytoolPath.toAbsolutePath().toString();
+            }
+        } catch (InvalidPathException e) {
+            throw new IOException("未找到可执行的 keytool", e);
+        }
+        throw new IOException("未找到可执行的 keytool，请确认当前 JDK 提供 java.home/bin/keytool");
     }
 
     /**
@@ -354,7 +493,9 @@ public class LicenseCreateService {
 
     private ZipFile generateClientConfig(LicenseCreatorParam param,
         Path customerDirPath,
+        Path baseDirPath,
         String publicAlias) throws IOException {
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         Path config = customerDirPath.resolve("clientConfig.json");
         ConfigParam configParam = new ConfigParam();
         configParam.setPublicAlias(publicAlias);
@@ -363,18 +504,23 @@ public class LicenseCreateService {
         JsonMapper mapper = new JsonMapper();
         String json = mapper.writeValueAsString(configParam);
         try {
+            createPrivateFile(config);
             Files.writeString(config, json, StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new LicenseException("密钥文件生成失败", e);
         }
+        restrictFilePermissions(config);
         List<File> files = new ArrayList<>();
         files.add(config.toFile());
         files.add(customerDirPath.resolve("publicCerts.keystore").toFile());
+        Path zipPath = customerDirPath.resolve("clientLicense.zip");
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         // ZipFile 持有文件句柄：成功返回后交由调用方 try-with-resources 关闭；
         // 若 addFiles 抛异常则立即关闭并保留主异常，避免句柄泄漏与异常被吞
-        ZipFile clientLicense = new ZipFile(customerDirPath.resolve("clientLicense.zip").toFile());
+        ZipFile clientLicense = new ZipFile(zipPath.toFile());
         try {
             clientLicense.addFiles(files);
+            restrictFilePermissions(zipPath);
             return clientLicense;
         } catch (IOException | RuntimeException e) {
             try {
@@ -383,6 +529,14 @@ public class LicenseCreateService {
                 e.addSuppressed(closeEx);
             }
             throw e;
+        }
+    }
+
+    private void createPrivateFile(Path file) throws IOException {
+        try {
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PRIVATE_FILE_PERMISSIONS));
+        } catch (UnsupportedOperationException e) {
+            Files.createFile(file);
         }
     }
 

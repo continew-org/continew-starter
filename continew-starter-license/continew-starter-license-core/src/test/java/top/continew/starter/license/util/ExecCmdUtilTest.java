@@ -356,6 +356,99 @@ class ExecCmdUtilTest {
         }
     }
 
+    @Test
+    @DisplayName("execCommand 输出超过 1 MiB 时截断并追加标记，进程仍正常结束")
+    void shouldTruncateLargeOutput() throws Exception {
+        String output = ExecCmdUtil.execCommand(probeCommand("big", "150000"));
+        assertThat(output).contains("line-0").contains("[... output truncated ...]")
+            .doesNotContain("line-149999");
+        assertThat(output.length()).isLessThan(1_100_000);
+    }
+
+    @Test
+    @DisplayName("旧 exec 单路输出超过 1 MiB 时截断并追加标记")
+    void shouldTruncateLargeOutputInLegacyExec() throws Exception {
+        String output = ExecCmdUtil.exec(quotedJavaCommand() + " big 150000");
+        assertThat(output).contains("line-0").contains("[... output truncated ...]")
+            .doesNotContain("line-149999");
+        assertThat(output.length()).isLessThan(1_100_000);
+    }
+
+    @Test
+    @DisplayName("非 0 退出码异常中的大输出先脱敏再截断至 4 KiB")
+    void shouldTruncateAndRedactLargeFailureOutput() {
+        String secret = "FailureOutputSecret";
+        List<String> command = new ArrayList<>(probeCommand("big-fail", "150000", secret + "\n"));
+        command.add("--token");
+        command.add(secret);
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(command))
+            .isInstanceOf(IOException.class)
+            .satisfies(e -> {
+                String message = e.getMessage();
+                assertThat(message.length()).isLessThan(6_000);
+                assertThat(message).contains("exitCode=3")
+                    .contains("***")
+                    .contains("[... output truncated ...]")
+                    .doesNotContain(secret);
+            });
+    }
+
+    @Test
+    @DisplayName("命令摘要覆盖多参数 URL、分隔参数、冒号/等号与常见敏感选项")
+    void shouldRedactExtendedSensitiveArgumentForms() {
+        List<String> command = List.of("continew-missing-command-for-test",
+            "https://example.test/api?a=1&token=UrlSecret123", "--token", "TokenSecret456", "-p",
+            "PSecret789", "-passin", "pass:PassinSecret000", "pass:ColonSecret111",
+            "pass=EqualsSecret222", "-storepass:env", "CONTINEW_LICENSE_STOREPASS");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(command))
+            .isInstanceOf(IOException.class)
+            .satisfies(e -> assertThat(e.getMessage()).contains("a=1").contains("-storepass:env")
+                .contains("***")
+                .doesNotContain("UrlSecret123", "TokenSecret456", "PSecret789", "PassinSecret000",
+                    "ColonSecret111", "EqualsSecret222"));
+    }
+
+    @Test
+    @DisplayName("非 0 退出码脱敏从敏感参数中提取的取值")
+    void shouldRedactSecretsExtractedFromArgumentsOnFailure() {
+        List<String> command = new ArrayList<>(probeCommand("fail", "3", "UrlSecret123", "err"));
+        command.add("https://example.test/?a=1&token=UrlSecret123");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(command))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("exitCode=3")
+            .hasMessageContaining("***")
+            .hasMessageContaining("a=1")
+            .hasMessageNotContaining("UrlSecret123");
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("旧 exec 异常摘要对敏感选项值脱敏且保留截断上限")
+    void shouldRedactSensitiveValuesInLegacyExecExceptionSummary() throws Exception {
+        String secret = "LegacySecret123";
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                ExecCmdUtil.exec("echo -storepass " + secret + " --token TokenSecret456 "
+                    + "pass:ColonSecret789 && sleep 30");
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        worker.start();
+        Thread.sleep(300L);
+        worker.interrupt();
+        worker.join(5000L);
+        assertThat(worker.isAlive()).isFalse();
+        assertThat(failure.get()).isInstanceOf(IOException.class)
+            .hasMessageContaining("***")
+            .hasMessageNotContaining(secret)
+            .hasMessageNotContaining("TokenSecret456")
+            .hasMessageNotContaining("ColonSecret789");
+    }
+
     private static List<String> probeCommand(String... probeArgs) {
         String[] command = new String[probeArgs.length + 4];
         command[0] = javaExecutable();

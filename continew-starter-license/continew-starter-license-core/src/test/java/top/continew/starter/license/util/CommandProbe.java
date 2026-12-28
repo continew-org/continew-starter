@@ -69,6 +69,15 @@ public final class CommandProbe {
                     }
                 }
             }
+            case "big-fail" -> {
+                int lines = Integer.parseInt(args[1]);
+                System.out.print(args[2]);
+                for (int i = 0; i < lines; i++) {
+                    System.out.println("line-" + i);
+                }
+                System.out.flush();
+                System.exit(3);
+            }
             case "sleep" -> {
                 if (args.length > 2) {
                     Files.writeString(Path.of(args[2]),
