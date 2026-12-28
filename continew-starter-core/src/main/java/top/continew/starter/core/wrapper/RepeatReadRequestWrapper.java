@@ -46,6 +46,9 @@ import java.util.Map;
  * 支持文件流及超大请求直接透传，非文件小请求可重复读取。虽然这里可以多次读取流里面的数据，
  * 但是建议还是调用 {@code getContentAsString()} / {@code getCachedContent()} 方法，
  * 已经把内容缓存在内存中了。
+ * 透传请求体（multipart、跳过缓存或超限透传）只可读取一次，重复调用 {@code getInputStream()}
+ * 或 {@code getReader()} 会抛出 {@link IllegalStateException}；未缓存时
+ * {@code getContentAsString()} 返回 {@code null}。
  * </p>
  *
  * @author Jasmine
@@ -103,6 +106,16 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     private final ServletInputStream passthroughInputStream;
 
     /**
+     * 是否已获取透传输入流
+     */
+    private boolean passthroughInputStreamObtained;
+
+    /**
+     * 是否已获取透传读取器
+     */
+    private boolean passthroughReaderObtained;
+
+    /**
      * 已校验的字符集
      */
     private final Charset charset;
@@ -145,9 +158,10 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * 构造带缓存上限与溢出策略的包装器
      *
      * <p>{@link OverflowPolicy#REJECT} 为严格模式，超限抛出
-     * {@link RequestBodySizeExceededException}；{@link OverflowPolicy#PASSTHROUGH} 为软模式，
-     * 已知 Content-Length 超限、未知长度读取超限、multipart、octet-stream 或上限为 0 时不缓存，
-     * 完整透传原始请求体。两种模式均跳过多文件上传请求；严格模式仍缓存 octet-stream 请求体。</p>
+     * {@link RequestBodySizeExceededException}，表单请求按容器解析后的参数重新编码缓存；
+     * {@link OverflowPolicy#PASSTHROUGH} 为软模式，已知 Content-Length 超限、未知长度读取超限、
+     * multipart、octet-stream 或上限为 0 时不缓存，完整透传原始请求体；表单请求同样按原始请求体
+     * 有界缓存，不解析参数。两种模式均跳过多文件上传请求；严格模式仍缓存 octet-stream 请求体。</p>
      *
      * @param request       请求对象
      * @param maxCacheBytes 请求体缓存大小上限（字节），{@code 0} 表示不缓存
@@ -191,17 +205,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
                 if (!soft && contentLength > maxCacheBytes) {
                     throw new RequestBodySizeExceededException(maxCacheBytes);
                 }
-                if (ServletUtils.isForm(request)) {
-                    boolean written = writeRequestParametersToCachedContent(cache, maxCacheBytes);
-                    if (!written) {
+                if (!soft && ServletUtils.isForm(request)) {
+                    if (!writeRequestParametersToCachedContent(cache, maxCacheBytes)) {
                         cache.reset();
-                        if (!soft) {
-                            throw new RequestBodySizeExceededException(maxCacheBytes);
-                        }
-                        skipCache = true;
-                    } else {
-                        body = cache.toByteArray();
+                        throw new RequestBodySizeExceededException(maxCacheBytes);
                     }
+                    body = cache.toByteArray();
                 } else if (soft) {
                     overflowStream = copyBodyWithSoftLimit(request.getInputStream(), cache,
                         maxCacheBytes);
@@ -301,21 +310,43 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
     @Override
     public ServletInputStream getInputStream() throws IOException {
-        if (this.passthrough) {
-            return super.getRequest().getInputStream();
-        }
-        if (this.passthroughInputStream != null) {
-            return this.passthroughInputStream;
+        if (this.isPassthrough()) {
+            if (this.passthroughReaderObtained) {
+                throw new IllegalStateException(
+                    "getReader() has already been called for this passthrough request");
+            }
+            if (this.passthroughInputStreamObtained) {
+                throw new IllegalStateException(
+                    "Passthrough request body can only be read once");
+            }
+            this.passthroughInputStreamObtained = true;
+            return this.passthrough ? super.getRequest().getInputStream()
+                : this.passthroughInputStream;
         }
         return new ContentCachingInputStream(this.cachedBody);
     }
 
     @Override
     public BufferedReader getReader() throws IOException {
-        if (this.passthrough) {
-            return super.getRequest().getReader();
+        if (this.isPassthrough()) {
+            if (this.passthroughInputStreamObtained) {
+                throw new IllegalStateException(
+                    "getInputStream() has already been called for this passthrough request");
+            }
+            if (this.passthroughReaderObtained) {
+                throw new IllegalStateException(
+                    "Passthrough request body can only be read once");
+            }
+            this.passthroughReaderObtained = true;
+            return new BufferedReader(new InputStreamReader(this.passthrough
+                ? super.getRequest().getInputStream()
+                : this.passthroughInputStream, this.charset));
         }
         return new BufferedReader(new InputStreamReader(getInputStream(), this.charset));
+    }
+
+    private boolean isPassthrough() {
+        return this.passthrough || this.passthroughInputStream != null;
     }
 
     /**
@@ -554,7 +585,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 获取缓存的请求体内容
      *
-     * @return 缓存的请求体内容；请求体未缓存时返回 {@code null}
+     * @return 缓存的请求体内容；multipart、跳过缓存、上限为 0 或超限透传时未缓存请求体，返回 {@code null}
      */
     public String getContentAsString() {
         return this.cachedBody == null ? null : new String(this.cachedBody, this.charset);

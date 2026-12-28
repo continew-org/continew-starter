@@ -226,6 +226,24 @@ class RepeatReadResponseWrapperTest {
     }
 
     @Test
+    @DisplayName("先获取 Writer 后切换为 SSE 仅丢弃缓存，已写出内容仍送达原始响应")
+    void switchingToStreamingAfterWriterShouldKeepOutputAndDropCache() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        RepeatReadResponseWrapper wrapper = new RepeatReadResponseWrapper(response, 1024);
+        wrapper.setContentType("application/json");
+        PrintWriter writer = wrapper.getWriter();
+        writer.print("{\"ok\":true}");
+        wrapper.setContentType("text/event-stream");
+        writer.print("\ndata: tail\n\n");
+        writer.flush();
+
+        assertThat(wrapper.isStreamingResponse()).isTrue();
+        assertThat(wrapper.getResponseContent()).isNull();
+        assertThat(response.getContentAsByteArray())
+            .isEqualTo("{\"ok\":true}\ndata: tail\n\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
     @DisplayName("流式 InputStream 输出直接转发并阻止后续 Writer")
     void streamingOutputStreamShouldDelegateAndBlockWriter() throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();

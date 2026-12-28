@@ -41,6 +41,8 @@ import java.util.Set;
  * 写入时会先写出到原始响应流，再按需镜像到有界内存缓存：原始流保证数据实时推送给客户端，
  * 避免网关（如 Spring Cloud Gateway 代理 Servlet 服务）在响应体较大时因通道提前关闭而截断响应；
  * 流式响应（SSE）、二进制/附件下载响应及超过缓存上限的大响应不做缓存处理。
+ * SSE 等跳过缓存的响应须在获取输出流或 Writer 之前设置 Content-Type；获取写入流后再切换类型
+ * 仅丢弃缓存，已创建的写入流继续向原始响应输出。
  *
  * @author echo
  * @author Charles7c

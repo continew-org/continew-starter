@@ -28,6 +28,7 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -250,39 +251,143 @@ class RepeatReadRequestWrapperCacheTest {
     }
 
     @Test
-    @DisplayName("表单参数序列化保持多值重复参数名格式且在限制内可重复读取")
-    void formParametersShouldSerializeWithinLimit() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/form");
-        request.setContentType("application/x-www-form-urlencoded");
-        request.addParameter("tag", "a");
-        request.addParameter("tag", "b");
-
-        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request, 1024L,
+    @DisplayName("透传请求体仅可读取一次，重复或混用 getInputStream/getReader 明确抛错")
+    void passthroughStreamShouldOnlyBeReadOnce() throws Exception {
+        byte[] body = new byte[100];
+        for (int i = 0; i < body.length; i++) {
+            body[i] = (byte) (i + 1);
+        }
+        RepeatReadRequestWrapper overflowWrapper = new RepeatReadRequestWrapper(
+            unknownLengthRequest(new CountingServletInputStream(body, 10)), 25L,
             RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        ServletInputStream inputStream = overflowWrapper.getInputStream();
+        assertThat(inputStream.readAllBytes()).isEqualTo(body);
+        assertThatThrownBy(overflowWrapper::getInputStream)
+            .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(overflowWrapper::getReader).isInstanceOf(IllegalStateException.class);
 
-        assertThat(wrapper.isBodyCached()).isTrue();
-        assertThat(wrapper.getContentAsString()).isEqualTo("tag=a&tag=b");
-        assertThat(wrapper.getInputStream().readAllBytes())
+        RepeatReadRequestWrapper readerWrapper = new RepeatReadRequestWrapper(
+            unknownLengthRequest(new CountingServletInputStream(body, 10)), 25L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        BufferedReader reader = readerWrapper.getReader();
+        assertThat(reader.read()).isEqualTo(body[0] & 0xFF);
+        assertThatThrownBy(readerWrapper::getReader).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(readerWrapper::getInputStream)
+            .isInstanceOf(IllegalStateException.class);
+
+        RepeatReadRequestWrapper skippedWrapper = new RepeatReadRequestWrapper(jsonRequest(body),
+            10L, RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(skippedWrapper.getInputStream().readAllBytes()).isEqualTo(body);
+        assertThatThrownBy(skippedWrapper::getInputStream)
+            .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("无界与严格模式表单请求仍按参数序列化缓存且可重复读取")
+    void unboundedAndStrictFormParametersShouldSerialize() throws Exception {
+        MockHttpServletRequest unboundedRequest = new MockHttpServletRequest("POST", "/form");
+        unboundedRequest.setContentType("application/x-www-form-urlencoded");
+        unboundedRequest.addParameter("tag", "a");
+        unboundedRequest.addParameter("tag", "b");
+        RepeatReadRequestWrapper unbounded = new RepeatReadRequestWrapper(unboundedRequest);
+        assertThat(unbounded.isBodyCached()).isTrue();
+        assertThat(unbounded.getContentAsString()).isEqualTo("tag=a&tag=b");
+        assertThat(unbounded.getInputStream().readAllBytes())
+            .isEqualTo("tag=a&tag=b".getBytes(StandardCharsets.UTF_8));
+
+        MockHttpServletRequest strictRequest = new MockHttpServletRequest("POST", "/form");
+        strictRequest.setContentType("application/x-www-form-urlencoded");
+        strictRequest.addParameter("tag", "a");
+        strictRequest.addParameter("tag", "b");
+        RepeatReadRequestWrapper strict = new RepeatReadRequestWrapper(strictRequest, 1024L);
+        assertThat(strict.isBodyCached()).isTrue();
+        assertThat(strict.getContentAsString()).isEqualTo("tag=a&tag=b");
+        assertThat(strict.getInputStream().readAllBytes())
             .isEqualTo("tag=a&tag=b".getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
-    @DisplayName("表单参数长度预检超限：严格模式拒绝，软模式不缓存并透传原始流")
-    void oversizedFormParametersShouldRespectLimit() throws Exception {
-        byte[] rawBody = "a=raw-body".getBytes(StandardCharsets.UTF_8);
-        MockHttpServletRequest strictRequest = formRequest(rawBody);
-        strictRequest.addParameter("a", "x".repeat(100));
-        assertThatThrownBy(() -> new RepeatReadRequestWrapper(strictRequest, 10L))
-            .isInstanceOf(RequestBodySizeExceededException.class);
+    @DisplayName("软模式表单缓存原始请求体而非参数序列化，且不触发容器解析消费流")
+    void softModeFormShouldCacheRawBodyWithoutParsingParameters() throws Exception {
+        byte[] rawBody = "tag=a&tag=b".getBytes(StandardCharsets.UTF_8);
+        ConsumingFormRequest request = new ConsumingFormRequest(rawBody,
+            Map.of("tag", new String[] {"a", "b"}), -1L);
 
-        MockHttpServletRequest softRequest = formRequest(rawBody);
-        softRequest.addParameter("a", "x".repeat(100));
-        RepeatReadRequestWrapper softWrapper = new RepeatReadRequestWrapper(softRequest, 10L,
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request, 1024L,
             RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
-        assertThat(softWrapper.isBodyCached()).isFalse();
-        assertThat(softWrapper.getContentAsString()).isNull();
-        assertThat(softWrapper.getCachedContent().size()).isZero();
-        assertThat(softWrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
+
+        assertThat(request.isParametersConsumed()).isFalse();
+        assertThat(wrapper.isBodyCached()).isTrue();
+        assertThat(wrapper.getContentAsString()).isEqualTo("tag=a&tag=b");
+        assertThat(wrapper.getCachedContent().toByteArray()).isEqualTo(rawBody);
+        assertThat(wrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
+        assertThat(wrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
+    }
+
+    @Test
+    @DisplayName("软模式表单因参数序列化超限的场景改为按原始正文有界缓存")
+    void softModeFormWithSerializedParamsOverLimitShouldCacheRawBody() throws Exception {
+        byte[] rawBody = "a=1".getBytes(StandardCharsets.UTF_8);
+        ConsumingFormRequest request = new ConsumingFormRequest(rawBody,
+            Map.of("q", new String[] {"x".repeat(100)}), -1L);
+
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+
+        assertThat(request.isParametersConsumed()).isFalse();
+        assertThat(wrapper.isBodyCached()).isTrue();
+        assertThat(wrapper.getContentAsString()).isEqualTo("a=1");
+        assertThat(wrapper.getCachedContent().toByteArray()).isEqualTo(rawBody);
+        assertThat(wrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
+    }
+
+    @Test
+    @DisplayName("软模式表单未知长度超限时无损透传完整原始正文且不消费参数")
+    void softModeFormUnknownLengthOverflowShouldPassThroughCompleteRawBody() throws Exception {
+        byte[] rawBody = new byte[100];
+        for (int i = 0; i < rawBody.length; i++) {
+            rawBody[i] = (byte) (i + 1);
+        }
+        ConsumingFormRequest request = new ConsumingFormRequest(rawBody,
+            Map.of("a", new String[] {"x".repeat(100)}), -1L);
+
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+
+        assertThat(request.isParametersConsumed()).isFalse();
+        assertThat(wrapper.isBodyCached()).isFalse();
+        assertThat(wrapper.getContentAsString()).isNull();
+        assertThat(wrapper.getCachedContent().size()).isZero();
+        assertThat(wrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
+        assertThat(request.bytesRead()).isEqualTo(rawBody.length);
+    }
+
+    @Test
+    @DisplayName("软模式表单已知长度超限时跳过缓存且不读取原始流")
+    void softModeFormKnownOversizedShouldSkipWithoutReading() throws Exception {
+        byte[] rawBody = new byte[100];
+        ConsumingFormRequest request = new ConsumingFormRequest(rawBody,
+            Map.of("a", new String[] {"x".repeat(100)}), rawBody.length);
+
+        RepeatReadRequestWrapper wrapper = new RepeatReadRequestWrapper(request, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+
+        assertThat(request.isParametersConsumed()).isFalse();
+        assertThat(request.bytesRead()).isZero();
+        assertThat(wrapper.isBodyCached()).isFalse();
+        assertThat(wrapper.getInputStream().readAllBytes()).isEqualTo(rawBody);
+        assertThat(request.bytesRead()).isEqualTo(rawBody.length);
+    }
+
+    @Test
+    @DisplayName("严格模式表单参数序列化超限仍拒绝")
+    void strictModeOversizedFormParametersShouldReject() {
+        byte[] rawBody = "a=raw-body".getBytes(StandardCharsets.UTF_8);
+        ConsumingFormRequest request = new ConsumingFormRequest(rawBody,
+            Map.of("a", new String[] {"x".repeat(100)}), -1L);
+
+        assertThatThrownBy(() -> new RepeatReadRequestWrapper(request, 10L))
+            .isInstanceOf(RequestBodySizeExceededException.class);
     }
 
     @Test
@@ -354,24 +459,6 @@ class RepeatReadRequestWrapperCacheTest {
         return request;
     }
 
-    private MockHttpServletRequest formRequest(byte[] rawBody) {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/form") {
-
-            @Override
-            public int getContentLength() {
-                return -1;
-            }
-
-            @Override
-            public long getContentLengthLong() {
-                return -1L;
-            }
-        };
-        request.setContentType("application/x-www-form-urlencoded");
-        request.setContent(rawBody);
-        return request;
-    }
-
     private MockHttpServletRequest unknownLengthRequest(ServletInputStream stream) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/test") {
 
@@ -392,6 +479,58 @@ class RepeatReadRequestWrapperCacheTest {
         };
         request.setContentType("application/json");
         return request;
+    }
+
+    private static final class ConsumingFormRequest extends MockHttpServletRequest {
+
+        private final CountingServletInputStream stream;
+
+        private final Map<String, String[]> parameters;
+
+        private final long declaredContentLength;
+
+        private boolean parametersConsumed;
+
+        ConsumingFormRequest(byte[] rawBody, Map<String, String[]> parameters,
+            long declaredContentLength) {
+            super("POST", "/form");
+            setContentType("application/x-www-form-urlencoded");
+            setContent(rawBody);
+            this.stream = new CountingServletInputStream(rawBody, 10);
+            this.parameters = parameters;
+            this.declaredContentLength = declaredContentLength;
+        }
+
+        @Override
+        public int getContentLength() {
+            return (int) this.declaredContentLength;
+        }
+
+        @Override
+        public long getContentLengthLong() {
+            return this.declaredContentLength;
+        }
+
+        @Override
+        public ServletInputStream getInputStream() {
+            return this.stream;
+        }
+
+        @Override
+        public Map<String, String[]> getParameterMap() {
+            this.parametersConsumed = true;
+            // 容器解析表单参数时会消费请求体
+            this.stream.consumeAll();
+            return this.parameters;
+        }
+
+        boolean isParametersConsumed() {
+            return this.parametersConsumed;
+        }
+
+        int bytesRead() {
+            return this.stream.bytesRead;
+        }
     }
 
     private static final class CountingServletInputStream extends ServletInputStream {
@@ -437,6 +576,11 @@ class RepeatReadRequestWrapperCacheTest {
             this.position += count;
             this.bytesRead += count;
             return count;
+        }
+
+        void consumeAll() {
+            this.position = this.data.length;
+            this.finished = true;
         }
 
         @Override

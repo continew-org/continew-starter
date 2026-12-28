@@ -182,8 +182,8 @@ public class CustomCorsConfiguration {
 
 `top.continew.starter.core.wrapper` 包下提供 `RepeatReadRequestWrapper` 与 `RepeatReadResponseWrapper`，用于在过滤器链中**重复读取**请求体/响应体内容（Servlet 流默认只能读取一次），常用于日志记录、加解密、签名校验等场景。
 
-- `RepeatReadRequestWrapper`：单参构造无界缓存请求体；`(request, maxBytes)` 为严格有界模式，超限抛出 `RequestBodySizeExceededException`；`(request, maxCacheBytes, OverflowPolicy)` 支持 `REJECT`（严格）与 `PASSTHROUGH`（超限不缓存并完整透传原始请求体），multipart 请求始终跳过缓存直接透传。
-- `RepeatReadResponseWrapper`：单参构造无界缓存响应体；`(response, maxCacheBytes)` 指定缓存上限（`0` 禁用），SSE、二进制与附件下载响应跳过缓存，超过上限后丢弃缓存且不影响原始响应输出。
+- `RepeatReadRequestWrapper`：单参构造无界缓存请求体；`(request, maxBytes)` 为严格有界模式，超限抛出 `RequestBodySizeExceededException`；`(request, maxCacheBytes, OverflowPolicy)` 支持 `REJECT`（严格）与 `PASSTHROUGH`（超限不缓存并完整透传原始请求体）。无界与严格模式下表单请求按参数序列化缓存，软模式下表单请求与其他请求一样按原始请求体有界缓存；multipart 请求始终跳过缓存直接透传。透传请求体仅可读取一次，重复获取输入流或 Reader 会抛出 `IllegalStateException`；未缓存请求体（multipart、跳过缓存、上限为 0 或超限透传）时 `getContentAsString()` 返回 `null`。
+- `RepeatReadResponseWrapper`：单参构造无界缓存响应体；`(response, maxCacheBytes)` 指定缓存上限（`0` 禁用），SSE、二进制与附件下载响应跳过缓存，超过上限后丢弃缓存且不影响原始响应输出。SSE 等跳过缓存的响应需在获取输出流或 Writer 之前设置 Content-Type；获取后再切换类型仅丢弃缓存，已创建的写入流继续输出原始响应。
 
 ## 版本日志打印
 

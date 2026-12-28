@@ -327,6 +327,46 @@ class OpenApiSignFilterTest {
     }
 
     /**
+     * 上游未知长度（chunked）软溢出的预包装请求必须严格重新包装，
+     * 通过无损透传流读取完整正文并成功验签
+     */
+    @Test
+    void preWrappedSoftOverflowChunkedRequestWithValidDigestShouldBeRewrappedAndPass()
+        throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        HttpServletRequest chunked = new HttpServletRequestWrapper(original) {
+
+            @Override
+            public int getContentLength() {
+                return -1;
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return -1L;
+            }
+        };
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(chunked, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        assertThat(preWrapped.getContentAsString()).isNull();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> requestInChain = new AtomicReference<>();
+        filter.doFilter(preWrapped, response, (req, res) -> requestInChain
+            .set((HttpServletRequest) req));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(requestInChain.get()).isNotSameAs(preWrapped);
+        RepeatReadRequestWrapper rewrapped = (RepeatReadRequestWrapper) requestInChain.get();
+        assertThat(rewrapped.isBodyCached()).isTrue();
+        assertThat(rewrapped.getCachedContent().toByteArray()).isEqualTo(body());
+        assertThat(StreamUtils.copyToString(rewrapped.getInputStream(), StandardCharsets.UTF_8))
+            .isEqualTo("{\"amount\":100,\"currency\":\"CNY\"}");
+    }
+
+    /**
      * 上游因 octet-stream 软跳过的预包装请求必须严格重新包装并成功验签
      */
     @Test
