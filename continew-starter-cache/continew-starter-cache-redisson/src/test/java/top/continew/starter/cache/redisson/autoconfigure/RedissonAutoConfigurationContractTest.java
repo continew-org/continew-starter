@@ -22,6 +22,8 @@ import static org.mockito.Mockito.mock;
 
 import org.junit.jupiter.api.Test;
 import org.redisson.config.Config;
+import org.redisson.config.ConstantDelay;
+import org.redisson.config.EqualJitterDelay;
 import org.redisson.config.NameMapper;
 import org.redisson.config.SingleServerConfig;
 import org.redisson.spring.starter.RedissonAutoConfigurationCustomizer;
@@ -36,6 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 import top.continew.starter.cache.redisson.handler.NameMapperHandler;
 import top.continew.starter.test.support.AutoConfigurationImportsAssert;
 
+import java.time.Duration;
 import java.util.Locale;
 
 /**
@@ -188,6 +191,143 @@ class RedissonAutoConfigurationContractTest {
                 assertThat(actual.getClientName()).isEqualTo("official-client");
                 assertThat(actual.getAddress()).isEqualTo("redis://official:6379");
                 assertThat(actual.getDatabase()).isEqualTo(5);
+            });
+    }
+
+    /**
+     * 显式配置即使等于 Redisson 默认值，也应覆盖 Redisson 自动配置已写入的参数。
+     */
+    @Test
+    void shouldOverrideExistingValuesWithExplicitDefaultValues() {
+        this.contextRunner.withPropertyValues(
+            "spring.data.redisson.single-server-config.timeout=3000",
+            "spring.data.redisson.single-server-config.retry-attempts=4",
+            "spring.data.redisson.single-server-config.connection-pool-size=64").run(context -> {
+                Config config = new Config();
+                SingleServerConfig existing = config.useSingleServer();
+                existing.setTimeout(10000);
+                existing.setRetryAttempts(8);
+                existing.setConnectionPoolSize(32);
+                existing.setConnectTimeout(12000);
+                customizer(context).customize(config);
+                SingleServerConfig actual = config.useSingleServer();
+                assertThat(actual.getTimeout()).isEqualTo(3000);
+                assertThat(actual.getRetryAttempts()).isEqualTo(4);
+                assertThat(actual.getConnectionPoolSize()).isEqualTo(64);
+                assertThat(actual.getConnectTimeout()).isEqualTo(12000);
+            });
+    }
+
+    /**
+     * xxx-server-config 下的 kebab-case 嵌套配置（含与默认值一致的显式值）按绑定内容生效。
+     */
+    @Test
+    void shouldApplyNestedServerConfigBindings() {
+        this.contextRunner.withPropertyValues(
+            "spring.data.redisson.single-server-config.ssl-protocols[0]=TLSv1.2",
+            "spring.data.redisson.single-server-config.client-name=nested-client",
+            "spring.data.redisson.single-server-config.idle-connection-timeout=10000",
+            "spring.data.redisson.single-server-config.connection-minimum-idle-size=24").run(
+                context -> {
+                    Config config = new Config();
+                    SingleServerConfig existing = config.useSingleServer();
+                    existing.setIdleConnectionTimeout(20000);
+                    existing.setConnectionMinimumIdleSize(8);
+                    customizer(context).customize(config);
+                    SingleServerConfig actual = config.useSingleServer();
+                    assertThat(actual.getSslProtocols()).containsExactly("TLSv1.2");
+                    assertThat(actual.getClientName()).isEqualTo("nested-client");
+                    assertThat(actual.getIdleConnectionTimeout()).isEqualTo(10000);
+                    assertThat(actual.getConnectionMinimumIdleSize()).isEqualTo(24);
+                });
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster",
+            "spring.data.redisson.cluster-servers-config.node-addresses[0]=node1:7000",
+            "spring.data.redisson.cluster-servers-config.scan-interval=5000").run(context -> {
+                Config config = new Config();
+                config.useClusterServers().setScanInterval(9000);
+                customizer(context).customize(config);
+                assertThat(config.useClusterServers().getScanInterval()).isEqualTo(5000);
+            });
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=sentinel",
+            "spring.data.redisson.sentinel-servers-config.master-name=master",
+            "spring.data.redisson.sentinel-servers-config.sentinel-addresses[0]=sentinel1:26379",
+            "spring.data.redisson.sentinel-servers-config.retry-attempts=4").run(context -> {
+                Config config = new Config();
+                config.useSentinelServers().setRetryAttempts(9);
+                customizer(context).customize(config);
+                assertThat(config.useSentinelServers().getRetryAttempts()).isEqualTo(4);
+            });
+    }
+
+    /**
+     * 自定义服务配置中的非标量对象字段按内容合并，不因与默认值同类而跳过。
+     */
+    @Test
+    void shouldApplyExplicitNonScalarServerConfigFields() {
+        this.contextRunner.withPropertyValues(
+            "spring.data.redisson.single-server-config.connection-pool-size=32").run(context -> {
+                RedissonProperties properties = context.getBean(RedissonProperties.class);
+                EqualJitterDelay customRetryDelay = new EqualJitterDelay(
+                    Duration.ofSeconds(2), Duration.ofSeconds(5));
+                properties.getSingleServerConfig().setRetryDelay(customRetryDelay);
+                NameMapperHandler customNameMapper = new NameMapperHandler("custom:");
+                properties.getSingleServerConfig().setNameMapper(customNameMapper);
+                Config config = new Config();
+                SingleServerConfig existing = config.useSingleServer();
+                existing.setRetryDelay(new ConstantDelay(Duration.ofMillis(700)));
+                existing.setNameMapper(mock(NameMapper.class));
+                customizer(context).customize(config);
+                SingleServerConfig actual = config.useSingleServer();
+                assertThat(actual.getRetryDelay()).isSameAs(customRetryDelay);
+                assertThat(actual.getNameMapper()).isSameAs(customNameMapper);
+            });
+    }
+
+    /**
+     * 未显式配置的非标量对象字段保留 Redisson 已初始化值。
+     */
+    @Test
+    void shouldPreserveExistingNonScalarValuesWhenNotConfigured() {
+        this.contextRunner.withPropertyValues(
+            "spring.data.redisson.single-server-config.connection-pool-size=32").run(context -> {
+                Config config = new Config();
+                SingleServerConfig existing = config.useSingleServer();
+                ConstantDelay officialRetryDelay = new ConstantDelay(Duration.ofMillis(700));
+                NameMapper officialNameMapper = mock(NameMapper.class);
+                existing.setRetryDelay(officialRetryDelay);
+                existing.setNameMapper(officialNameMapper);
+                customizer(context).customize(config);
+                SingleServerConfig actual = config.useSingleServer();
+                assertThat(actual.getRetryDelay()).isSameAs(officialRetryDelay);
+                assertThat(actual.getNameMapper()).isSameAs(officialNameMapper);
+            });
+    }
+
+    /**
+     * 后续 RedissonAutoConfigurationCustomizer 可向已设置的节点列表追加节点。
+     */
+    @Test
+    void shouldAllowSubsequentCustomizerToAppendNodeAddresses() {
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster",
+            "spring.data.redisson.cluster-servers-config.node-addresses[0]=Host1:7000").run(
+                context -> {
+                    Config config = new Config();
+                    customizer(context).customize(config);
+                    var actual = config.useClusterServers();
+                    actual.addNodeAddress("redis://Host2:7001");
+                    assertThat(actual.getNodeAddresses())
+                        .containsExactly("redis://Host1:7000", "redis://Host2:7001");
+                });
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=sentinel",
+            "spring.data.redisson.sentinel-servers-config.master-name=master",
+            "spring.data.redisson.sentinel-servers-config.sentinel-addresses[0]=Host1:26379")
+            .run(context -> {
+                Config config = new Config();
+                customizer(context).customize(config);
+                var actual = config.useSentinelServers();
+                actual.addSentinelAddress("redis://Host2:26380");
+                assertThat(actual.getSentinelAddresses())
+                    .containsExactly("redis://Host1:26379", "redis://Host2:26380");
             });
     }
 
@@ -385,7 +525,7 @@ class RedissonAutoConfigurationContractTest {
                     Config config = new Config();
                     customizer(context).customize(config);
                     assertThat(config.useSingleServer().getAddress())
-                        .isEqualTo("REDIS://UpperHost:6379");
+                        .isEqualTo("redis://UpperHost:6379");
                 });
         this.contextRunner.withPropertyValues(
             "spring.data.redisson.single-server-config.address=rediss://SecureHost:6380").run(
@@ -447,7 +587,7 @@ class RedissonAutoConfigurationContractTest {
                         Config config = new Config();
                         customizer(context).customize(config);
                         assertThat(config.useSingleServer().getAddress())
-                            .isEqualTo("REDIS://TurkishHost:6379");
+                            .isEqualTo("redis://TurkishHost:6379");
                     });
         } finally {
             Locale.setDefault(original);
@@ -598,7 +738,8 @@ class RedissonAutoConfigurationContractTest {
     }
 
     /**
-     * 集群与哨兵节点回退 spring.data.redis 配置，并应用凭据与库号回退。
+     * 集群与哨兵节点回退 spring.data.redis 配置；集群库号不继承 spring.data.redis.database，
+     * 哨兵仍应用库号回退。
      */
     @Test
     void shouldFallbackClusterNodesFromRedisProperties() {
@@ -610,9 +751,16 @@ class RedissonAutoConfigurationContractTest {
                 customizer(context).customize(config);
                 assertThat(config.useClusterServers().getNodeAddresses())
                     .containsExactly("redis://redis-host:7000");
-                assertThat(config.useClusterServers().getDatabase()).isEqualTo(7);
+                assertThat(config.useClusterServers().getDatabase()).isZero();
                 assertThat(config.getUsername()).isEqualTo("redis-user");
                 assertThat(config.getPassword()).isEqualTo("redis-pass");
+            });
+        this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster",
+            "spring.data.redis.cluster.nodes[0]=redis-host:7000",
+            "spring.data.redisson.cluster-servers-config.database=5").run(context -> {
+                Config config = new Config();
+                customizer(context).customize(config);
+                assertThat(config.useClusterServers().getDatabase()).isEqualTo(5);
             });
     }
 

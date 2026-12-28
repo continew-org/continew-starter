@@ -32,8 +32,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.BindResult;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 import tools.jackson.databind.DefaultTyping;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
@@ -43,11 +47,14 @@ import top.continew.starter.core.constant.StringConstants;
 
 import java.net.URI;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -69,6 +76,12 @@ public class RedissonAutoConfiguration {
     private final ObjectMapper objectMapper;
     private static final String REDIS_PROTOCOL_PREFIX = "redis://";
     private static final String REDISS_PROTOCOL_PREFIX = "rediss://";
+    private static final String SINGLE_SERVER_CONFIG_PREFIX =
+        "spring.data.redisson.single-server-config";
+    private static final String CLUSTER_SERVERS_CONFIG_PREFIX =
+        "spring.data.redisson.cluster-servers-config";
+    private static final String SENTINEL_SERVERS_CONFIG_PREFIX =
+        "spring.data.redisson.sentinel-servers-config";
 
     public RedissonAutoConfiguration(RedissonProperties properties,
         DataRedisProperties redisProperties,
@@ -79,7 +92,8 @@ public class RedissonAutoConfiguration {
     }
 
     @Bean
-    public RedissonAutoConfigurationCustomizer redissonAutoConfigurationCustomizer() {
+    public RedissonAutoConfigurationCustomizer redissonAutoConfigurationCustomizer(
+        Environment environment) {
         return config -> {
             RedissonProperties.Mode mode = resolveMode(config);
             String protocolPrefix = redisProperties.getSsl() != null && redisProperties.getSsl()
@@ -87,9 +101,9 @@ public class RedissonAutoConfiguration {
                     ? REDISS_PROTOCOL_PREFIX
                     : REDIS_PROTOCOL_PREFIX;
             switch (mode) {
-                case CLUSTER -> this.buildClusterModeConfig(config, protocolPrefix);
-                case SENTINEL -> this.buildSentinelModeConfig(config, protocolPrefix);
-                default -> this.buildSingleModeConfig(config, protocolPrefix);
+                case CLUSTER -> this.buildClusterModeConfig(config, protocolPrefix, environment);
+                case SENTINEL -> this.buildSentinelModeConfig(config, protocolPrefix, environment);
+                default -> this.buildSingleModeConfig(config, protocolPrefix, environment);
             }
             // Jackson 处理：JsonJackson3Codec 对传入的 ObjectMapper 不会追加多态类型信息（与 2.x
             // JsonJacksonCodec 行为不同），需基于容器 mapper 重建并显式开启 @class 类型，
@@ -138,20 +152,25 @@ public class RedissonAutoConfiguration {
      *
      * @param config         配置
      * @param protocolPrefix 协议前缀
+     * @param environment    环境
      */
-    private void buildClusterModeConfig(Config config, String protocolPrefix) {
+    private void buildClusterModeConfig(Config config,
+        String protocolPrefix,
+        Environment environment) {
         ClusterServersConfig clusterServersConfig = config.useClusterServers();
         ClusterServersConfig customClusterServersConfig = properties.getClusterServersConfig();
-        int existingDatabase = clusterServersConfig.getDatabase();
         int customDatabase = customClusterServersConfig != null
             ? customClusterServersConfig.getDatabase()
             : 0;
         if (customClusterServersConfig != null) {
             mergeCustomServerConfig(customClusterServersConfig, clusterServersConfig,
-                new Config().useClusterServers(), "nodeAddresses", "database", "username",
-                "password");
+                new Config().useClusterServers(), environment, CLUSTER_SERVERS_CONFIG_PREFIX,
+                "nodeAddresses", "database", "username", "password");
         }
-        clusterServersConfig.setDatabase(resolveDatabase(customDatabase, existingDatabase));
+        // Redis Cluster 仅支持 DB 0，不回退 spring.data.redis.database
+        if (customDatabase != 0) {
+            clusterServersConfig.setDatabase(customDatabase);
+        }
         if (customClusterServersConfig != null) {
             List<String> customNodes = normalizeAddresses(protocolPrefix,
                 customClusterServersConfig.getNodeAddresses());
@@ -182,8 +201,11 @@ public class RedissonAutoConfiguration {
      *
      * @param config         配置
      * @param protocolPrefix 协议前缀
+     * @param environment    环境
      */
-    private void buildSentinelModeConfig(Config config, String protocolPrefix) {
+    private void buildSentinelModeConfig(Config config,
+        String protocolPrefix,
+        Environment environment) {
         SentinelServersConfig sentinelServersConfig = config.useSentinelServers();
         SentinelServersConfig customSentinelServersConfig = properties.getSentinelServersConfig();
         int existingDatabase = sentinelServersConfig.getDatabase();
@@ -192,8 +214,8 @@ public class RedissonAutoConfiguration {
             : 0;
         if (customSentinelServersConfig != null) {
             mergeCustomServerConfig(customSentinelServersConfig, sentinelServersConfig,
-                new Config().useSentinelServers(), "sentinelAddresses", "masterName", "database",
-                "username", "password");
+                new Config().useSentinelServers(), environment, SENTINEL_SERVERS_CONFIG_PREFIX,
+                "sentinelAddresses", "masterName", "database", "username", "password");
         }
         sentinelServersConfig.setDatabase(resolveDatabase(customDatabase, existingDatabase));
         if (customSentinelServersConfig != null) {
@@ -239,8 +261,11 @@ public class RedissonAutoConfiguration {
      *
      * @param config         配置
      * @param protocolPrefix 协议前缀
+     * @param environment    环境
      */
-    private void buildSingleModeConfig(Config config, String protocolPrefix) {
+    private void buildSingleModeConfig(Config config,
+        String protocolPrefix,
+        Environment environment) {
         SingleServerConfig singleServerConfig = config.useSingleServer();
         SingleServerConfig customSingleServerConfig = properties.getSingleServerConfig();
         int existingDatabase = singleServerConfig.getDatabase();
@@ -249,7 +274,8 @@ public class RedissonAutoConfiguration {
             : 0;
         if (customSingleServerConfig != null) {
             mergeCustomServerConfig(customSingleServerConfig, singleServerConfig,
-                new Config().useSingleServer(), "address", "database", "username", "password");
+                new Config().useSingleServer(), environment, SINGLE_SERVER_CONFIG_PREFIX,
+                "address", "database", "username", "password");
         }
         // 自定义配置未显式指定非 0 库号时，保留已有库号或回退 spring.data.redis.database
         singleServerConfig.setDatabase(resolveDatabase(customDatabase, existingDatabase));
@@ -274,41 +300,78 @@ public class RedissonAutoConfiguration {
     }
 
     /**
-     * 合并自定义服务配置，跳过 null 与默认值，避免覆盖 Redisson 已初始化的连接参数
+     * 合并自定义服务配置：仅写入显式配置或偏离 Redisson 默认值的属性，保留已初始化的连接参数
      *
      * @param custom            自定义配置
      * @param target            目标配置
      * @param defaults          默认配置
+     * @param environment       环境
+     * @param prefix            配置前缀
      * @param ignoredProperties 忽略的属性名
      * @param <T>               配置类型
      */
     private static <T extends BaseConfig<?>> void mergeCustomServerConfig(T custom,
         T target,
         T defaults,
+        Environment environment,
+        String prefix,
         String... ignoredProperties) {
         Map<String, Object> defaultValues = BeanUtil.beanToMap(defaults);
+        Set<String> explicitProperties = collectExplicitProperties(environment, prefix);
         CopyOptions copyOptions = CopyOptions.create()
             .ignoreNullValue()
             .setIgnoreProperties(ignoredProperties)
-            .setPropertiesFilter((field, value) -> !isDefaultValue(field.getName(), value,
-                defaultValues));
+            .setPropertiesFilter((field, value) -> shouldCopyProperty(field.getName(), value,
+                defaultValues, explicitProperties));
         BeanUtil.copyProperties(custom, target, copyOptions);
     }
 
-    private static boolean isDefaultValue(String name,
+    private static Set<String> collectExplicitProperties(Environment environment, String prefix) {
+        if (environment == null) {
+            return Set.of();
+        }
+        BindResult<Map<String, Object>> bindResult = Binder.get(environment)
+            .bind(prefix, Bindable.mapOf(String.class, Object.class));
+        if (!bindResult.isBound()) {
+            return Set.of();
+        }
+        Set<String> propertyNames = new HashSet<>();
+        for (String name : bindResult.get().keySet()) {
+            propertyNames.add(normalizePropertyName(name));
+        }
+        return propertyNames;
+    }
+
+    private static boolean shouldCopyProperty(String name,
         Object value,
-        Map<String, Object> defaultValues) {
+        Map<String, Object> defaultValues,
+        Set<String> explicitProperties) {
         if (value == null) {
-            return true;
+            return false;
         }
         Object defaultValue = defaultValues.get(name);
+        boolean scalar =
+            defaultValue == null || isScalarValue(value) || isScalarValue(defaultValue);
+        if (scalar && explicitProperties.contains(normalizePropertyName(name))) {
+            return true;
+        }
+        return !isDefaultValue(value, defaultValue);
+    }
+
+    private static boolean isDefaultValue(Object value, Object defaultValue) {
         if (defaultValue == null) {
             return false;
         }
         if (isScalarValue(value) || isScalarValue(defaultValue)) {
             return Objects.deepEquals(value, defaultValue);
         }
-        return value.getClass().equals(defaultValue.getClass());
+        if (Objects.deepEquals(value, defaultValue)) {
+            return true;
+        }
+        if (!value.getClass().equals(defaultValue.getClass())) {
+            return false;
+        }
+        return BeanUtil.beanToMap(value).equals(BeanUtil.beanToMap(defaultValue));
     }
 
     private static boolean isScalarValue(Object value) {
@@ -316,6 +379,10 @@ public class RedissonAutoConfiguration {
             || value instanceof Character || value instanceof Enum<?> || value instanceof URI
             || value instanceof URL || value instanceof Collection<?> || value instanceof Map<?, ?>
             || value.getClass().isArray();
+    }
+
+    private static String normalizePropertyName(String name) {
+        return name.replace("-", "").replace("_", "").toLowerCase(Locale.ROOT);
     }
 
     private int resolveDatabase(int customDatabase, int existingDatabase) {
@@ -369,14 +436,18 @@ public class RedissonAutoConfiguration {
         }
     }
 
-    private static List<String> normalizeAddresses(String protocolPrefix, List<String> addresses) {
+    private static List<String> normalizeAddresses(String protocolPrefix,
+        List<String> addresses) {
         if (CollUtil.isEmpty(addresses)) {
-            return List.of();
+            return new ArrayList<>();
         }
-        return addresses.stream()
-            .filter(CharSequenceUtil::isNotBlank)
-            .map(address -> normalizeAddress(protocolPrefix, address))
-            .toList();
+        List<String> normalized = new ArrayList<>(addresses.size());
+        for (String address : addresses) {
+            if (CharSequenceUtil.isNotBlank(address)) {
+                normalized.add(normalizeAddress(protocolPrefix, address));
+            }
+        }
+        return normalized;
     }
 
     private static String normalizeAddress(String protocolPrefix, String address) {
@@ -385,8 +456,11 @@ public class RedissonAutoConfiguration {
             return trimmed;
         }
         String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (lower.startsWith(REDIS_PROTOCOL_PREFIX) || lower.startsWith(REDISS_PROTOCOL_PREFIX)) {
-            return trimmed;
+        if (lower.startsWith(REDIS_PROTOCOL_PREFIX)) {
+            return REDIS_PROTOCOL_PREFIX + trimmed.substring(REDIS_PROTOCOL_PREFIX.length());
+        }
+        if (lower.startsWith(REDISS_PROTOCOL_PREFIX)) {
+            return REDISS_PROTOCOL_PREFIX + trimmed.substring(REDISS_PROTOCOL_PREFIX.length());
         }
         return protocolPrefix + trimmed;
     }

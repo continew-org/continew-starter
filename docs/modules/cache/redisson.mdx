@@ -52,7 +52,7 @@ Redisson 官方自动配置会先根据 `spring.data.redis.*` 声明的拓扑（
 - 不存在既有模式时（如单独使用配置定制器的场景），未配置 `mode` 按 `SINGLE` 处理。
 
 <Callout type="warn">
-使用集群或哨兵时，需要在 `spring.data.redis.cluster.nodes` 或 `spring.data.redis.sentinel.*` 中声明对应拓扑，使 Redisson 官方自动配置以对应模式初始化 `Config`。官方自动配置按单机初始化时，若同时显式配置了 `mode=CLUSTER` / `mode=SENTINEL` 会因模式冲突启动失败；未配置 `mode` 则沿用单机模式，`xxx-server-config` 中的集群/哨兵节点不会生效。
+使用集群或哨兵时，需要在 `spring.data.redis.cluster.nodes` 或 `spring.data.redis.sentinel.*` 中声明对应拓扑，使 Redisson 官方自动配置以对应模式初始化 `Config`。官方自动配置按单机初始化时（如仅配置 `spring.data.redisson.cluster-servers-config` 而缺少 `spring.data.redis.cluster.nodes`），若同时显式配置了 `mode=CLUSTER` / `mode=SENTINEL` 会因模式冲突启动失败；未配置 `mode` 则沿用单机模式，`xxx-server-config` 中的集群/哨兵节点不会生效。
 </Callout>
 
 ### 连接参数回退
@@ -63,9 +63,12 @@ Redisson 官方自动配置会先根据 `spring.data.redis.*` 声明的拓扑（
 - 集群/哨兵节点：`spring.data.redisson.cluster-servers-config.node-addresses` / `sentinel-servers-config.sentinel-addresses` > `spring.data.redis.cluster.nodes` / `spring.data.redis.sentinel.nodes`；均为空时抛出 `IllegalStateException` 并提示对应配置键；
 - 哨兵 master 名称：`spring.data.redisson.sentinel-servers-config.master-name` > 已初始化的 master 名称 > `spring.data.redis.sentinel.master`；均为空时抛出 `IllegalStateException`；
 - 凭据：`xxx-server-config.username` / `password` > 已初始化的 Redisson 凭据 > `spring.data.redis.username` / `password`，写入 Redisson `Config` 根层（根层凭据优先于服务配置层）；
-- 库号：`xxx-server-config.database`（非 0）> 已初始化的非 0 库号 > `spring.data.redis.database`。
+- 单机/哨兵库号：`xxx-server-config.database`（非 0）> 已初始化的非 0 库号 > `spring.data.redis.database`；显式 `database=0` 视为未设置，不会覆盖已初始化的非 0 库号；
+- 集群库号：Redis Cluster 只支持 DB 0，不参与 `spring.data.redis.database` 回退，保持已初始化的库号（通常为 0），仅采用 `cluster-servers-config.database` 中显式配置的非 0 值。
 
-地址与节点会去除首尾空白、忽略空白节点，缺少协议前缀时按 `redis://` / `rediss://` 补齐；已有协议前缀保持不变，且前缀判断不受系统 Locale 影响。合并 `xxx-server-config` 时会跳过 null 与未改动的默认值（如默认 `timeout`、`database=0`），避免覆盖 Redisson 自动配置已初始化的连接参数；地址列表单独合并。
+地址与节点会去除首尾空白、忽略空白节点，缺少协议前缀时按 `redis://` / `rediss://` 补齐；已有协议前缀统一归一为小写（如 `REDIS://Host:6379` 归一为 `redis://Host:6379`），主机与路径大小写保持不变，且前缀判断不受系统 Locale 影响。
+
+合并 `xxx-server-config` 时按环境实际绑定的配置键识别显式配置（支持嵌套与 kebab-case）：显式配置的值即使等于 Redisson 默认值（如 `timeout=3000`、`retry-attempts=4`、`connection-pool-size=64`）也会写入并覆盖 Redisson 自动配置已初始化的参数；未配置的字段保留已初始化值。非标量对象字段按内容比较，内容与默认值不同才覆盖。节点地址列表可被后续 `RedissonAutoConfigurationCustomizer` 继续追加。
 
 ## 使用 RedisUtils
 
