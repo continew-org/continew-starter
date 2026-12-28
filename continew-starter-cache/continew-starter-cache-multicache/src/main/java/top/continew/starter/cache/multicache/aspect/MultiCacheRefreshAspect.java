@@ -45,6 +45,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,7 +70,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * 同一方法 + 同一参数组合只注册一个刷新任务，任务键按实参值语义比较（实参数组在方法调用前
  * 递归拷贝快照，实参对象按 equals 比较）；可变实参对象在调用后继续修改会导致无法匹配原任务，
- * 应使用不可变实参。
+ * 应使用不可变实参。刷新重放使用注册时的参数快照副本，被刷新方法不得依赖修改入参数组或
+ * 可变对象；自引用或嵌套过深的数组以占位标记降级快照，避免递归溢出。
+ * 同一方法签名仅注册一个刷新任务（按首个调用目标重放），同一接口/类型存在多个 Bean 实例时
+ * 需避免共享同一方法签名或自行区分调用。
  * 日志与任务标识只输出方法签名和参数摘要，不输出方法实参。
  * 任务按方法限流（每方法 {@code MAX_TASKS_PER_METHOD} 个、全局 {@code MAX_TASKS} 个），
  * 达到上限时淘汰最近最少使用的任务而不是丢弃新任务，
@@ -97,6 +101,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      * 单个方法的刷新任务上限：动态参数方法只影响自己，不会挤占其他方法的名额
      */
     private static final int MAX_TASKS_PER_METHOD = 64;
+
+    /**
+     * 实参数组快照最大递归深度，超过后以占位标记降级，避免深层嵌套递归溢出
+     */
+    private static final int MAX_SNAPSHOT_DEPTH = 32;
 
     /**
      * 刷新执行标记：刷新线程重放方法时不再注册新任务
@@ -363,7 +372,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     }
 
     /**
-     * 递归拷贝实参数组作为任务键与重放参数快照
+     * 递归拷贝实参数组作为任务键与重放参数快照，循环引用或超深嵌套降级为占位标记
      *
      * @param args 原始实参
      * @return 快照副本
@@ -373,26 +382,36 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             return new Object[0];
         }
         Object[] snapshot = new Object[args.length];
+        IdentityHashMap<Object, Boolean> visiting = new IdentityHashMap<>();
         for (int i = 0; i < args.length; i++) {
-            snapshot[i] = snapshotValue(args[i]);
+            snapshot[i] = snapshotValue(args[i], visiting, 0);
         }
         return snapshot;
     }
 
-    private static Object snapshotValue(Object value) {
+    private static Object snapshotValue(Object value, IdentityHashMap<Object, Boolean> visiting,
+        int depth) {
         if (value == null || !value.getClass().isArray()) {
             return value;
         }
-        int length = Array.getLength(value);
-        Object copy = Array.newInstance(value.getClass().getComponentType(), length);
-        if (value instanceof Object[]) {
-            for (int i = 0; i < length; i++) {
-                Array.set(copy, i, snapshotValue(Array.get(value, i)));
-            }
-        } else {
-            System.arraycopy(value, 0, copy, 0, length);
+        if (depth >= MAX_SNAPSHOT_DEPTH || visiting.put(value, Boolean.TRUE) != null) {
+            return new SnapshotMarker(value);
         }
-        return copy;
+        try {
+            int length = Array.getLength(value);
+            Object copy = Array.newInstance(value.getClass().getComponentType(), length);
+            if (value instanceof Object[]) {
+                for (int i = 0; i < length; i++) {
+                    Array.set(copy, i,
+                        snapshotValue(Array.get(value, i), visiting, depth + 1));
+                }
+            } else {
+                System.arraycopy(value, 0, copy, 0, length);
+            }
+            return copy;
+        } finally {
+            visiting.remove(value);
+        }
     }
 
     /**
@@ -538,7 +557,8 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
                 }
             }
             ReflectionUtils.makeAccessible(task.replayTarget.method);
-            task.replayTarget.method.invoke(task.replayTarget.proxy, task.replayTarget.args);
+            Object[] replayArgs = snapshotArgs(task.replayTarget.args);
+            task.replayTarget.method.invoke(task.replayTarget.proxy, replayArgs);
             return true;
         } catch (Exception e) {
             Throwable cause = e instanceof InvocationTargetException ite && ite.getCause() != null
@@ -597,8 +617,8 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
 
         private TaskKey(String methodKey, Object[] args) {
             this.methodKey = methodKey;
-            this.args = args;
-            this.hash = 31 * Objects.hashCode(methodKey) + Arrays.deepHashCode(args);
+            this.args = snapshotArgs(args);
+            this.hash = 31 * Objects.hashCode(methodKey) + Arrays.deepHashCode(this.args);
         }
 
         @Override
@@ -644,7 +664,37 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         ReplayTarget(Object proxy, Method method, Object[] args) {
             this.proxy = proxy;
             this.method = method;
-            this.args = args;
+            this.args = snapshotArgs(args);
+        }
+    }
+
+    /**
+     * 循环引用或嵌套过深的数组元素占位，使快照与任务键比较可终止
+     */
+    private static final class SnapshotMarker {
+
+        private final Class<?> type;
+        private final int identityHash;
+
+        SnapshotMarker(Object source) {
+            this.type = source.getClass();
+            this.identityHash = System.identityHashCode(source);
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof SnapshotMarker other && type == other.type
+                && identityHash == other.identityHash;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * type.hashCode() + identityHash;
+        }
+
+        @Override
+        public String toString() {
+            return "SnapshotMarker";
         }
     }
 

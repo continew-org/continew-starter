@@ -130,8 +130,9 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
     }
 
     /**
-     * 合并全局与单 cache 的远程配置：spec 显式设置的 TTL 与空值策略覆盖全局；
-     * 未设置 TTL 时沿用 Spring Cache 配置，空值策略全局未显式配置时默认开启
+     * 合并全局与单 cache 的远程配置：spec 显式设置的 TTL 与空值策略优先，否则继承全局显式
+     * 配置；全局与 spec 均未显式配置时沿用 Spring Cache 传入的 RedisCacheConfiguration
+     * （spring.cache.redis.time-to-live / cache-null-values）
      *
      * @param spec 单 cache 覆盖配置（可为 null）
      * @return 合并后的 Redis 缓存配置
@@ -141,20 +142,32 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
         RedisCacheConfiguration config = redisCacheFactory.getDefaultCacheConfiguration();
         MultiLevelCacheProperties.Remote globalRemote = properties.getRemote();
         MultiLevelCacheProperties.Remote specRemote = spec == null ? null : spec.getRemote();
-        Duration remoteTtl = specRemote != null && specRemote.getExpireAfterWrite() != null
-            ? specRemote.getExpireAfterWrite()
-            : (globalRemote == null ? null : globalRemote.getExpireAfterWrite());
+        Duration remoteTtl = resolveRemoteTtl(globalRemote, specRemote);
         if (remoteTtl != null) {
             config = config.entryTtl(remoteTtl);
         }
-        boolean cacheNullValues = resolveCacheNullValues(globalRemote, specRemote);
+        Boolean cacheNullValues = resolveCacheNullValues(globalRemote, specRemote);
+        if (cacheNullValues == null) {
+            return config;
+        }
         if (!cacheNullValues) {
             return config.getAllowCacheNullValues() ? config.disableCachingNullValues() : config;
         }
         return config.getAllowCacheNullValues() ? config : allowNullValues(config);
     }
 
-    private static boolean resolveCacheNullValues(
+    private static Duration resolveRemoteTtl(MultiLevelCacheProperties.Remote globalRemote,
+        MultiLevelCacheProperties.Remote specRemote) {
+        if (specRemote != null && specRemote.resolveExpireAfterWriteConfigured()) {
+            return specRemote.getExpireAfterWrite();
+        }
+        if (globalRemote != null && globalRemote.resolveExpireAfterWriteConfigured()) {
+            return globalRemote.getExpireAfterWrite();
+        }
+        return null;
+    }
+
+    private static Boolean resolveCacheNullValues(
         MultiLevelCacheProperties.Remote globalRemote,
         MultiLevelCacheProperties.Remote specRemote) {
         if (specRemote != null) {
@@ -163,7 +176,7 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
                 return specValue;
             }
         }
-        return globalRemote == null || globalRemote.isCacheNullValues();
+        return globalRemote == null ? null : globalRemote.resolveCacheNullValues();
     }
 
     /**

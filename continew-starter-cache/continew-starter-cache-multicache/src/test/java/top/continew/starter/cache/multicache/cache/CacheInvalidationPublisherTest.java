@@ -201,15 +201,46 @@ class CacheInvalidationPublisherTest {
         sent.clear();
 
         targetPublisher.onMessage(new FakeMessage(""), null);
+        targetPublisher.onMessage(new FakeMessage("other-node|false|MALFORMED"), null);
         targetPublisher.onMessage(new FakeMessage("other-node|false|MALFORMED:"), null);
         targetPublisher.onMessage(new FakeMessage("other-node|yes|MALFORMED:|k1"), null);
-        targetPublisher.onMessage(new FakeMessage("other-node|false|MALFORMED:|k1|extra"), null);
         assertEquals("stale", targetCache.get("k1").get(), "非法消息不应清本地 L1");
 
         // 本节点发出的消息不应重复处理
         targetPublisher.publish(cacheName, "k1", false);
         targetPublisher.onMessage(new FakeMessage(sent.get(0)), null);
         assertEquals("stale", targetCache.get("k1").get(), "本节点消息应被忽略");
+    }
+
+    @Test
+    @DisplayName("key 含竖线时按完整 key 精确失效，不误伤前缀相同的键")
+    void testKeyContainingSeparatorEvictsExactKey() {
+        StringRedisTemplate template = mockRedisTemplate();
+        List<String> sent = new ArrayList<>();
+        Mockito.when(template.convertAndSend(Mockito.anyString(), Mockito.anyString()))
+            .thenAnswer(invocation -> {
+                sent.add(invocation.getArgument(1));
+                return 1L;
+            });
+        String cacheName = "PIPE:";
+        FakeRedisCacheWriter writer = new FakeRedisCacheWriter();
+        CacheInvalidationPublisher targetPublisher = new CacheInvalidationPublisher(template,
+            TOPIC);
+        MultiLevelCacheManager targetManager = newManager(writer, targetPublisher, cacheName);
+        targetPublisher.setCacheManager(targetManager);
+        Cache targetCache = targetManager.getCache(cacheName);
+        targetCache.put("a", "stale-a");
+        targetCache.put("a|b", "stale-ab");
+        Cache remoteCache = newManager(writer, null, cacheName).getCache(cacheName);
+        remoteCache.put("a", "fresh-a");
+        remoteCache.put("a|b", "fresh-ab");
+        sent.clear();
+
+        new CacheInvalidationPublisher(template, TOPIC).publish(cacheName, "a|b", false);
+        assertEquals(1, sent.size());
+        targetPublisher.onMessage(new FakeMessage(sent.get(0)), null);
+        assertEquals("fresh-ab", targetCache.get("a|b").get(), "含竖线的 key 应完整失效");
+        assertEquals("stale-a", targetCache.get("a").get(), "前缀相同的其他键不应被误伤");
     }
 
     @Test

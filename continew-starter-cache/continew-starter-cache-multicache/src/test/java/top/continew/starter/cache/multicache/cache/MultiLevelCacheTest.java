@@ -335,6 +335,72 @@ class MultiLevelCacheTest {
     }
 
     @Test
+    @DisplayName("未显式配置远程 TTL 与空值策略时沿用 Spring Cache 配置")
+    void testUnconfiguredRemoteConfigFollowsSpringCacheConfiguration() {
+        redisCacheConfiguration = redisCacheConfiguration.entryTtl(Duration.ofMinutes(7))
+            .disableCachingNullValues();
+        cacheManager = newManager(publisher);
+        Cache cache = cacheManager.getCache(CACHE_NAME);
+        cache.put("k1", "v1");
+        assertEquals(Duration.ofMinutes(7), cacheWriter.lastTtl.get(),
+            "未显式配置 TTL 时应沿用 Spring Cache 的 Redis TTL");
+        assertThrows(IllegalArgumentException.class, () -> cache.put("nullKey", null),
+            "未显式配置空值策略时应沿用 Spring Cache 关闭空值缓存");
+    }
+
+    @Test
+    @DisplayName("全局显式开启空值缓存覆盖 Spring Cache 关闭配置")
+    void testGlobalExplicitNullPolicyOverridesBase() {
+        redisCacheConfiguration = redisCacheConfiguration.disableCachingNullValues();
+        properties.getRemote().setCacheNullValues(true);
+        cacheManager = newManager(publisher);
+        Cache cache = cacheManager.getCache(CACHE_NAME);
+        cache.put("n1", null);
+        assertNotNull(cache.get("n1"));
+        assertNull(cache.get("n1").get());
+    }
+
+    @Test
+    @DisplayName("全局显式关闭空值缓存覆盖 Spring Cache 开启配置")
+    void testGlobalExplicitFalseOverridesBaseAllow() {
+        properties.getRemote().setCacheNullValues(false);
+        cacheManager = newManager(publisher);
+        Cache cache = cacheManager.getCache(CACHE_NAME);
+        assertThrows(IllegalArgumentException.class, () -> cache.put("n1", null));
+    }
+
+    @Test
+    @DisplayName("spec 显式关闭空值缓存覆盖全局显式开启")
+    void testSpecExplicitNullPolicyOverridesGlobalExplicit() {
+        properties.getRemote().setCacheNullValues(true);
+        MultiLevelCacheProperties.Remote specRemote = new MultiLevelCacheProperties.Remote();
+        specRemote.setCacheNullValues(false);
+        MultiLevelCacheProperties.CacheSpec spec = new MultiLevelCacheProperties.CacheSpec();
+        spec.setRemote(specRemote);
+        properties.getSpecs().put(CACHE_NAME, spec);
+        cacheManager = newManager(publisher);
+        Cache cache = cacheManager.getCache(CACHE_NAME);
+        assertThrows(IllegalArgumentException.class, () -> cache.put("n1", null));
+    }
+
+    @Test
+    @DisplayName("spec 显式置空 TTL 回退到 Spring Cache 配置，而不是继承全局 TTL")
+    void testSpecExplicitNullTtlFallsBackToSpringCacheTtl() {
+        redisCacheConfiguration = redisCacheConfiguration.entryTtl(Duration.ofMinutes(7));
+        properties.getRemote().setExpireAfterWrite(Duration.ofMinutes(10));
+        MultiLevelCacheProperties.Remote specRemote = new MultiLevelCacheProperties.Remote();
+        specRemote.setExpireAfterWrite(null);
+        MultiLevelCacheProperties.CacheSpec spec = new MultiLevelCacheProperties.CacheSpec();
+        spec.setRemote(specRemote);
+        properties.getSpecs().put(CACHE_NAME, spec);
+        cacheManager = newManager(publisher);
+        Cache cache = cacheManager.getCache(CACHE_NAME);
+        cache.put("k1", "v1");
+        assertEquals(Duration.ofMinutes(7), cacheWriter.lastTtl.get(),
+            "spec 显式置空 TTL 应回退到 Spring Cache TTL");
+    }
+
+    @Test
     @DisplayName("evict 远端失败降级：清本地但不广播，L2 保留原值")
     void testEvictRemoteFailureClearsLocalWithoutBroadcast() {
         Cache cache = cacheManager.getCache(CACHE_NAME);
@@ -497,6 +563,7 @@ class MultiLevelCacheTest {
             .disableCachingNullValues();
         assertFalse(base.getAllowCacheNullValues());
         redisCacheConfiguration = base;
+        properties.getRemote().setCacheNullValues(true);
         cacheManager = newManager(publisher);
         MultiLevelCache cache = (MultiLevelCache) cacheManager.getCache(CACHE_NAME);
         RedisCacheConfiguration resolved = cache.getNativeCache().getCacheConfiguration();
@@ -527,6 +594,7 @@ class MultiLevelCacheTest {
                 .fromSerializer(new StringRedisSerializer()))
             .disableKeyPrefix()
             .disableCachingNullValues();
+        properties.getRemote().setCacheNullValues(true);
         cacheManager = newManager(publisher);
         MultiLevelCache cache = (MultiLevelCache) cacheManager.getCache(CACHE_NAME);
         RedisCacheConfiguration resolved = cache.getNativeCache().getCacheConfiguration();

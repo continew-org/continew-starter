@@ -20,8 +20,8 @@ continew-starter:
       remote:
         # 写入后过期时长（默认不设置，沿用 spring.cache.redis.time-to-live；显式设置后覆盖）
         # expire-after-write: 2h
-        # 是否缓存空值（缓存空值可防止缓存穿透，默认 true）
-        cache-null-values: true
+        # 是否缓存空值（默认不设置，沿用 spring.cache.redis.cache-null-values；显式设置后覆盖）
+        # cache-null-values: false
       # 按 cacheName 单独覆盖配置（示例）：
       # specs:
       #   "USER:":

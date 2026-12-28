@@ -26,7 +26,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.PropertySource;
 import org.springframework.core.env.MapPropertySource;
+import top.continew.starter.core.util.GeneralPropertySourceFactory;
 
 import java.time.Duration;
 import java.util.Map;
@@ -56,8 +58,27 @@ class MultiLevelCachePropertiesTest {
         MultiLevelCacheProperties.Remote remote = new MultiLevelCacheProperties.Remote();
         assertNull(remote.resolveCacheNullValues());
         assertTrue(remote.isCacheNullValues());
+        assertFalse(remote.resolveExpireAfterWriteConfigured());
         remote.setCacheNullValues(false);
         assertEquals(Boolean.FALSE, remote.resolveCacheNullValues());
+        remote.setExpireAfterWrite(null);
+        assertTrue(remote.resolveExpireAfterWriteConfigured(), "显式置空 TTL 也应标记为已配置");
+    }
+
+    @Test
+    @DisplayName("默认配置文件不把远程 TTL 与空值策略标记为显式配置")
+    void testDefaultYamlDoesNotMarkRemoteConfigured() {
+        new ApplicationContextRunner().withUserConfiguration(DefaultYamlConfig.class)
+            .run(context -> {
+                MultiLevelCacheProperties properties =
+                    context.getBean(MultiLevelCacheProperties.class);
+                assertFalse(properties.getRemote().resolveExpireAfterWriteConfigured(),
+                    "默认 yml 未配置 remote.expire-after-write 时不应标记为显式覆盖");
+                assertNull(properties.getRemote().resolveCacheNullValues(),
+                    "默认 yml 未配置 remote.cache-null-values 时不应标记为显式覆盖");
+                assertTrue(properties.getLocal().resolveExpireAfterWriteConfigured(),
+                    "默认 yml 显式提供 local.expire-after-write 默认值");
+            });
     }
 
     @Test
@@ -84,6 +105,7 @@ class MultiLevelCachePropertiesTest {
                 assertEquals(500, properties.getLocal().getLimit());
                 assertEquals(Duration.ofMinutes(10),
                     properties.getRemote().getExpireAfterWrite());
+                assertTrue(properties.getRemote().resolveExpireAfterWriteConfigured());
                 assertEquals(Boolean.FALSE, properties.getRemote().resolveCacheNullValues());
 
                 MultiLevelCacheProperties.CacheSpec full = properties.getSpecs().get("FULL:");
@@ -92,6 +114,7 @@ class MultiLevelCachePropertiesTest {
                 assertTrue(full.getLocal().resolveLimitConfigured());
                 assertEquals(10, full.getLocal().getLimit());
                 assertEquals(Duration.ofMinutes(2), full.getRemote().getExpireAfterWrite());
+                assertTrue(full.getRemote().resolveExpireAfterWriteConfigured());
                 assertEquals(Boolean.TRUE, full.getRemote().resolveCacheNullValues());
 
                 MultiLevelCacheProperties.CacheSpec partial = properties.getSpecs()
@@ -100,6 +123,8 @@ class MultiLevelCachePropertiesTest {
                     "未配置的 spec TTL 应继承全局");
                 assertTrue(partial.getLocal().resolveLimitConfigured());
                 assertEquals(20, partial.getLocal().getLimit());
+                assertTrue(partial.getRemote().resolveExpireAfterWriteConfigured());
+                assertEquals(Duration.ofMinutes(3), partial.getRemote().getExpireAfterWrite());
                 assertNull(partial.getRemote().resolveCacheNullValues(), "未配置的 spec 空值策略应继承全局");
             });
     }
@@ -115,7 +140,7 @@ class MultiLevelCachePropertiesTest {
                 MultiLevelCacheProperties.CacheSpec spec = properties.getSpecs().get("SPEC:");
                 assertEquals(Boolean.FALSE, spec.getRemote().resolveCacheNullValues());
                 assertNull(properties.getRemote().resolveCacheNullValues(),
-                    "全局未显式配置时标记为未覆盖，由空值策略默认开启兜底");
+                    "全局未显式配置时标记为未覆盖，沿用 Spring Cache 配置");
             });
     }
 
@@ -128,5 +153,12 @@ class MultiLevelCachePropertiesTest {
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(MultiLevelCacheProperties.class)
     static class PropertiesConfig {
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(MultiLevelCacheProperties.class)
+    @PropertySource(value = "classpath:default-cache-multicache.yml",
+        factory = GeneralPropertySourceFactory.class)
+    static class DefaultYamlConfig {
     }
 }

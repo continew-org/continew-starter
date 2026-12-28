@@ -115,12 +115,12 @@ description: ContiNew Starter 各模块配置项一览表：配置前缀、配�
 | `continew-starter.cache.multi.degrade-on-redis-failure` | `boolean` | `true` | Redis（L2）不可用时是否降级为仅本地缓存（记录 WARN，不中断业务；`putIfAbsent` 降级期间一律失败） |
 | `continew-starter.cache.multi.local.expire-after-write` | `Duration` | `2h` | L1（Caffeine）写入后过期时长（实际取 L1 与 L2 正值 TTL 较小值，`null` 或非正值不限制本地过期） |
 | `continew-starter.cache.multi.local.limit` | `long` | `1000` | L1 最大缓存元素数（`<=0` 不启用 L1，退化为纯 Redis 缓存） |
-| `continew-starter.cache.multi.remote.expire-after-write` | `Duration` | —（沿用 Spring Cache 的 Redis TTL 配置） | L2（Redis）写入后过期时长，显式设置后覆盖 Spring Cache 配置 |
-| `continew-starter.cache.multi.remote.cache-null-values` | `boolean` | `true` | L2 是否缓存空值（防缓存穿透） |
+| `continew-starter.cache.multi.remote.expire-after-write` | `Duration` | —（沿用 Spring Cache 的 Redis TTL 配置） | L2（Redis）写入后过期时长，显式设置后覆盖 Spring Cache 配置；未显式配置或显式置空时沿用 Spring Cache 的 Redis TTL 配置 |
+| `continew-starter.cache.multi.remote.cache-null-values` | `boolean` | `true` | L2 是否缓存空值（防缓存穿透；未显式配置时沿用 spring.cache.redis.cache-null-values，显式配置后覆盖） |
 | `continew-starter.cache.multi.specs` | `Map<String, CacheSpec>` | —（空） | 按 cacheName 覆盖 `local`/`remote` 配置（未设置的项继承全局配置） |
 
 <Callout type="info">
-Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使用 `spring.cache.*` 原生配置（如 spring.cache.redis.time-to-live），请参考 Spring Boot 官方文档；多级缓存的 L2 默认复用该配置。
+Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使用 `spring.cache.*` 原生配置（如 spring.cache.redis.time-to-live、spring.cache.redis.cache-null-values），请参考 Spring Boot 官方文档；多级缓存的 L2 未显式配置项默认复用该配置。
 </Callout>
 
 ## 加密模块（Encrypt）

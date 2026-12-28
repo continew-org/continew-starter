@@ -18,6 +18,7 @@ package top.continew.starter.cache.multicache.aspect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
@@ -31,6 +32,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.support.AopUtils;
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.Cacheable;
@@ -49,6 +51,7 @@ import top.continew.starter.cache.multicache.cache.MultiLevelCacheManager;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.RejectedExecutionException;
@@ -369,26 +372,120 @@ class MultiCacheRefreshAspectTest {
     }
 
     @Test
-    @DisplayName("方法内部修改数组实参后，刷新仍按调用前参数失效并重放")
+    @DisplayName("方法修改数组实参后，连续刷新仍按注册快照失效并重放且不重复注册任务")
     void testMutatingArgsUsesPreInvocationSnapshot() {
         ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        List<Runnable> scheduled = new ArrayList<>();
         Mockito.when(scheduler.schedule(Mockito.any(Runnable.class), Mockito.anyLong(),
-            Mockito.any(TimeUnit.class))).thenAnswer(invocation -> new RecordingFuture());
+            Mockito.any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return new RecordingFuture();
+            });
         try (AnnotationConfigApplicationContext context = newContext(MutatingArgsConfig.class,
             scheduler)) {
             MutatingArgsService service = context.getBean(MutatingArgsService.class);
             MultiCacheRefreshAspect aspect = context.getBean(MultiCacheRefreshAspect.class);
+            MultiLevelCacheManager cacheManager = context.getBean(MultiLevelCacheManager.class);
             String[] values = {"a", "b"};
             assertEquals("a,b-v1", service.load(values));
             assertEquals("mutated", values[0], "测试方法应已修改调用方数组");
             assertEquals(1, aspect.getRefreshTaskCount());
-            ArgumentCaptor<Runnable> captor = ArgumentCaptor.forClass(Runnable.class);
-            Mockito.verify(scheduler, Mockito.times(1)).schedule(captor.capture(),
-                Mockito.anyLong(), Mockito.any(TimeUnit.class));
-            captor.getValue().run();
-            assertEquals("a,b-v2", service.load(new String[] {"a", "b"}),
-                "刷新应使用调用前参数快照失效并回源");
+            assertEquals(1, scheduled.size());
+            Cache cache = cacheManager.getCache(CACHE_NAME);
+            assertNotNull(cache);
+
+            scheduled.get(0).run();
+            assertEquals("a,b-v2", cache.get("a,b").get(),
+                "第一次刷新应按注册时原键失效并回源写回");
             assertEquals(1, aspect.getRefreshTaskCount());
+            assertEquals(2, scheduled.size());
+
+            scheduled.get(1).run();
+            assertEquals("a,b-v3", cache.get("a,b").get(),
+                "第二次刷新仍应按注册时原键失效并回源写回");
+            assertEquals(1, aspect.getRefreshTaskCount());
+            assertEquals(3, scheduled.size());
+            MutationObservation observation = context.getBean(MutationObservation.class);
+            assertEquals(List.of("a,b", "a,b", "a,b"), observation.receivedValues(),
+                "目标方法每次都应收到注册时的完整参数值");
+            assertTrue(observation.receivedDistinctInstances(),
+                "目标方法每次应收到独立参数数组副本");
+
+            cache.evict("a,b");
+            assertEquals("a,b-v4", service.load(new String[] {"a", "b"}),
+                "缓存失效后再次以原参数调用应正常回源");
+            assertEquals(1, aspect.getRefreshTaskCount(),
+                "以原参数再次调用不应新增刷新任务");
+            assertEquals(3, scheduled.size(), "已有任务不应重复调度");
+        }
+    }
+
+    @Test
+    @DisplayName("方法修改可变参数数组后，连续刷新仍按注册快照失效并重放")
+    void testMutatingVarargsUsesPreInvocationSnapshot() {
+        ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        List<Runnable> scheduled = new ArrayList<>();
+        Mockito.when(scheduler.schedule(Mockito.any(Runnable.class), Mockito.anyLong(),
+            Mockito.any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return new RecordingFuture();
+            });
+        try (AnnotationConfigApplicationContext context = newContext(MutatingArgsConfig.class,
+            scheduler)) {
+            MutatingArgsService service = context.getBean(MutatingArgsService.class);
+            MultiCacheRefreshAspect aspect = context.getBean(MultiCacheRefreshAspect.class);
+            MultiLevelCacheManager cacheManager = context.getBean(MultiLevelCacheManager.class);
+            String[] tags = {"a", "b"};
+            assertEquals("p:a,b-v1", service.loadVarargs("p", tags));
+            assertEquals("mutated", tags[0], "测试方法应已修改调用方可变参数数组");
+            assertEquals(1, aspect.getRefreshTaskCount());
+            Cache cache = cacheManager.getCache(CACHE_NAME);
+            assertNotNull(cache);
+
+            scheduled.get(0).run();
+            assertEquals("p:a,b-v2", cache.get("p:a:b").get(),
+                "第一次刷新应按注册时原键失效并回源写回");
+            scheduled.get(1).run();
+            assertEquals("p:a,b-v3", cache.get("p:a:b").get(),
+                "第二次刷新仍应按注册时原键失效并回源写回");
+            assertEquals(1, aspect.getRefreshTaskCount());
+            assertEquals(3, scheduled.size());
+            MutationObservation observation = context.getBean(MutationObservation.class);
+            assertEquals(List.of("a,b", "a,b", "a,b"), observation.receivedValues(),
+                "可变参数每次都应收到注册时的完整值");
+            assertTrue(observation.receivedDistinctInstances(),
+                "可变参数每次应收到独立数组副本");
+        }
+    }
+
+    @Test
+    @DisplayName("自引用数组实参快照不递归溢出，任务可注册并刷新")
+    void testSelfReferencingArraySnapshotDoesNotOverflow() {
+        ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        List<Runnable> scheduled = new ArrayList<>();
+        Mockito.when(scheduler.schedule(Mockito.any(Runnable.class), Mockito.anyLong(),
+            Mockito.any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return new RecordingFuture();
+            });
+        try (
+            AnnotationConfigApplicationContext context = newContext(SelfReferencingArgsConfig.class,
+                scheduler)) {
+            SelfReferencingArgsService service = context.getBean(SelfReferencingArgsService.class);
+            MultiCacheRefreshAspect aspect = context.getBean(MultiCacheRefreshAspect.class);
+            MultiLevelCacheManager cacheManager = context.getBean(MultiLevelCacheManager.class);
+            Object[] cyclic = new Object[1];
+            cyclic[0] = cyclic;
+            assertEquals("self-v1", service.load(cyclic));
+            assertEquals(1, aspect.getRefreshTaskCount());
+            Cache cache = cacheManager.getCache(CACHE_NAME);
+            assertNotNull(cache);
+            scheduled.get(0).run();
+            assertEquals("self-v2", cache.get("self").get(), "自引用数组参数任务应可正常刷新");
+            assertEquals(1, aspect.getRefreshTaskCount());
+            cache.evict("self");
+            assertEquals("self-v3", service.load(cyclic));
+            assertEquals(1, aspect.getRefreshTaskCount(), "同一自引用数组参数不应重复注册任务");
         }
     }
 
@@ -581,8 +678,51 @@ class MultiCacheRefreshAspectTest {
         }
 
         @Bean
-        MutatingArgsService mutatingArgsService() {
-            return new MutatingArgsService();
+        KeyGenerator varargsDigestKeyGenerator() {
+            return (target, method, params) -> {
+                String[] values = new String[params.length];
+                for (int i = 0; i < params.length; i++) {
+                    values[i] = String.valueOf(params[i]);
+                }
+                return String.join(":", values);
+            };
+        }
+
+        @Bean
+        MutationObservation mutationObservation() {
+            return new MutationObservation();
+        }
+
+        @Bean
+        MutatingArgsService mutatingArgsService(MutationObservation observation) {
+            return new MutatingArgsService(observation);
+        }
+
+        @Bean
+        MultiCacheRefreshAspect multiCacheRefreshAspect(CacheManager cacheManager,
+            ScheduledExecutorService scheduler) {
+            return new MultiCacheRefreshAspect(cacheManager, scheduler, 2, 2);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableCaching
+    @EnableAspectJAutoProxy(proxyTargetClass = true)
+    static class SelfReferencingArgsConfig {
+
+        @Bean
+        MultiLevelCacheManager cacheManager() {
+            return newCacheManager();
+        }
+
+        @Bean
+        KeyGenerator selfReferencingKeyGenerator() {
+            return (target, method, params) -> "self";
+        }
+
+        @Bean
+        SelfReferencingArgsService selfReferencingArgsService() {
+            return new SelfReferencingArgsService();
         }
 
         @Bean
@@ -844,16 +984,68 @@ class MultiCacheRefreshAspectTest {
         }
     }
 
+    static class MutationObservation {
+
+        private final List<String> receivedValues = new ArrayList<>();
+        private final List<Object> receivedInstances = new ArrayList<>();
+
+        void record(String[] values) {
+            receivedValues.add(String.join(",", values));
+            receivedInstances.add(values);
+        }
+
+        List<String> receivedValues() {
+            return new ArrayList<>(receivedValues);
+        }
+
+        boolean receivedDistinctInstances() {
+            IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
+            for (Object instance : receivedInstances) {
+                if (seen.put(instance, Boolean.TRUE) != null) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
     static class MutatingArgsService {
 
         private final AtomicInteger counter = new AtomicInteger();
+        private final MutationObservation observation;
+
+        MutatingArgsService(MutationObservation observation) {
+            this.observation = observation;
+        }
 
         @Cacheable(cacheNames = CACHE_NAME, keyGenerator = "arrayDigestKeyGenerator")
         @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
         public String load(String[] values) {
+            observation.record(values);
             String result = String.join(",", values) + "-v" + counter.incrementAndGet();
             values[0] = "mutated";
             return result;
+        }
+
+        @Cacheable(cacheNames = CACHE_NAME, keyGenerator = "varargsDigestKeyGenerator")
+        @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
+        public String loadVarargs(String prefix, String... tags) {
+            observation.record(tags);
+            String result = prefix + ":" + String.join(",", tags) + "-v"
+                + counter.incrementAndGet();
+            tags[0] = "mutated";
+            return result;
+        }
+    }
+
+    static class SelfReferencingArgsService {
+
+        private final AtomicInteger counter = new AtomicInteger();
+
+        @Cacheable(cacheNames = CACHE_NAME, keyGenerator = "selfReferencingKeyGenerator")
+        @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
+        public String load(Object[] values) {
+            return "self-v" + counter.incrementAndGet();
         }
     }
 
