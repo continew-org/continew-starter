@@ -84,7 +84,8 @@ class QueryWrapperHelperTest {
         QueryWrapperHelper.sort(ignored, null);
         QueryWrapperHelper.sort(ignored, Sort.unsorted());
         assertThat(ignored.getSqlSegment()).doesNotContain("ORDER BY");
-        assertThatThrownBy(() -> QueryWrapperHelper.sort(null, Sort.by("id")))
+        Sort idSort = Sort.by("id");
+        assertThatThrownBy(() -> QueryWrapperHelper.sort(null, idSort))
             .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
         assertThatThrownBy(() -> QueryWrapperHelper.sort(null, null))
             .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");

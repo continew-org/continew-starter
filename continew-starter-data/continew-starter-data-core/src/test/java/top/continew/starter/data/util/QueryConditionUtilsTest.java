@@ -102,13 +102,15 @@ class QueryConditionUtilsTest {
         assertThatThrownBy(() -> QueryConditionUtils.applyConditions(null, Collections.emptyList(),
             null, applier)).isInstanceOf(IllegalArgumentException.class)
             .hasMessage("queryWrapper 不能为空");
-        assertThatThrownBy(() -> QueryConditionUtils.applyConditions(new ColumnQuery(),
-            Collections.emptyList(), null, applier)).isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("queryWrapper 不能为空");
+        ColumnQuery columnQuery = new ColumnQuery();
+        List<Field> emptyFields = Collections.emptyList();
+        assertThatThrownBy(
+            () -> QueryConditionUtils.applyConditions(columnQuery, emptyFields, null, applier))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
         assertThatThrownBy(() -> QueryConditionUtils.applySort(null, null, applier))
             .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
-        assertThatThrownBy(
-            () -> QueryConditionUtils.applySort(null, Sort.by("id"), applier))
+        Sort sort = Sort.by("id");
+        assertThatThrownBy(() -> QueryConditionUtils.applySort(null, sort, applier))
             .isInstanceOf(IllegalArgumentException.class).hasMessage("queryWrapper 不能为空");
     }
 
@@ -136,8 +138,7 @@ class QueryConditionUtilsTest {
         QueryConditionUtils.applyConditions(new ExplicitColumnQuery(),
             List.of(ExplicitColumnQuery.class.getDeclaredField("value")), wrapper,
             new RecordingApplier());
-        assertThat(wrapper.sql.toString())
-            .isEqualTo("AND(eq:dept_name=x;)AND(eq:custom_col=x;)");
+        assertThat(wrapper.sql).hasToString("AND(eq:dept_name=x;)AND(eq:custom_col=x;)");
     }
 
     /**
@@ -167,8 +168,8 @@ class QueryConditionUtilsTest {
         QueryConditionUtils.applyConditions(new ArrayAndSetQuery(),
             ReflectUtils.getNonStaticFields(ArrayAndSetQuery.class), wrapper,
             new RecordingApplier());
-        assertThat(wrapper.sql.toString()).isEqualTo(
-            "AND(in:ids=[1, 2];)AND(between:range=10..20;)AND(notIn:codes=[3, 4];)");
+        assertThat(wrapper.sql)
+            .hasToString("AND(in:ids=[1, 2];)AND(between:range=10..20;)AND(notIn:codes=[3, 4];)");
 
         RecordingWrapper emptyWrapper = new RecordingWrapper();
         QueryConditionUtils.applyConditions(new EmptyCollectionQuery(),
@@ -186,15 +187,13 @@ class QueryConditionUtilsTest {
         QueryConditionUtils.applyConditions(new OrColumnQuery(),
             ReflectUtils.getNonStaticFields(OrColumnQuery.class), orWrapper,
             new RecordingApplier());
-        assertThat(orWrapper.sql.toString()).isEqualTo(
-            "AND(like:username=kw;OR(like:nickname=kw;))");
+        assertThat(orWrapper.sql).hasToString("AND(like:username=kw;OR(like:nickname=kw;))");
 
         RecordingWrapper andWrapper = new RecordingWrapper();
         QueryConditionUtils.applyConditions(new AndColumnQuery(),
             ReflectUtils.getNonStaticFields(AndColumnQuery.class), andWrapper,
             new RecordingApplier());
-        assertThat(andWrapper.sql.toString()).isEqualTo(
-            "AND(like:username=kw;AND(like:nickname=kw;))");
+        assertThat(andWrapper.sql).hasToString("AND(like:username=kw;AND(like:nickname=kw;))");
 
         RecordingWrapper falseFlagWrapper = new RecordingWrapper();
         QueryConditionUtils.applyConditions(new MultiFalseFlagQuery(),
@@ -218,8 +217,8 @@ class QueryConditionUtilsTest {
         QueryConditionUtils.applyConditions(new NonBooleanFlagQuery(),
             ReflectUtils.getNonStaticFields(NonBooleanFlagQuery.class), nonBooleanWrapper,
             new RecordingApplier());
-        assertThat(nonBooleanWrapper.sql.toString()).isEqualTo(
-            "AND(isNull:deleted_at;)AND(isNotNull:published_at;)");
+        assertThat(nonBooleanWrapper.sql)
+            .hasToString("AND(isNull:deleted_at;)AND(isNotNull:published_at;)");
     }
 
     /**
@@ -287,9 +286,11 @@ class QueryConditionUtilsTest {
         try {
             Field foreignField = ForeignQuery.class.getDeclaredField("name");
             SensitiveQuery query = new SensitiveQuery();
-            assertThatThrownBy(() -> QueryConditionUtils.applyConditions(query,
-                List.of(foreignField), new RecordingWrapper(), new RecordingApplier()))
-                .isInstanceOf(IllegalStateException.class)
+            List<Field> foreignFields = List.of(foreignField);
+            RecordingWrapper wrapper = new RecordingWrapper();
+            RecordingApplier applier = new RecordingApplier();
+            assertThatThrownBy(() -> QueryConditionUtils.applyConditions(query, foreignFields,
+                wrapper, applier)).isInstanceOf(IllegalStateException.class)
                 .hasMessage("Build query wrapper failed for field: name");
             assertThat(appender.list).hasSize(1);
             ILoggingEvent event = appender.list.get(0);
@@ -310,8 +311,8 @@ class QueryConditionUtilsTest {
         RecordingApplier applier = new RecordingApplier();
         Sort sort = Sort.by(Sort.Order.desc("createTime"), Sort.Order.asc("id"));
         QueryConditionUtils.applySort(wrapper, sort, applier);
-        assertThat(wrapper.sql.toString())
-            .isEqualTo("orderBy:create_time:false;orderBy:id:true;");
+        assertThat(wrapper.sql)
+            .hasToString("orderBy:create_time:false;orderBy:id:true;");
 
         RecordingWrapper emptyWrapper = new RecordingWrapper();
         QueryConditionUtils.applySort(emptyWrapper, Sort.unsorted(), applier);
