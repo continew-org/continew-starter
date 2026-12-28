@@ -589,17 +589,19 @@ class MultiLevelCacheTest {
     @Test
     @DisplayName("开启空值缓存重建配置时保留关闭 key 前缀的设置")
     void testAllowNullValuesRebuildPreservesDisabledKeyPrefix() {
-        redisCacheConfiguration = RedisCacheConfiguration.defaultCacheConfig()
+        RedisCacheConfiguration base = RedisCacheConfiguration.defaultCacheConfig()
             .serializeKeysWith(RedisSerializationContext.SerializationPair
                 .fromSerializer(new StringRedisSerializer()))
             .disableKeyPrefix()
             .disableCachingNullValues();
+        redisCacheConfiguration = base;
         properties.getRemote().setCacheNullValues(true);
         cacheManager = newManager(publisher);
         MultiLevelCache cache = (MultiLevelCache) cacheManager.getCache(CACHE_NAME);
         RedisCacheConfiguration resolved = cache.getNativeCache().getCacheConfiguration();
         assertTrue(resolved.getAllowCacheNullValues());
         assertFalse(resolved.usePrefix());
+        assertSame(base.getConversionService(), resolved.getConversionService());
         cache.put("k1", "v1");
         cache.put("n1", null);
         assertTrue(cacheWriter.store.keySet().contains("k1"));

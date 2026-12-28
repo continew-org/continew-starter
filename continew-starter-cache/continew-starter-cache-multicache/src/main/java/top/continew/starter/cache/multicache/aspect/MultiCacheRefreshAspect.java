@@ -190,24 +190,20 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         if (destroyed) {
             return;
         }
-        Method signatureMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
         Object target = joinPoint.getTarget();
-        Class<?> targetClass = target == null ? null : AopUtils.getTargetClass(target);
-        Method method = targetClass == null
-            ? signatureMethod
-            : AopUtils.getMostSpecificMethod(signatureMethod, targetClass);
+        if (target == null) {
+            LOGGER.warn("[ContiNew Starter] - Cannot resolve target for cache refresh: {}",
+                joinPoint.getSignature().toShortString());
+            return;
+        }
+        Method signatureMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
+        Class<?> targetClass = AopUtils.getTargetClass(target);
+        Method method = AopUtils.getMostSpecificMethod(signatureMethod, targetClass);
         Cacheable cacheable = resolveCacheable(method, targetClass);
         if (cacheable == null && method != signatureMethod) {
             cacheable = resolveCacheable(signatureMethod, targetClass);
         }
-        if (cacheable == null) {
-            LOGGER.warn("[ContiNew Starter] - @MultiCacheRefresh requires @Cacheable on the same "
-                + "method, refresh task is not registered: {}", method);
-            return;
-        }
-        if (StringUtils.hasText(cacheable.key())) {
-            LOGGER.warn("[ContiNew Starter] - @MultiCacheRefresh does not support SpEL key on "
-                + "@Cacheable, refresh task is not registered: {}", method);
+        if (!isSupportedCacheable(cacheable, method)) {
             return;
         }
         long period = annotation.timeUnit().toMillis(annotation.refresh());
@@ -216,7 +212,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
                 + "is not registered: {}", method);
             return;
         }
-        CacheConfig cacheConfig = resolveCacheConfig(targetClass, method);
+        CacheConfig cacheConfig = resolveCacheConfig(targetClass);
         String[] cacheNames = resolveCacheNames(cacheable, cacheConfig);
         if (cacheNames.length == 0) {
             LOGGER.warn("[ContiNew Starter] - @Cacheable has no cache names, refresh task is "
@@ -226,20 +222,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         String methodKey = joinPoint.getSignature().toLongString();
         Object[] keyArgs = extractKeyArgs(method, args);
         TaskKey taskKey = new TaskKey(methodKey, keyArgs);
-        Map<TaskKey, RefreshTask> existingTasks = refreshTasks.get(methodKey);
-        if (existingTasks != null) {
-            RefreshTask registered = existingTasks.get(taskKey);
-            if (registered != null) {
-                // 热路径：已有任务只更新时间戳，作为达到上限时的淘汰依据
-                registered.lastAccessNanos = System.nanoTime();
-                return;
-            }
+        if (isExistingTask(methodKey, taskKey)) {
+            return;
         }
-        String keyGeneratorName = StringUtils.hasText(cacheable.keyGenerator())
-            ? cacheable.keyGenerator()
-            : (cacheConfig == null ? "" : cacheConfig.keyGenerator());
-        Object cacheKey = resolveKeyGenerator(keyGeneratorName).generate(target, method,
-            keyArgs);
+        String keyGeneratorName = resolveKeyGeneratorName(cacheable, cacheConfig);
+        Object cacheKey = resolveKeyGenerator(keyGeneratorName).generate(target, method, keyArgs);
         Object proxy = joinPoint.getThis();
         // 代理对象上按方法签名查找目标方法，反射调用会经过完整代理链（含 @Cacheable 拦截器），
         // 确保刷新时真正回源；CGLIB 代理与 JDK 动态代理均可按签名定位到方法。
@@ -253,6 +240,52 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         ReplayTarget replayTarget = new ReplayTarget(proxy, proxyMethod, args);
         RefreshTask task = new RefreshTask(methodKey, taskKey, replayTarget, cacheNames, cacheKey,
             period, Math.max(annotation.timeUnit().toMillis(annotation.retryAfterFailure()), 1L));
+        registerTask(methodKey, taskKey, task);
+        if (!task.cancelled && LOGGER.isDebugEnabled()) {
+            LOGGER.debug("[ContiNew Starter] - Registered cache refresh task: {}, period: {}ms",
+                joinPoint.getSignature().toShortString(), task.period);
+        }
+    }
+
+    private static boolean isSupportedCacheable(Cacheable cacheable, Method method) {
+        if (cacheable == null) {
+            LOGGER.warn("[ContiNew Starter] - @MultiCacheRefresh requires @Cacheable on the same "
+                + "method, refresh task is not registered: {}", method);
+            return false;
+        }
+        if (StringUtils.hasText(cacheable.key())) {
+            LOGGER.warn("[ContiNew Starter] - @MultiCacheRefresh does not support SpEL key on "
+                + "@Cacheable, refresh task is not registered: {}", method);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isExistingTask(String methodKey, TaskKey taskKey) {
+        Map<TaskKey, RefreshTask> existingTasks = refreshTasks.get(methodKey);
+        if (existingTasks == null) {
+            return false;
+        }
+        RefreshTask registered = existingTasks.get(taskKey);
+        if (registered == null) {
+            return false;
+        }
+        // 热路径：已有任务只更新时间戳，作为达到上限时的淘汰依据
+        registered.lastAccessNanos = System.nanoTime();
+        return true;
+    }
+
+    private static String resolveKeyGeneratorName(Cacheable cacheable, CacheConfig cacheConfig) {
+        if (StringUtils.hasText(cacheable.keyGenerator())) {
+            return cacheable.keyGenerator();
+        }
+        if (cacheConfig != null) {
+            return cacheConfig.keyGenerator();
+        }
+        return "";
+    }
+
+    private void registerTask(String methodKey, TaskKey taskKey, RefreshTask task) {
         synchronized (this) {
             if (destroyed) {
                 return;
@@ -273,22 +306,18 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             taskCount.incrementAndGet();
             schedule(task, task.period);
         }
-        if (!task.cancelled && LOGGER.isDebugEnabled()) {
-            LOGGER.debug("[ContiNew Starter] - Registered cache refresh task: {}, period: {}ms",
-                joinPoint.getSignature().toShortString(), task.period);
-        }
     }
 
     /**
      * 解析 @Cacheable：优先最具体方法，其次目标类层级与接口上声明的方法注解
      *
      * @param method      目标类上的方法
-     * @param targetClass 目标类（可为 null）
+     * @param targetClass 目标类
      * @return @Cacheable 注解，未找到时返回 null
      */
     private static Cacheable resolveCacheable(Method method, Class<?> targetClass) {
         Cacheable cacheable = AnnotatedElementUtils.findMergedAnnotation(method, Cacheable.class);
-        if (cacheable != null || targetClass == null) {
+        if (cacheable != null) {
             return cacheable;
         }
         for (Class<?> current = targetClass; current != null && current != Object.class; current =
@@ -318,13 +347,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     /**
      * 解析 @CacheConfig：目标类优先，未声明时沿实现接口查找
      *
-     * @param targetClass 目标类（可为 null）
-     * @param method      目标方法
+     * @param targetClass 目标类
      * @return @CacheConfig 注解，未找到时返回 null
      */
-    private static CacheConfig resolveCacheConfig(Class<?> targetClass, Method method) {
-        Class<?> owner = targetClass != null ? targetClass : method.getDeclaringClass();
-        for (Class<?> current = owner; current != null && current != Object.class; current =
+    private static CacheConfig resolveCacheConfig(Class<?> targetClass) {
+        for (Class<?> current = targetClass; current != null && current != Object.class; current =
             current.getSuperclass()) {
             CacheConfig cacheConfig = AnnotatedElementUtils.findMergedAnnotation(current,
                 CacheConfig.class);
@@ -332,7 +359,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
                 return cacheConfig;
             }
         }
-        for (Class<?> iface : ClassUtils.getAllInterfacesForClass(owner)) {
+        for (Class<?> iface : ClassUtils.getAllInterfacesForClass(targetClass)) {
             CacheConfig cacheConfig = AnnotatedElementUtils.findMergedAnnotation(iface,
                 CacheConfig.class);
             if (cacheConfig != null) {

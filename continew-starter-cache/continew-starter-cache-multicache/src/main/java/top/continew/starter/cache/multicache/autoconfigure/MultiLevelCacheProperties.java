@@ -142,12 +142,12 @@ public class MultiLevelCacheProperties {
         /**
          * 是否显式配置了写入后过期时长（区分未配置与显式覆盖，供单 cache spec 合并全局配置）
          */
-        private transient boolean expireAfterWriteConfigured;
+        private boolean expireAfterWriteConfigured;
 
         /**
          * 是否显式配置了最大缓存元素数（区分未配置与显式覆盖，供单 cache spec 合并全局配置）
          */
-        private transient boolean limitConfigured;
+        private boolean limitConfigured;
 
         public Duration getExpireAfterWrite() {
             return expireAfterWrite;
@@ -208,12 +208,12 @@ public class MultiLevelCacheProperties {
         /**
          * 是否显式配置了写入后过期时长（区分未配置与显式覆盖，供单 cache spec 合并全局配置）
          */
-        private transient boolean expireAfterWriteConfigured;
+        private boolean expireAfterWriteConfigured;
 
         /**
          * 是否显式配置了空值缓存开关（区分未配置与显式覆盖，供单 cache spec 继承全局配置）
          */
-        private transient boolean cacheNullValuesConfigured;
+        private boolean cacheNullValuesConfigured;
 
         public Duration getExpireAfterWrite() {
             return expireAfterWrite;

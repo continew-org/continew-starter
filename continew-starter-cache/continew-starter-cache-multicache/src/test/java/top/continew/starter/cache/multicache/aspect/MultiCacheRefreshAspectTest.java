@@ -25,6 +25,8 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.reflect.MethodSignature;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -510,6 +512,29 @@ class MultiCacheRefreshAspectTest {
             assertEquals("outer-v2", outer.load());
             assertEquals("after-v2", inner.loadInner("after"));
             assertEquals(2, aspect.getRefreshTaskCount(), "刷新结束应恢复线程状态");
+        }
+    }
+
+    @Test
+    @DisplayName("目标对象为空时跳过刷新任务注册并正常返回方法结果")
+    void testNullTargetSkipsRegistration() throws Throwable {
+        CacheManager cacheManager = Mockito.mock(CacheManager.class);
+        MultiCacheRefreshAspect aspect = new MultiCacheRefreshAspect(cacheManager);
+        ProceedingJoinPoint joinPoint = Mockito.mock(ProceedingJoinPoint.class);
+        MethodSignature signature = Mockito.mock(MethodSignature.class);
+        MultiCacheRefresh refresh = RefreshService.class.getMethod("load")
+            .getAnnotation(MultiCacheRefresh.class);
+        assertNotNull(refresh);
+        Mockito.when(joinPoint.getArgs()).thenReturn(new Object[0]);
+        Mockito.when(joinPoint.proceed()).thenReturn("ok");
+        Mockito.when(joinPoint.getTarget()).thenReturn(null);
+        Mockito.when(joinPoint.getSignature()).thenReturn(signature);
+        Mockito.when(signature.toShortString()).thenReturn("refresh#load");
+        try {
+            assertEquals("ok", aspect.around(joinPoint, refresh));
+            assertEquals(0, aspect.getRefreshTaskCount());
+        } finally {
+            aspect.destroy();
         }
     }
 

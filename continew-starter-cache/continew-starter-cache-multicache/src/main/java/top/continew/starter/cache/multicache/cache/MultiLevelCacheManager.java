@@ -191,9 +191,7 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
             .serializeValuesWith(source.getValueSerializationPair())
             .computePrefixWith(source.getKeyPrefix())
             .entryTtl(source.getTtlFunction());
-        if (source.getConversionService() != null) {
-            rebuilt = rebuilt.withConversionService(source.getConversionService());
-        }
+        rebuilt = rebuilt.withConversionService(source.getConversionService());
         if (source.isTimeToIdleEnabled()) {
             rebuilt = rebuilt.enableTimeToIdle();
         }
