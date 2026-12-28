@@ -353,10 +353,11 @@ class DataPermissionDialectTest {
 
     @Test
     void shouldRejectUnsupportedDbTypeAtConstruction() {
-        assertThatThrownBy(() -> new DataPermissionDialect(filterOf(false, null),
-            DbType.ORACLE)).isInstanceOf(IllegalArgumentException.class)
+        DataPermissionFilter filter = filterOf(false, null);
+        assertThatThrownBy(() -> new DataPermissionDialect(filter, DbType.ORACLE))
+            .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("ORACLE");
-        assertThatThrownBy(() -> new DataPermissionDialect(filterOf(false, null), null))
+        assertThatThrownBy(() -> new DataPermissionDialect(filter, null))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("Data permission dialect db type must not be null");
         assertThatThrownBy(() -> DataPermissionDialect.checkDbType(null))
@@ -456,6 +457,7 @@ class DataPermissionDialectTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
     void shouldKeepDeprecatedCompatibilityMethodsWithoutAdviceAnnotations() throws Throwable {
         for (String methodName : new String[] {"beforeMethod", "afterMethod",
             "afterThrowingMethod"}) {
@@ -464,7 +466,8 @@ class DataPermissionDialectTest {
             assertThat(method.isAnnotationPresent(Deprecated.class)).isTrue();
             for (Annotation annotation : method.getAnnotations()) {
                 assertThat(annotation.annotationType().getPackageName())
-                    .isNotEqualTo("org.aspectj.lang.annotation");
+                    .isNotEqualTo("org.aspectj.lang.annotation")
+                    .doesNotStartWith("org.springframework.aop");
             }
         }
         Method aroundMethod = DataPermissionAspect.class.getDeclaredMethod("aroundMethod",
@@ -474,11 +477,46 @@ class DataPermissionDialectTest {
         DataPermission permission = annotationOf("defaultPerm");
         DataPermissionAspect aspect = new DataPermissionAspect();
         aspect.beforeMethod(permission);
-        assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(permission);
-        aspect.afterMethod(permission);
+        try {
+            assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(permission);
+        } finally {
+            aspect.afterMethod(permission);
+        }
         assertThat(DataPermissionAspect.currentDataPermission()).isNull();
         aspect.beforeMethod(permission);
-        aspect.afterThrowingMethod(permission);
+        try {
+            assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(permission);
+        } finally {
+            aspect.afterThrowingMethod(permission);
+        }
+        assertThat(DataPermissionAspect.currentDataPermission()).isNull();
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void shouldRestoreOuterPermissionAfterNestedCompatibilityAdvice() throws Throwable {
+        DataPermission outer = annotationOf("defaultPerm");
+        DataPermission inner = annotationOf("aliasedPerm");
+        DataPermissionAspect aspect = new DataPermissionAspect();
+        aspect.beforeMethod(outer);
+        try {
+            aspect.beforeMethod(inner);
+            try {
+                assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(inner);
+            } finally {
+                aspect.afterMethod(inner);
+            }
+            assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(outer);
+            aspect.beforeMethod(inner);
+            try {
+                assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(inner);
+            } finally {
+                aspect.afterThrowingMethod(inner);
+            }
+            assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(outer);
+        } finally {
+            aspect.afterMethod(outer);
+        }
         assertThat(DataPermissionAspect.currentDataPermission()).isNull();
     }
 
@@ -558,10 +596,12 @@ class DataPermissionDialectTest {
 
         @DataPermission
         private void defaultPerm() {
+            // 仅承载 @DataPermission 注解元数据
         }
 
         @DataPermission(tableAlias = "u", deptId = "org_id")
         private void aliasedPerm() {
+            // 仅承载 @DataPermission 注解元数据
         }
     }
 }

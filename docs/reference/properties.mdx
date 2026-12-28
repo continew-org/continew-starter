@@ -223,7 +223,7 @@ Spring Cache 实现未定义独立的 `@ConfigurationProperties` 类，直接使
 | `mybatis-flex.extension.enabled` | `boolean` | `false` | 是否启用 |
 | `mybatis-flex.extension.data-permission.enabled` | `Boolean` | — | 是否启用数据权限插件（缺省时存在 `DataPermissionFilter` Bean 即启用；显式 `true` 缺少过滤器启动失败；显式 `false` 强制关闭） |
 | `mybatis-flex.extension.pagination.enabled` | `boolean` | `true` | 是否启用分页插件 |
-| `mybatis-flex.extension.pagination.db-type` | `DbType` | — | 数据库类型（数据权限方言同时注册 `MYSQL` / `POSTGRE_SQL`，混合数据源按实际数据源类型生效；未设置时从 SqlSessionFactory/DataSource 自动检测，不再默认 MYSQL；FlexDataSource 含不支持类型时启动失败） |
+| `mybatis-flex.extension.pagination.db-type` | `DbType` | — | 数据库类型（数据权限方言同时注册 `MYSQL` / `POSTGRE_SQL`；未设置时从 SqlSessionFactory/DataSource 自动检测，不再默认 MYSQL；FlexDataSource 全局默认取默认数据源实际类型，显式配置不一致、空类型按实际数据源推断后仍无法推断、无法回填或类型不受支持时启动失败） |
 | `mybatis-flex.extension.pagination.overflow` | `boolean` | `false` | 是否溢出处理 |
 | `mybatis-flex.extension.pagination.max-limit` | `Long` | `-1` | 单页分页条数限制（-1 表示无限制） |
 

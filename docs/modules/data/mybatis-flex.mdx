@@ -25,7 +25,7 @@ description: continew-starter-data-mf：基于 MyBatis Flex 的数据访问增�
 | `mybatis-flex.extension.enabled` | 是否启用本模块扩展（自动配置生效条件，无缺省匹配，**必须显式配置为 `true`**） | `false` |
 | `mybatis-flex.extension.data-permission.enabled` | 是否启用数据权限插件（三态：缺省时存在 `DataPermissionFilter` Bean 即启用；显式 `true` 时必须提供过滤器 Bean，缺失启动失败；显式 `false` 强制关闭） | 未设置 |
 | `mybatis-flex.extension.pagination.enabled` | 是否启用分页插件 | `true` |
-| `mybatis-flex.extension.pagination.db-type` | 数据库类型（`com.mybatisflex.core.dialect.DbType`，数据权限方言仅支持 `MYSQL` / `POSTGRE_SQL`；未设置时自动检测；`FlexDataSource` 中包含其他类型时启动失败） | 未设置 |
+| `mybatis-flex.extension.pagination.db-type` | 数据库类型（`com.mybatisflex.core.dialect.DbType`，数据权限方言仅支持 `MYSQL` / `POSTGRE_SQL`；未设置时自动检测；`FlexDataSource` 全局默认取默认数据源实际类型，显式配置不一致、空类型无法推断或回填、包含其他类型时启动失败） | 未设置 |
 | `mybatis-flex.extension.pagination.overflow` | 分页溢出处理 | `false` |
 | `mybatis-flex.extension.pagination.max-limit` | 单页分页条数限制，`-1` 表示无限制 | `-1` |
 
@@ -42,7 +42,7 @@ mybatis-flex:
     pagination:
       enabled: true
       # 未设置时由数据源自动检测；数据权限方言仅支持 MYSQL / POSTGRE_SQL
-      # FlexDataSource 中包含其他数据库类型时启动失败
+      # FlexDataSource 全局默认取默认数据源实际类型，显式配置不一致或包含其他数据库类型时启动失败
       # db-type: MYSQL
       overflow: false
       max-limit: -1
@@ -165,10 +165,12 @@ public class DataPermissionFilterImpl implements DataPermissionFilter {
   - 显式配置 `mybatis-flex.extension.data-permission.enabled=true` 时，**必须**提供 `DataPermissionFilter` 实现 Bean，缺失会导致启动失败；同时自动注册 `DataPermissionAspect`，无需在业务项目中自行声明，如需自定义声明同类型 Bean 即可覆盖默认实现。
   - 显式配置 `mybatis-flex.extension.data-permission.enabled=false` 时，即使容器中存在 `DataPermissionFilter` 也不注册切面与方言。
   - 未配置 `data-permission` 配置段（或未配置 `enabled`）时，若容器中存在 `DataPermissionFilter` 则保持兼容自动注册切面与方言；不存在则不注册且不影响启动。
-- 方言默认数据库类型取 `mybatis-flex.extension.pagination.db-type`，缺省时从容器中的 `SqlSessionFactory` / `DataSource` 自动检测（不再默认回退 `MYSQL`）；数据权限方言同时注册 `MYSQL` 与 `POSTGRE_SQL` 两种受支持类型，`FlexDataSource` 混合多种数据源时按查询命中的实际数据源类型（hint）选取对应方言生效，受支持的数据库类型均会追加数据权限条件：
-  - 显式配置其他数据库类型、检测到不支持的数据库类型、`FlexDataSource` 中包含不支持的数据库类型，或既未显式配置又无法检测时，启动直接失败并给出明确错误。
-  - 显式配置与自动检测结果不一致时启动失败；容器存在唯一可检测的 `SqlSessionFactory` / `DataSource` 时即使已显式配置仍会检测并比对。`FlexDataSource` 含多种受支持类型时显式配置不作为冲突而是指定默认数据库类型；仅当存在多个数据源无法唯一确定且已显式配置 `pagination.db-type` 时，直接按显式配置指定默认类型。
-- 数据权限启用条件注解 `ConditionalOnEnabledDataPermission` 仅判断 `mybatis-flex.extension.data-permission.enabled` 三态开关（缺省匹配，不校验 `DataPermissionFilter` 是否存在）；切面与方言的自动装配由 `DataPermissionRegistrar` 按过滤器 Bean 存在性统一判定。
+- 方言默认数据库类型取 `mybatis-flex.extension.pagination.db-type`，缺省时从容器中的 `SqlSessionFactory` / `DataSource` 自动检测（不再默认回退 `MYSQL`）；数据权限方言同时注册 `MYSQL` 与 `POSTGRE_SQL` 两种受支持类型：
+  - `FlexDataSource` 的默认数据源路径不带数据源 hint，全局默认数据库类型始终取默认数据源实际类型；其余数据源按查询命中的实际数据源类型（hint）选取对应方言生效，受支持的数据库类型均会追加数据权限条件。
+  - `FlexDataSource` 的数据库类型表中存在空值时按对应实际数据源推断并回填，无法推断、类型表不可写或检测到不支持的数据库类型时启动失败并指出数据源名称；既未显式配置又无法检测时同样启动失败。
+  - 显式配置与自动检测结果不一致时启动失败；容器存在唯一可检测的 `SqlSessionFactory` / `DataSource` 时即使已显式配置仍会检测并比对。`FlexDataSource` 含多种受支持类型时显式配置必须与默认数据源实际类型一致，否则启动失败；仅当存在多个数据源无法唯一确定且已显式配置 `pagination.db-type` 时，直接按显式配置指定默认类型。
+- `DataPermissionAspect` 的 `beforeMethod` / `afterMethod` / `afterThrowingMethod` 是不带 advice 注解的兼容入口，注解上下文由 `aroundMethod` 统一维护；旧版通过 XML 或注解切点直接绑定这些入口的配置需迁移到 `aroundMethod` 或 `@annotation` 切点，避免与新切面模型重复压栈或上下文未清理。
+- 数据权限启用条件注解 `ConditionalOnEnabledDataPermission` 仅判断 `mybatis-flex.extension.data-permission.enabled` 开关（显式 `true` 不区分大小写匹配，其他显式值不匹配，未配置时匹配；不校验 `DataPermissionFilter` 是否存在）；切面与方言的自动装配由 `DataPermissionRegistrar` 按过滤器 Bean 存在性统一判定。
 - 多角色条件按数据权限范围取并集（`OR` 组合），任一角色为 `ALL` 时不做改写；`SELF`、`DEPT`、`CUSTOM` 等条件值均参数化绑定，`DEPT_AND_CHILD` 在 MySQL 使用 `find_in_set(?, ancestors)`、在 PostgreSQL 使用 `position(concat(',', ?, ',') in concat(',', ancestors, ',')) > 0`。PostgreSQL 下身份列（主键、部门 ID、用户 ID、角色 ID）以 `CAST(... AS TEXT)` 与参数比较，避免数值列与字符串绑定冲突；该写法可能使对应列无法使用索引，如对性能敏感请结合执行计划评估。当前用户、角色或范围所需身份字段（`userId` / `deptId` / `roleId`）缺失时直接抛出异常，不会生成无过滤条件的查询。
 </Callout>
 

@@ -42,8 +42,8 @@ import top.continew.starter.data.datapermission.DataPermissionAspect;
 import top.continew.starter.data.datapermission.DataPermissionDialect;
 import top.continew.starter.data.datapermission.DataPermissionFilter;
 
-import java.util.LinkedHashSet;
-import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import javax.sql.DataSource;
 
 /**
@@ -51,8 +51,10 @@ import javax.sql.DataSource;
  *
  * <p>过滤器 Bean 的存在性判断在所有自动配置解析完成后执行，切面与方言共用同一过滤器判定。
  * 方言数据库类型在全部单例初始化完成后从当前上下文的 MyBatis Flex 会话工厂或数据源检测，
- * 并写入 Flex 全局配置；受支持的数据库类型方言全部注册，多数据源按实际数据源类型选取对应
- * 方言。</p>
+ * 并写入 Flex 全局配置；受支持的数据库类型方言全部注册。{@code FlexDataSource} 的默认数据源
+ * 路径不带 hint，全局默认类型始终取默认数据源实际类型，显式配置须与之一致；其余数据源按
+ * 数据源 hint 命中对应方言，缺失的类型按实际数据源推断并回填到类型表，无法推断、无法回填或
+ * 不受支持时启动失败。</p>
  *
  * @author Charles7c
  * @since 3.1.0
@@ -149,12 +151,9 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
     }
 
     private DbType resolveDbType() {
-        DetectedDbType detected = detectDbType();
-        DbType detectedDbType = detected == null ? null : detected.defaultDbType();
-        boolean multipleDbTypes = detected != null && detected.multiple();
+        DbType detectedDbType = detectDbType();
         if (configuredDbType != null) {
-            if (!multipleDbTypes && detectedDbType != null
-                && detectedDbType != configuredDbType) {
+            if (detectedDbType != null && detectedDbType != configuredDbType) {
                 throw new IllegalStateException(
                     "Data permission dialect db type mismatch: configured '%s' but detected '%s'"
                         .formatted(configuredDbType, detectedDbType));
@@ -171,7 +170,7 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return detectedDbType;
     }
 
-    private DetectedDbType detectDbType() {
+    private DbType detectDbType() {
         DataSource dataSource;
         try {
             dataSource = resolveDataSource();
@@ -184,7 +183,14 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         if (dataSource == null) {
             return null;
         }
-        return resolveDataSourceDbType(dataSource);
+        if (dataSource instanceof FlexDataSource flexDataSource) {
+            return resolveFlexDataSourceDefaultDbType(flexDataSource);
+        }
+        try {
+            return DbTypeUtil.getDbType(dataSource);
+        } catch (RuntimeException e) {
+            return handleDetectionFailure(e);
+        }
     }
 
     private DataSource resolveDataSource() {
@@ -206,37 +212,115 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
             return beanFactory.getBeanProvider(beanType).getIfAvailable();
         } catch (NoUniqueBeanDefinitionException e) {
             throw new IllegalStateException(
-                "Multiple %s beans found while resolving data permission dialect db type; "
-                    + "configure 'mybatis-flex.extension.pagination.db-type' explicitly."
-                        .formatted(beanType.getSimpleName()),
+                ("Multiple %s beans found while resolving data permission dialect db type; "
+                    + "configure 'mybatis-flex.extension.pagination.db-type' explicitly.")
+                    .formatted(beanType.getSimpleName()),
                 e);
         }
     }
 
-    private DetectedDbType resolveDataSourceDbType(DataSource dataSource) {
-        if (dataSource instanceof FlexDataSource flexDataSource) {
-            Set<DbType> dbTypes = validateFlexDataSourceDbTypes(flexDataSource);
-            try {
-                DbType defaultDbType = flexDataSource.getDefaultDbType();
-                if (defaultDbType == null) {
-                    DataSource defaultDataSource = flexDataSource.getDefaultDataSource();
-                    defaultDbType = defaultDataSource == null
-                        ? null
-                        : DbTypeUtil.getDbType(defaultDataSource);
-                }
-                return new DetectedDbType(defaultDbType, dbTypes.size() > 1);
-            } catch (RuntimeException e) {
-                return handleDetectionFailure(e);
-            }
+    private DbType resolveFlexDataSourceDefaultDbType(FlexDataSource flexDataSource) {
+        Map<String, DbType> resolvedDbTypes = resolveFlexDataSourceDbTypes(flexDataSource);
+        String defaultDataSourceKey = flexDataSource.getDefaultDataSourceKey();
+        DbType defaultDbType = defaultDataSourceKey == null
+            ? null
+            : resolvedDbTypes.get(defaultDataSourceKey);
+        if (defaultDbType == null) {
+            defaultDbType = flexDataSource.getDefaultDbType();
         }
+        if (defaultDbType == null) {
+            return detectFlexDefaultDataSourceDbType(flexDataSource);
+        }
+        checkFlexDataSourceDbType("default", defaultDbType);
+        return defaultDbType;
+    }
+
+    private DbType detectFlexDefaultDataSourceDbType(FlexDataSource flexDataSource) {
+        DataSource defaultDataSource = flexDataSource.getDefaultDataSource();
+        if (defaultDataSource == null) {
+            return handleDetectionFailure(new IllegalStateException(
+                "FlexDataSource default data source is missing"));
+        }
+        DbType defaultDbType;
         try {
-            return new DetectedDbType(DbTypeUtil.getDbType(dataSource), false);
+            defaultDbType = DbTypeUtil.getDbType(defaultDataSource);
         } catch (RuntimeException e) {
             return handleDetectionFailure(e);
         }
+        if (defaultDbType == null) {
+            return handleDetectionFailure(new IllegalStateException(
+                "Unable to determine db type for FlexDataSource default data source"));
+        }
+        checkFlexDataSourceDbType("default", defaultDbType);
+        return defaultDbType;
     }
 
-    private DetectedDbType handleDetectionFailure(RuntimeException e) {
+    private Map<String, DbType> resolveFlexDataSourceDbTypes(FlexDataSource flexDataSource) {
+        Map<String, DbType> resolvedDbTypes = new LinkedHashMap<>();
+        Map<String, DbType> declaredDbTypes = flexDataSource.getDbTypeHashMap();
+        if (declaredDbTypes == null) {
+            return resolvedDbTypes;
+        }
+        Map<String, DataSource> dataSourceMap = flexDataSource.getDataSourceMap();
+        for (Map.Entry<String, DbType> entry : declaredDbTypes.entrySet()) {
+            String key = entry.getKey();
+            DbType dbType = entry.getValue();
+            if (dbType == null) {
+                DataSource dataSource = dataSourceMap == null ? null : dataSourceMap.get(key);
+                dbType = inferFlexDataSourceDbType(key, dataSource);
+                backfillFlexDataSourceDbType(declaredDbTypes, key, dbType);
+            }
+            checkFlexDataSourceDbType(key, dbType);
+            resolvedDbTypes.put(key, dbType);
+        }
+        return resolvedDbTypes;
+    }
+
+    private void backfillFlexDataSourceDbType(Map<String, DbType> declaredDbTypes, String key,
+        DbType dbType) {
+        try {
+            declaredDbTypes.put(key, dbType);
+        } catch (UnsupportedOperationException e) {
+            throw new IllegalStateException(
+                ("Unable to write inferred db type back into FlexDataSource entry '%s': "
+                    + "db type map is read-only").formatted(key),
+                e);
+        }
+    }
+
+    private DbType inferFlexDataSourceDbType(String key, DataSource dataSource) {
+        if (dataSource == null) {
+            throw new IllegalStateException(
+                "Unable to determine db type for FlexDataSource entry '%s': data source not found"
+                    .formatted(key));
+        }
+        String failureMessage = ("Unable to determine db type for FlexDataSource entry '%s'; "
+            + "bind an explicit db type to the data source or disable data permission")
+            .formatted(key);
+        DbType dbType;
+        try {
+            dbType = DbTypeUtil.getDbType(dataSource);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException(failureMessage, e);
+        }
+        if (dbType == null) {
+            throw new IllegalStateException(failureMessage);
+        }
+        return dbType;
+    }
+
+    private void checkFlexDataSourceDbType(String key, DbType dbType) {
+        try {
+            DataPermissionDialect.checkDbType(dbType);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(
+                "Data permission dialect does not support db type in FlexDataSource: " + dbType
+                    + " (data source '" + key + "')",
+                e);
+        }
+    }
+
+    private DbType handleDetectionFailure(RuntimeException e) {
         if (configuredDbType != null) {
             return null;
         }
@@ -246,35 +330,8 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
             e);
     }
 
-    private Set<DbType> validateFlexDataSourceDbTypes(FlexDataSource flexDataSource) {
-        Set<DbType> dbTypes = new LinkedHashSet<>();
-        for (DbType dbType : flexDataSource.getDbTypeHashMap().values()) {
-            if (dbType == null) {
-                continue;
-            }
-            try {
-                DataPermissionDialect.checkDbType(dbType);
-            } catch (IllegalArgumentException e) {
-                throw new IllegalStateException(
-                    "Data permission dialect does not support db type in FlexDataSource: "
-                        + dbType,
-                    e);
-            }
-            dbTypes.add(dbType);
-        }
-        return dbTypes;
-    }
-
     private boolean hasBeanDefinition(Class<?> beanType) {
         return beanFactory.getBeanNamesForType(beanType, true, false).length > 0;
     }
 
-    /**
-     * 检测到的数据库类型：默认数据源类型与是否存在多种类型
-     *
-     * @param defaultDbType 默认数据源的数据库类型
-     * @param multiple      是否存在多种数据库类型
-     */
-    private record DetectedDbType(DbType defaultDbType, boolean multiple) {
-    }
 }
