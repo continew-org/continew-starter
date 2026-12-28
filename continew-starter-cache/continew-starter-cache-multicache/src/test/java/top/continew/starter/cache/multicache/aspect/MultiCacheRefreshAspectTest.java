@@ -1129,7 +1129,7 @@ class MultiCacheRefreshAspectTest {
         private final List<String> receivedValues = new ArrayList<>();
         private final List<Object> receivedInstances = new ArrayList<>();
 
-        void record(String[] values) {
+        void capture(String[] values) {
             receivedValues.add(String.join(",", values));
             receivedInstances.add(values);
         }
@@ -1161,7 +1161,7 @@ class MultiCacheRefreshAspectTest {
         @Cacheable(cacheNames = CACHE_NAME, keyGenerator = "arrayDigestKeyGenerator")
         @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
         public String load(String[] values) {
-            observation.record(values);
+            observation.capture(values);
             String result = String.join(",", values) + "-v" + counter.incrementAndGet();
             values[0] = "mutated";
             return result;
@@ -1170,7 +1170,7 @@ class MultiCacheRefreshAspectTest {
         @Cacheable(cacheNames = CACHE_NAME, keyGenerator = "varargsDigestKeyGenerator")
         @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
         public String loadVarargs(String prefix, String... tags) {
-            observation.record(tags);
+            observation.capture(tags);
             String result = prefix + ":" + String.join(",", tags) + "-v"
                 + counter.incrementAndGet();
             tags[0] = "mutated";

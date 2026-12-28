@@ -178,8 +178,10 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             try {
                 registerRefreshTask(joinPoint, multiCacheRefresh, args);
             } catch (RuntimeException e) {
-                LOGGER.warn("[ContiNew Starter] - Failed to register cache refresh task: {}, "
-                    + "cause: {}", joinPoint.getSignature().toShortString(), e.getMessage());
+                if (LOGGER.isWarnEnabled()) {
+                    LOGGER.warn("[ContiNew Starter] - Failed to register cache refresh task: {}, "
+                        + "cause: {}", joinPoint.getSignature().toShortString(), e.getMessage());
+                }
             }
         }
         return result;
@@ -195,9 +197,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         try {
             return snapshotArgs(joinPoint.getArgs());
         } catch (RuntimeException e) {
-            LOGGER.warn("[ContiNew Starter] - Failed to snapshot cache refresh arguments, "
-                + "refresh task is not registered: {}, cause: {}",
-                joinPoint.getSignature().toShortString(), e.getMessage());
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("[ContiNew Starter] - Failed to snapshot cache refresh arguments, "
+                    + "refresh task is not registered: {}, cause: {}",
+                    joinPoint.getSignature().toShortString(), e.getMessage());
+            }
             return null;
         }
     }
@@ -209,12 +213,17 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         }
         Object target = joinPoint.getTarget();
         if (target == null) {
-            LOGGER.warn("[ContiNew Starter] - Cannot resolve target for cache refresh: {}",
-                joinPoint.getSignature().toShortString());
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("[ContiNew Starter] - Cannot resolve target for cache refresh: {}",
+                    joinPoint.getSignature().toShortString());
+            }
             return;
         }
         Method signatureMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
         Class<?> targetClass = AopUtils.getTargetClass(target);
+        if (targetClass == null) {
+            targetClass = target.getClass();
+        }
         Method method = AopUtils.getMostSpecificMethod(signatureMethod, targetClass);
         Cacheable cacheable = resolveCacheable(method, targetClass);
         if (cacheable == null && method != signatureMethod) {
@@ -647,8 +656,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             Throwable cause = e instanceof InvocationTargetException ite && ite.getCause() != null
                 ? ite.getCause()
                 : e;
-            LOGGER.warn("[ContiNew Starter] - Cache refresh task failed, will retry after {}ms. "
-                + "Method: {}, cause: {}", task.retryDelay, task.methodKey, cause.getMessage());
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn(
+                    "[ContiNew Starter] - Cache refresh task failed, will retry after {}ms. "
+                        + "Method: {}, cause: {}",
+                    task.retryDelay, task.methodKey,
+                    cause.getMessage());
+            }
             return false;
         } finally {
             if (previous == null) {
