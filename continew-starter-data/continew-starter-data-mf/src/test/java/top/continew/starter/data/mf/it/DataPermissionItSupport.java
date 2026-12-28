@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import com.mybatisflex.core.FlexGlobalConfig;
 import com.mybatisflex.core.dialect.DbType;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -49,11 +50,13 @@ import java.util.Map;
  * <p>Flex 的全局配置、方言注册表与逻辑删除处理器均为 JVM 级静态状态，各数据库基座需共享
  * 容器与数据源，容器由 JVM 退出时的 Ryuk 守护进程统一回收。模块自动配置在数据权限未显式
  * 配置时以基座提供的 {@link DataPermissionFilter} 为兼容装配前提，基座声明自定义
- * {@link DataPermissionAspect} 覆盖默认切面，测试用例经静态方法切换权限态。</p>
+ * {@link DataPermissionAspect} 覆盖默认切面，测试用例经静态方法切换权限态；静态状态跨用例与
+ * 测试类共享，数据权限集成测试类需隔离执行。</p>
  *
  * @author Charles7c
  * @since 3.1.0
  */
+@Isolated
 abstract class DataPermissionItSupport {
 
     private static volatile DriverManagerDataSource sharedDataSource;

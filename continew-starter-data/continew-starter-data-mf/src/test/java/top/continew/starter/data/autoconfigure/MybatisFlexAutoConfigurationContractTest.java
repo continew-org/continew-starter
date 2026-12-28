@@ -18,13 +18,20 @@ package top.continew.starter.data.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.mybatisflex.core.FlexGlobalConfig;
+import com.mybatisflex.core.datasource.FlexDataSource;
 import com.mybatisflex.core.dialect.DbType;
 import com.mybatisflex.core.dialect.DialectFactory;
+import com.mybatisflex.core.dialect.IDialect;
+import com.mybatisflex.core.query.CPI;
+import com.mybatisflex.core.query.QueryWrapper;
+import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -39,9 +46,12 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import top.continew.starter.core.constant.PropertiesConstants;
+import top.continew.starter.data.datapermission.DataPermission;
 import top.continew.starter.data.datapermission.DataPermissionAspect;
+import top.continew.starter.data.datapermission.DataPermissionCurrentUser;
 import top.continew.starter.data.datapermission.DataPermissionDialect;
 import top.continew.starter.data.datapermission.DataPermissionFilter;
+import top.continew.starter.data.datapermission.DataScope;
 import top.continew.starter.test.support.AutoConfigurationImportsAssert;
 
 import java.io.IOException;
@@ -49,6 +59,7 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import javax.sql.DataSource;
 
 /**
@@ -58,11 +69,13 @@ import javax.sql.DataSource;
  * 启用，显式关闭时切面与方言均不装配且不要求过滤器，显式启用缺少过滤器时快速失败；由更晚
  * 配置类注册的过滤器同样触发切面与方言装配；方言数据库类型优先按配置指定，未配置时从
  * MyBatis Flex 会话工厂或数据源检测，配置值与检测值冲突、类型不支持或无法可靠检测时快速
- * 失败且不回退 MYSQL；代表性配置属性绑定与条件注解前缀一致。</p>
+ * 失败且不回退 MYSQL；受支持的数据库类型方言全部注册，多数据源按实际数据源类型选取对应
+ * 方言；代表性配置属性绑定与条件注解前缀一致。</p>
  *
  * @author Charles7c
  * @since 3.1.0
  */
+@Isolated
 class MybatisFlexAutoConfigurationContractTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -74,11 +87,15 @@ class MybatisFlexAutoConfigurationContractTest {
     @BeforeEach
     @AfterEach
     void resetStaticDataPermissionState() throws Exception {
+        // 测试隔离的临时手段：DialectFactory 未提供移除已注册方言的公开 API，只能清空内部表
         Field dialectMapField = DialectFactory.class.getDeclaredField("dialectMap");
         dialectMapField.setAccessible(true);
-        ((Map<?, ?>) dialectMapField.get(null)).clear();
-        DialectFactory.clearHintDbType();
-        FlexGlobalConfig.getDefaultConfig().setDbType(null);
+        try {
+            ((Map<?, ?>) dialectMapField.get(null)).clear();
+        } finally {
+            DialectFactory.clearHintDbType();
+            FlexGlobalConfig.getDefaultConfig().setDbType(null);
+        }
     }
 
     /**
@@ -399,6 +416,87 @@ class MybatisFlexAutoConfigurationContractTest {
     }
 
     /**
+     * FlexDataSource 含 MySQL 与 PostgreSQL 混合数据源时，两种受支持方言均注册，按 hint
+     * 选取对应方言并追加各自数据库方言的数据权限条件。
+     */
+    @Test
+    void shouldRegisterBothDialectsAndApplyConditionsWhenFlexDataSourceHasMixedDbTypes()
+        throws Throwable {
+        DataPermissionAspect aspect = new DataPermissionAspect();
+        ProceedingJoinPoint joinPoint = mock(ProceedingJoinPoint.class);
+        when(joinPoint.proceed()).thenAnswer(invocation -> {
+            assertHintedDataPermissionSql(DbType.MYSQL, "`sys_user`.`dept_id` = ?", "`sys_user`");
+            assertHintedDataPermissionSql(DbType.POSTGRE_SQL,
+                "CAST(\"sys_user\".\"dept_id\" AS TEXT)", "\"sys_user\"");
+            return null;
+        });
+        this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true")
+            .withBean(DataPermissionFilter.class,
+                MybatisFlexAutoConfigurationContractTest::deptFilter)
+            .withBean(DataSource.class, () -> mixedFlexDataSource(DbType.MYSQL,
+                DbType.POSTGRE_SQL))
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).hasSingleBean(DataPermissionAspect.class);
+                assertThat(FlexGlobalConfig.getDefaultConfig().getDbType())
+                    .isEqualTo(DbType.MYSQL);
+                aspect.aroundMethod(joinPoint, permissionAnnotation());
+            });
+    }
+
+    /**
+     * FlexDataSource 混合数据源且显式配置副数据源类型时，按显式配置指定默认类型，不视为与
+     * 默认数据源类型冲突，两种受支持方言均注册。
+     */
+    @Test
+    void shouldUseConfiguredDbTypeWhenFlexDataSourceHasMixedSupportedDbTypes() {
+        this.contextRunner
+            .withPropertyValues("mybatis-flex.extension.enabled=true",
+                "mybatis-flex.extension.pagination.db-type=POSTGRE_SQL")
+            .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
+            .withBean(DataSource.class, () -> mixedFlexDataSource(DbType.MYSQL,
+                DbType.POSTGRE_SQL))
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).hasSingleBean(DataPermissionAspect.class);
+                assertRegisteredDialect(DbType.POSTGRE_SQL);
+            });
+    }
+
+    /**
+     * FlexDataSource 包含不受支持的数据库类型时启动失败，显式配置默认类型也不豁免。
+     */
+    @Test
+    void shouldFailFastWhenFlexDataSourceContainsUnsupportedDbType() {
+        this.contextRunner
+            .withPropertyValues("mybatis-flex.extension.enabled=true",
+                "mybatis-flex.extension.pagination.db-type=MYSQL")
+            .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
+            .withBean(DataSource.class, () -> mixedFlexDataSource(DbType.MYSQL,
+                DbType.ORACLE))
+            .run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("ORACLE")
+                    .hasMessageContaining("FlexDataSource");
+                assertNoDataPermissionDialect();
+            });
+        this.contextRunner.withPropertyValues("mybatis-flex.extension.enabled=true")
+            .withBean(DataPermissionFilter.class, () -> mock(DataPermissionFilter.class))
+            .withBean(DataSource.class, () -> mixedFlexDataSource(DbType.MYSQL,
+                DbType.ORACLE))
+            .run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("ORACLE")
+                    .hasMessageContaining("FlexDataSource");
+                assertNoDataPermissionDialect();
+            });
+    }
+
+    /**
      * 未配置数据库类型且上下文没有可检测的数据源时明确失败，不得静默回退 MYSQL。
      */
     @Test
@@ -512,13 +610,92 @@ class MybatisFlexAutoConfigurationContractTest {
             "password");
     }
 
+    private static DataSource mixedFlexDataSource(DbType defaultDbType, DbType... otherDbTypes) {
+        FlexDataSource flexDataSource = new FlexDataSource("default",
+            mysqlDataSource(), defaultDbType, false);
+        for (int i = 0; i < otherDbTypes.length; i++) {
+            flexDataSource.addDataSource("follower-" + i, postgresDataSource(),
+                otherDbTypes[i], false);
+        }
+        return flexDataSource;
+    }
+
+    private static DataPermissionFilter deptFilter() {
+        DataPermissionCurrentUser user = new DataPermissionCurrentUser();
+        user.setUserId("1");
+        user.setDeptId("10");
+        user.setRoles(Set.of(new DataPermissionCurrentUser.CurrentUserRole("R1",
+            DataScope.DEPT)));
+        return new DataPermissionFilter() {
+
+            @Override
+            public boolean isFilter() {
+                return true;
+            }
+
+            @Override
+            public DataPermissionCurrentUser getCurrentUser() {
+                return user;
+            }
+        };
+    }
+
+    private static void assertHintedDataPermissionSql(DbType hintDbType, String whereCondition,
+        String tableFragment) {
+        DialectFactory.setHintDbType(hintDbType);
+        try {
+            IDialect dialect = DialectFactory.getDialect();
+            assertThat(dialect).isInstanceOf(DataPermissionDialect.class);
+            QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
+            String sql = dialect.forSelectByQuery(queryWrapper);
+            assertThat(sql).contains(tableFragment).contains(whereCondition);
+            assertThat(CPI.getValueArray(queryWrapper)).containsExactly("10");
+        } finally {
+            DialectFactory.clearHintDbType();
+        }
+    }
+
+    private static DataPermission permissionAnnotation() throws NoSuchMethodException {
+        return MybatisFlexAutoConfigurationContractTest.class
+            .getDeclaredMethod("deptPermission")
+            .getAnnotation(DataPermission.class);
+    }
+
+    @DataPermission
+    private void deptPermission() {
+    }
+
     private static void assertRegisteredDialect(DbType dbType) {
         assertThat(FlexGlobalConfig.getDefaultConfig().getDbType()).isEqualTo(dbType);
         assertThat(DialectFactory.getDialect()).isInstanceOf(DataPermissionDialect.class);
+        assertHintedDialectRegistered(DbType.MYSQL);
+        assertHintedDialectRegistered(DbType.POSTGRE_SQL);
+    }
+
+    private static void assertHintedDialectRegistered(DbType dbType) {
+        DialectFactory.setHintDbType(dbType);
+        try {
+            IDialect dialect = DialectFactory.getDialect();
+            assertThat(dialect).isInstanceOf(DataPermissionDialect.class);
+            QueryWrapper queryWrapper = QueryWrapper.create().select("*").from("sys_user");
+            String sql = dialect.forSelectByQuery(queryWrapper);
+            if (dbType == DbType.POSTGRE_SQL) {
+                assertThat(sql).contains("\"sys_user\"").doesNotContain("`");
+            } else {
+                assertThat(sql).contains("`sys_user`");
+            }
+        } finally {
+            DialectFactory.clearHintDbType();
+        }
     }
 
     private static void assertNoDataPermissionDialect() {
-        DialectFactory.setHintDbType(DbType.MYSQL);
+        assertHintedNoDataPermissionDialect(DbType.MYSQL);
+        assertHintedNoDataPermissionDialect(DbType.POSTGRE_SQL);
+    }
+
+    private static void assertHintedNoDataPermissionDialect(DbType dbType) {
+        DialectFactory.setHintDbType(dbType);
         try {
             assertThat(DialectFactory.getDialect())
                 .isNotInstanceOf(DataPermissionDialect.class);

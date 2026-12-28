@@ -26,7 +26,11 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 是否启用数据权限注解
+ * 数据权限启用条件：与 {@code mybatis-flex.extension.data-permission.enabled} 三态一致，
+ * 缺省或 {@code true} 时匹配，{@code false} 时不匹配。
+ *
+ * <p>本条件仅判定配置开关，不校验 {@code DataPermissionFilter} Bean 是否存在；数据权限切面与
+ * 方言的自动装配由 {@code DataPermissionRegistrar} 按过滤器 Bean 存在性统一判定。</p>
  *
  * @author hellokaton
  * @since 2.0.2

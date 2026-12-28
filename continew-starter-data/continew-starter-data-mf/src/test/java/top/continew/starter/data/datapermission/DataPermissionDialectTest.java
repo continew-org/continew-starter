@@ -27,9 +27,11 @@ import com.mybatisflex.core.query.QueryColumn;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.mybatisflex.core.util.MapperUtil;
 import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -450,6 +452,33 @@ class DataPermissionDialectTest {
         assertThat(DataPermissionAspect.currentDataPermission()).isNull();
         assertThatThrownBy(() -> aspect.aroundMethod(joinPoint, permission))
             .isInstanceOf(IllegalStateException.class);
+        assertThat(DataPermissionAspect.currentDataPermission()).isNull();
+    }
+
+    @Test
+    void shouldKeepDeprecatedCompatibilityMethodsWithoutAdviceAnnotations() throws Throwable {
+        for (String methodName : new String[] {"beforeMethod", "afterMethod",
+            "afterThrowingMethod"}) {
+            Method method = DataPermissionAspect.class.getDeclaredMethod(methodName,
+                DataPermission.class);
+            assertThat(method.isAnnotationPresent(Deprecated.class)).isTrue();
+            for (Annotation annotation : method.getAnnotations()) {
+                assertThat(annotation.annotationType().getPackageName())
+                    .isNotEqualTo("org.aspectj.lang.annotation");
+            }
+        }
+        Method aroundMethod = DataPermissionAspect.class.getDeclaredMethod("aroundMethod",
+            ProceedingJoinPoint.class, DataPermission.class);
+        assertThat(aroundMethod.getAnnotation(Around.class)).isNotNull();
+
+        DataPermission permission = annotationOf("defaultPerm");
+        DataPermissionAspect aspect = new DataPermissionAspect();
+        aspect.beforeMethod(permission);
+        assertThat(DataPermissionAspect.currentDataPermission()).isSameAs(permission);
+        aspect.afterMethod(permission);
+        assertThat(DataPermissionAspect.currentDataPermission()).isNull();
+        aspect.beforeMethod(permission);
+        aspect.afterThrowingMethod(permission);
         assertThat(DataPermissionAspect.currentDataPermission()).isNull();
     }
 
