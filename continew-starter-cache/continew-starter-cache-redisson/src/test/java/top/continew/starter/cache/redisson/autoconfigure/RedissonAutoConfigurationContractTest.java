@@ -613,6 +613,27 @@ class RedissonAutoConfigurationContractTest {
     }
 
     /**
+     * 显式配置键归一化：kebab-case、snake_case、camelCase 与混合大小写均可识别并覆盖默认值。
+     */
+    @Test
+    void shouldRecognizeExplicitKeysAcrossNamingStyles() {
+        this.contextRunner.withPropertyValues(
+            "spring.data.redisson.single-server-config.connection_pool_size=40",
+            "spring.data.redisson.single-server-config.retryAttempts=4",
+            "spring.data.redisson.single-server-config.ClientName=mixed-client").run(context -> {
+                Config config = new Config();
+                SingleServerConfig existing = config.useSingleServer();
+                existing.setConnectionPoolSize(32);
+                existing.setRetryAttempts(8);
+                customizer(context).customize(config);
+                SingleServerConfig actual = config.useSingleServer();
+                assertThat(actual.getConnectionPoolSize()).isEqualTo(40);
+                assertThat(actual.getRetryAttempts()).isEqualTo(4);
+                assertThat(actual.getClientName()).isEqualTo("mixed-client");
+            });
+    }
+
+    /**
      * 显式 mode 与既有 Redisson 配置模式不一致时抛出异常，并指出配置键与双方模式。
      */
     @Test
@@ -696,20 +717,26 @@ class RedissonAutoConfigurationContractTest {
     @Test
     void shouldRejectClusterModeWithoutNodes() {
         this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster").run(context -> {
-            assertThatThrownBy(() -> customizer(context).customize(new Config()))
+            RedissonAutoConfigurationCustomizer customizer = customizer(context);
+            Config config = new Config();
+            assertThatThrownBy(() -> customizer.customize(config))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cluster-servers-config.node-addresses")
                 .hasMessageContaining("spring.data.redis.cluster.nodes");
         });
         this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster",
             "spring.data.redisson.cluster-servers-config.node-addresses[0]=   ").run(context -> {
-                assertThatThrownBy(() -> customizer(context).customize(new Config()))
+                RedissonAutoConfigurationCustomizer customizer = customizer(context);
+                Config config = new Config();
+                assertThatThrownBy(() -> customizer.customize(config))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("cluster-servers-config.node-addresses");
             });
         this.contextRunner.withPropertyValues("spring.data.redisson.mode=cluster",
             "spring.data.redis.cluster.nodes[0]=   ").run(context -> {
-                assertThatThrownBy(() -> customizer(context).customize(new Config()))
+                RedissonAutoConfigurationCustomizer customizer = customizer(context);
+                Config config = new Config();
+                assertThatThrownBy(() -> customizer.customize(config))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("spring.data.redis.cluster.nodes");
             });
@@ -722,7 +749,9 @@ class RedissonAutoConfigurationContractTest {
     void shouldRejectSentinelModeWithoutNodesOrMaster() {
         this.contextRunner.withPropertyValues("spring.data.redisson.mode=sentinel",
             "spring.data.redisson.sentinel-servers-config.master-name=master").run(context -> {
-                assertThatThrownBy(() -> customizer(context).customize(new Config()))
+                RedissonAutoConfigurationCustomizer customizer = customizer(context);
+                Config config = new Config();
+                assertThatThrownBy(() -> customizer.customize(config))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("sentinel-addresses")
                     .hasMessageContaining("spring.data.redis.sentinel.nodes");
@@ -730,7 +759,9 @@ class RedissonAutoConfigurationContractTest {
         this.contextRunner.withPropertyValues("spring.data.redisson.mode=sentinel",
             "spring.data.redisson.sentinel-servers-config.sentinel-addresses[0]=Host:26379").run(
                 context -> {
-                    assertThatThrownBy(() -> customizer(context).customize(new Config()))
+                    RedissonAutoConfigurationCustomizer customizer = customizer(context);
+                    Config config = new Config();
+                    assertThatThrownBy(() -> customizer.customize(config))
                         .isInstanceOf(IllegalStateException.class)
                         .hasMessageContaining("master-name")
                         .hasMessageContaining("spring.data.redis.sentinel.master");
@@ -824,11 +855,14 @@ class RedissonAutoConfigurationContractTest {
         String expectedConfiguredMode,
         String expectedExistingMode) {
         this.contextRunner.withPropertyValues("spring.data.redisson.mode=" + configuredMode)
-            .run(context -> assertThatThrownBy(() -> customizer(context).customize(config))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("'spring.data.redisson.mode'")
-                .hasMessageContaining(expectedConfiguredMode)
-                .hasMessageContaining(expectedExistingMode));
+            .run(context -> {
+                RedissonAutoConfigurationCustomizer customizer = customizer(context);
+                assertThatThrownBy(() -> customizer.customize(config))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("'spring.data.redisson.mode'")
+                    .hasMessageContaining(expectedConfiguredMode)
+                    .hasMessageContaining(expectedExistingMode);
+            });
     }
 
     private static RedissonAutoConfigurationCustomizer customizer(ApplicationContext context) {

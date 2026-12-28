@@ -68,7 +68,16 @@ Redisson 官方自动配置会先根据 `spring.data.redis.*` 声明的拓扑（
 
 地址与节点会去除首尾空白、忽略空白节点，缺少协议前缀时按 `redis://` / `rediss://` 补齐；已有协议前缀统一归一为小写（如 `REDIS://Host:6379` 归一为 `redis://Host:6379`），主机与路径大小写保持不变，且前缀判断不受系统 Locale 影响。
 
-合并 `xxx-server-config` 时按环境实际绑定的配置键识别显式配置（支持嵌套与 kebab-case）：显式配置的值即使等于 Redisson 默认值（如 `timeout=3000`、`retry-attempts=4`、`connection-pool-size=64`）也会写入并覆盖 Redisson 自动配置已初始化的参数；未配置的字段保留已初始化值。非标量对象字段按内容比较，内容与默认值不同才覆盖。节点地址列表可被后续 `RedissonAutoConfigurationCustomizer` 继续追加。
+合并 `xxx-server-config` 时按环境实际绑定的顶层配置键识别显式配置：键名去除 `-` / `_` 并转小写后与属性名比较，因此 kebab-case（如 `connection-pool-size`）、snake_case（如 `connection_pool_size`）与 camelCase / 混合大小写（如 `connectionPoolSize`、`ClientName`）均可识别，并支持嵌套绑定。显式配置的值即使等于 Redisson 默认值（如 `timeout=3000`、`retry-attempts=4`、`connection-pool-size=64`）也会写入并覆盖 Redisson 自动配置已初始化的参数；未配置的字段保留已初始化值。未被环境绑定为显式配置的非标量对象字段按内容比较，内容与默认值不同才覆盖；内容比较通过 `BeanUtil.beanToMap` 比较顶层属性，嵌套对象按 `equals` 比较，不做深度递归。节点地址列表可被后续 `RedissonAutoConfigurationCustomizer` 继续追加。
+
+<Callout type="warn">
+从 3.1.0 之前的版本升级时，以下行为变化可能影响既有配置：
+
+- 显式配置优先：`xxx-server-config` 中显式配置的值（即使等于 Redisson 默认值，如 `timeout=3000`）会覆盖 Redisson 自动配置已初始化的参数；此前依赖“等于默认值被忽略”来沿用 `spring.data.redis.*` 初始化值的配置，需要移除对应的显式配置。
+- 模式冲突：显式配置 `spring.data.redisson.mode` 且与 Redisson 自动配置已初始化的模式不一致时启动失败，需调整 `mode` 或移除冲突的 `spring.data.redis.*` 拓扑配置。
+- 集群库号：Redis Cluster 只支持 DB 0，`cluster-servers-config.database` 不再继承 `spring.data.redis.database`，仅采用 `cluster-servers-config.database` 中显式配置的非 0 值。
+- 节点协议大小写：节点地址已有协议前缀会统一归一为小写（如 `REDIS://Host:6379` 归一为 `redis://Host:6379`），主机与路径大小写保持不变。
+</Callout>
 
 ## 使用 RedisUtils
 

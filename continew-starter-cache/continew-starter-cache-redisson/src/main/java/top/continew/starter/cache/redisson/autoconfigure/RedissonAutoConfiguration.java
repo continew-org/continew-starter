@@ -82,6 +82,9 @@ public class RedissonAutoConfiguration {
         "spring.data.redisson.cluster-servers-config";
     private static final String SENTINEL_SERVERS_CONFIG_PREFIX =
         "spring.data.redisson.sentinel-servers-config";
+    private static final String PROPERTY_DATABASE = "database";
+    private static final String PROPERTY_USERNAME = "username";
+    private static final String PROPERTY_PASSWORD = "password";
 
     public RedissonAutoConfiguration(RedissonProperties properties,
         DataRedisProperties redisProperties,
@@ -165,7 +168,7 @@ public class RedissonAutoConfiguration {
         if (customClusterServersConfig != null) {
             mergeCustomServerConfig(customClusterServersConfig, clusterServersConfig,
                 new Config().useClusterServers(), environment, CLUSTER_SERVERS_CONFIG_PREFIX,
-                "nodeAddresses", "database", "username", "password");
+                "nodeAddresses", PROPERTY_DATABASE, PROPERTY_USERNAME, PROPERTY_PASSWORD);
         }
         // Redis Cluster 仅支持 DB 0，不回退 spring.data.redis.database
         if (customDatabase != 0) {
@@ -215,45 +218,67 @@ public class RedissonAutoConfiguration {
         if (customSentinelServersConfig != null) {
             mergeCustomServerConfig(customSentinelServersConfig, sentinelServersConfig,
                 new Config().useSentinelServers(), environment, SENTINEL_SERVERS_CONFIG_PREFIX,
-                "sentinelAddresses", "masterName", "database", "username", "password");
+                "sentinelAddresses", "masterName", PROPERTY_DATABASE, PROPERTY_USERNAME,
+                PROPERTY_PASSWORD);
         }
         sentinelServersConfig.setDatabase(resolveDatabase(customDatabase, existingDatabase));
-        if (customSentinelServersConfig != null) {
-            List<String> customNodes = normalizeAddresses(protocolPrefix,
-                customSentinelServersConfig.getSentinelAddresses());
-            if (CollUtil.isNotEmpty(customNodes)) {
-                sentinelServersConfig.setSentinelAddresses(customNodes);
-            }
-            if (CharSequenceUtil.isNotBlank(customSentinelServersConfig.getMasterName())) {
-                sentinelServersConfig.setMasterName(customSentinelServersConfig.getMasterName());
-            }
-        }
+        applyCustomSentinelConfig(sentinelServersConfig, customSentinelServersConfig,
+            protocolPrefix);
         // 下方配置如果为空，则使用 Redis 的配置
         DataRedisProperties.Sentinel sentinel = redisProperties.getSentinel();
-        if (CollUtil.isEmpty(sentinelServersConfig.getSentinelAddresses())) {
-            List<String> nodes = sentinel != null ? sentinel.getNodes() : null;
-            List<String> normalizedNodes = normalizeAddresses(protocolPrefix, nodes);
-            if (CollUtil.isEmpty(normalizedNodes)) {
-                throw new IllegalStateException(
-                    "Redis sentinel nodes must be configured via "
-                        + "'spring.data.redisson.sentinel-servers-config.sentinel-addresses' "
-                        + "or 'spring.data.redis.sentinel.nodes'.");
-            }
-            sentinelServersConfig.setSentinelAddresses(normalizedNodes);
-        }
-        if (CharSequenceUtil.isBlank(sentinelServersConfig.getMasterName())) {
-            String master = sentinel != null ? sentinel.getMaster() : null;
-            if (CharSequenceUtil.isBlank(master)) {
-                throw new IllegalStateException(
-                    "Redis sentinel master must be configured via "
-                        + "'spring.data.redisson.sentinel-servers-config.master-name' "
-                        + "or 'spring.data.redis.sentinel.master'.");
-            }
-            sentinelServersConfig.setMasterName(master);
-        }
+        applyFallbackSentinelNodes(sentinelServersConfig, sentinel, protocolPrefix);
+        applyFallbackSentinelMaster(sentinelServersConfig, sentinel);
         applyCredentials(config, sentinelServersConfig, customSentinelServersConfig);
         // Key 前缀
         applyKeyPrefix(config);
+    }
+
+    private static void applyCustomSentinelConfig(SentinelServersConfig target,
+        SentinelServersConfig custom,
+        String protocolPrefix) {
+        if (custom == null) {
+            return;
+        }
+        List<String> customNodes = normalizeAddresses(protocolPrefix,
+            custom.getSentinelAddresses());
+        if (CollUtil.isNotEmpty(customNodes)) {
+            target.setSentinelAddresses(customNodes);
+        }
+        if (CharSequenceUtil.isNotBlank(custom.getMasterName())) {
+            target.setMasterName(custom.getMasterName());
+        }
+    }
+
+    private void applyFallbackSentinelNodes(SentinelServersConfig target,
+        DataRedisProperties.Sentinel sentinel,
+        String protocolPrefix) {
+        if (CollUtil.isNotEmpty(target.getSentinelAddresses())) {
+            return;
+        }
+        List<String> nodes = sentinel != null ? sentinel.getNodes() : null;
+        List<String> normalizedNodes = normalizeAddresses(protocolPrefix, nodes);
+        if (CollUtil.isEmpty(normalizedNodes)) {
+            throw new IllegalStateException(
+                "Redis sentinel nodes must be configured via "
+                    + "'spring.data.redisson.sentinel-servers-config.sentinel-addresses' "
+                    + "or 'spring.data.redis.sentinel.nodes'.");
+        }
+        target.setSentinelAddresses(normalizedNodes);
+    }
+
+    private void applyFallbackSentinelMaster(SentinelServersConfig target,
+        DataRedisProperties.Sentinel sentinel) {
+        if (CharSequenceUtil.isNotBlank(target.getMasterName())) {
+            return;
+        }
+        String master = sentinel != null ? sentinel.getMaster() : null;
+        if (CharSequenceUtil.isBlank(master)) {
+            throw new IllegalStateException(
+                "Redis sentinel master must be configured via "
+                    + "'spring.data.redisson.sentinel-servers-config.master-name' "
+                    + "or 'spring.data.redis.sentinel.master'.");
+        }
+        target.setMasterName(master);
     }
 
     /**
@@ -275,7 +300,7 @@ public class RedissonAutoConfiguration {
         if (customSingleServerConfig != null) {
             mergeCustomServerConfig(customSingleServerConfig, singleServerConfig,
                 new Config().useSingleServer(), environment, SINGLE_SERVER_CONFIG_PREFIX,
-                "address", "database", "username", "password");
+                "address", PROPERTY_DATABASE, PROPERTY_USERNAME, PROPERTY_PASSWORD);
         }
         // 自定义配置未显式指定非 0 库号时，保留已有库号或回退 spring.data.redis.database
         singleServerConfig.setDatabase(resolveDatabase(customDatabase, existingDatabase));
@@ -301,6 +326,11 @@ public class RedissonAutoConfiguration {
 
     /**
      * 合并自定义服务配置：仅写入显式配置或偏离 Redisson 默认值的属性，保留已初始化的连接参数
+     *
+     * <p>显式配置按 Environment 实际绑定的顶层键识别（键名去除 -/_ 并转小写后与属性名比较），
+     * 命中即写入，即使值等于 Redisson 默认值；程序化设置且未被 Environment 绑定的值回退为与
+     * 默认值的内容比较，非标量对象通过 BeanUtil.beanToMap 比较顶层属性（嵌套对象按 equals，
+     * 不做深度递归）。</p>
      *
      * @param custom            自定义配置
      * @param target            目标配置
@@ -349,13 +379,10 @@ public class RedissonAutoConfiguration {
         if (value == null) {
             return false;
         }
-        Object defaultValue = defaultValues.get(name);
-        boolean scalar =
-            defaultValue == null || isScalarValue(value) || isScalarValue(defaultValue);
-        if (scalar && explicitProperties.contains(normalizePropertyName(name))) {
+        if (explicitProperties.contains(normalizePropertyName(name))) {
             return true;
         }
-        return !isDefaultValue(value, defaultValue);
+        return !isDefaultValue(value, defaultValues.get(name));
     }
 
     private static boolean isDefaultValue(Object value, Object defaultValue) {
@@ -389,7 +416,7 @@ public class RedissonAutoConfiguration {
         if (customDatabase != 0) {
             return customDatabase;
         }
-        return existingDatabase != 0 ? existingDatabase : redisProperties.getDatabase();
+        return existingDatabase == 0 ? redisProperties.getDatabase() : existingDatabase;
     }
 
     private void applyCredentials(Config config, BaseConfig<?> serverConfig, BaseConfig<?> custom) {
@@ -438,7 +465,7 @@ public class RedissonAutoConfiguration {
 
     private static List<String> normalizeAddresses(String protocolPrefix,
         List<String> addresses) {
-        if (CollUtil.isEmpty(addresses)) {
+        if (addresses == null || addresses.isEmpty()) {
             return new ArrayList<>();
         }
         List<String> normalized = new ArrayList<>(addresses.size());
