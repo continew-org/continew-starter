@@ -56,6 +56,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -84,9 +85,19 @@ public class LicenseCreateService {
 
     private static final String KEYTOOL_KEYPASS_ENV = "CONTINEW_LICENSE_KEYPASS";
 
+    private static final String KEYTOOL_OPTION_ALIAS = "-alias";
+
+    private static final String KEYTOOL_OPTION_KEYSTORE = "-keystore";
+
+    private static final String KEYTOOL_OPTION_STOREPASS_ENV = "-storepass:env";
+
+    private static final String KEYTOOL_OPTION_KEYPASS_ENV = "-keypass:env";
+
     private static final String INVALID_CUSTOMER_NAME_CHARS = "/\\:*?\"<>|";
 
     private static final long DAY_MILLIS = 24L * 3600L * 1000L;
+
+    private static final int STICKY_MODE_BIT = 1 << 9;
 
     private static final Set<PosixFilePermission> PRIVATE_DIR_PERMISSIONS =
         PosixFilePermissions.fromString("rwx------");
@@ -150,8 +161,8 @@ public class LicenseCreateService {
                 LicenseManager licenseManager = new ServerLicenseManager(licenseParam);
                 LicenseContent licenseContent = initLicenseContent(param);
                 licenseManager.store(licenseContent, new File(param.getLicensePath()));
-                restrictFilePermissions(licensePath);
                 verifyCustomerDirectory(customerDirPath, baseDirPath);
+                restrictFilePermissions(licensePath);
                 LOGGER.info("{} 证书生成成功 路径: {}", param.getSubject(), param.getLicensePath());
                 clientZipFile.addFile(param.getLicensePath());
             }
@@ -242,8 +253,7 @@ public class LicenseCreateService {
 
     private void validateCustomerName(String customerName) {
         for (int i = 0; i < customerName.length(); i++) {
-            char ch = customerName.charAt(i);
-            if (Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029') {
+            if (isDisallowedCustomerNameChar(customerName.charAt(i))) {
                 throw new LicenseException("客户名称不能包含控制字符");
             }
         }
@@ -262,6 +272,11 @@ public class LicenseCreateService {
         if (customerName.endsWith(".")) {
             throw new LicenseException("客户名称不能以点结尾");
         }
+    }
+
+    private static boolean isDisallowedCustomerNameChar(char ch) {
+        return Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029'
+            || (ch >= '\u202A' && ch <= '\u202E') || (ch >= '\u2066' && ch <= '\u2069');
     }
 
     private Path resolveBaseDir(LicenseCreatorParamVO paramVO) {
@@ -289,24 +304,84 @@ public class LicenseCreateService {
         if (Files.isSymbolicLink(baseDir)) {
             throw new LicenseException("证书保存路径不能为符号链接");
         }
-        if (!Files.exists(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isDirectory(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+                throw new LicenseException("证书保存路径必须为目录");
+            }
+            verifyOwnedAndNotWritableByOthers(baseDir);
+        }
+        verifyParentDirectories(baseDir.getParent());
+    }
+
+    private void verifyOwnedAndNotWritableByOthers(Path directory) {
+        Set<PosixFilePermission> permissions;
+        try {
+            permissions = Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | UnsupportedOperationException e) {
+            // 非 POSIX 文件系统（如 Windows）不校验目录所有者与权限
+            LOGGER.debug("无法读取目录 POSIX 权限，跳过所有者与权限校验: {}", directory, e);
             return;
         }
-        if (!Files.isDirectory(baseDir, LinkOption.NOFOLLOW_LINKS)) {
-            throw new LicenseException("证书保存路径必须为目录");
-        }
-        if (isWritableByOthers(baseDir)) {
+        verifyDirectoryOwner(directory);
+        if (isWritableByOthers(permissions)) {
             throw new LicenseException("证书保存路径不能为其他用户可写目录");
         }
     }
 
-    private boolean isWritableByOthers(Path directory) {
+    private void verifyDirectoryOwner(Path directory) {
+        String currentUser = System.getProperty("user.name");
+        if (StrUtil.isBlank(currentUser)) {
+            throw new LicenseException("无法校验证书保存路径所有者");
+        }
+        UserPrincipal owner;
         try {
-            Set<PosixFilePermission> permissions =
-                Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS);
-            return permissions.contains(PosixFilePermission.GROUP_WRITE)
-                || permissions.contains(PosixFilePermission.OTHERS_WRITE);
+            owner = Files.getOwner(directory, LinkOption.NOFOLLOW_LINKS);
+        } catch (UnsupportedOperationException e) {
+            LOGGER.debug("当前平台不支持读取目录所有者，跳过所有者校验: {}", directory, e);
+            return;
+        } catch (IOException e) {
+            LOGGER.debug("读取目录所有者失败: {}", directory, e);
+            throw new LicenseException("无法校验证书保存路径所有者", e);
+        }
+        if (!currentUser.equals(owner.getName())) {
+            throw new LicenseException("证书保存路径必须为当前运行账户所有");
+        }
+    }
+
+    private void verifyParentDirectories(Path parent) {
+        Path current = parent;
+        while (current != null) {
+            if (Files.isDirectory(current)) {
+                verifyParentDirectoryPermissions(current);
+            }
+            current = current.getParent();
+        }
+    }
+
+    private void verifyParentDirectoryPermissions(Path directory) {
+        Set<PosixFilePermission> permissions;
+        try {
+            permissions = Files.getPosixFilePermissions(directory);
         } catch (IOException | UnsupportedOperationException e) {
+            LOGGER.debug("无法读取上级目录 POSIX 权限，跳过权限校验: {}", directory, e);
+            return;
+        }
+        if (isWritableByOthers(permissions) && !isStickyDirectory(directory)) {
+            throw new LicenseException("证书保存路径上级目录不能为其他用户可写目录");
+        }
+    }
+
+    private static boolean isWritableByOthers(Set<PosixFilePermission> permissions) {
+        return permissions.contains(PosixFilePermission.GROUP_WRITE)
+            || permissions.contains(PosixFilePermission.OTHERS_WRITE);
+    }
+
+    private static boolean isStickyDirectory(Path directory) {
+        try {
+            Object mode = Files.getAttribute(directory, "unix:mode");
+            return mode instanceof Integer value && (value & STICKY_MODE_BIT) != 0;
+        } catch (IOException | UnsupportedOperationException e) {
+            LOGGER.debug("无法读取目录粘滞位，按非粘滞目录处理: {}", directory, e);
             return false;
         }
     }
@@ -439,28 +514,31 @@ public class LicenseCreateService {
             genKeyCmd.add("-keyalg");
             genKeyCmd.add("DSA");
         }
-        genKeyCmd
-            .addAll(List.of("-keysize", "1024", "-validity", String.valueOf(validity), "-alias",
-                privateAlias, "-keystore", privateKeystore, "-storepass:env", KEYTOOL_STOREPASS_ENV,
-                "-keypass:env", KEYTOOL_KEYPASS_ENV, "-dname", DEFAULT_DNAME));
+        genKeyCmd.addAll(List.of("-keysize", "1024", "-validity", String.valueOf(validity),
+            KEYTOOL_OPTION_ALIAS, privateAlias, KEYTOOL_OPTION_KEYSTORE, privateKeystore,
+            KEYTOOL_OPTION_STOREPASS_ENV, KEYTOOL_STOREPASS_ENV, KEYTOOL_OPTION_KEYPASS_ENV,
+            KEYTOOL_KEYPASS_ENV, "-dname", DEFAULT_DNAME));
         verifyCustomerDirectory(customerDirPath, baseDirPath);
         ExecCmdUtil.execCommand(genKeyCmd, keytoolEnv);
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         restrictFilePermissions(Path.of(privateKeystore));
 
         Path certPath = customerDirPath.resolve("certfile.cer");
-        List<String> exportCertCmd = List.of(keytool, "-exportcert", "-alias", privateAlias,
-            "-keystore", privateKeystore, "-storepass:env", KEYTOOL_STOREPASS_ENV, "-file", certPath
-                .toString());
+        List<String> exportCertCmd = List.of(keytool, "-exportcert", KEYTOOL_OPTION_ALIAS,
+            privateAlias, KEYTOOL_OPTION_KEYSTORE, privateKeystore, KEYTOOL_OPTION_STOREPASS_ENV,
+            KEYTOOL_STOREPASS_ENV, "-file", certPath.toString());
         verifyCustomerDirectory(customerDirPath, baseDirPath);
         ExecCmdUtil.execCommand(exportCertCmd, keytoolEnv);
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         restrictFilePermissions(certPath);
 
         String publicKeystore = customerDirPath.resolve("publicCerts.keystore").toString();
-        List<String> importCertCmd = List.of(keytool, "-noprompt", "-import", "-alias", publicAlias,
-            "-file", certPath.toString(), "-keystore", publicKeystore, "-storepass:env",
-            KEYTOOL_STOREPASS_ENV);
+        List<String> importCertCmd = List.of(keytool, "-noprompt", "-import", KEYTOOL_OPTION_ALIAS,
+            publicAlias, "-file", certPath.toString(), KEYTOOL_OPTION_KEYSTORE, publicKeystore,
+            KEYTOOL_OPTION_STOREPASS_ENV, KEYTOOL_STOREPASS_ENV);
         verifyCustomerDirectory(customerDirPath, baseDirPath);
         ExecCmdUtil.execCommand(importCertCmd, keytoolEnv);
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         restrictFilePermissions(Path.of(publicKeystore));
         Files.deleteIfExists(certPath);
     }
@@ -509,6 +587,7 @@ public class LicenseCreateService {
         } catch (IOException e) {
             throw new LicenseException("密钥文件生成失败", e);
         }
+        verifyCustomerDirectory(customerDirPath, baseDirPath);
         restrictFilePermissions(config);
         List<File> files = new ArrayList<>();
         files.add(config.toFile());
@@ -520,6 +599,7 @@ public class LicenseCreateService {
         ZipFile clientLicense = new ZipFile(zipPath.toFile());
         try {
             clientLicense.addFiles(files);
+            verifyCustomerDirectory(customerDirPath, baseDirPath);
             restrictFilePermissions(zipPath);
             return clientLicense;
         } catch (IOException | RuntimeException e) {

@@ -271,7 +271,7 @@ class ServerInfoUtilsTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     @DisplayName("Linux 下直接执行 dmidecode 解析 CPU 与主板序列号")
-    void shouldExecuteDmidecodeAndParseSerialsOnLinux() throws Exception {
+    void shouldExecuteDmidecodeAndParseSerialsOnLinux() {
         try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
             mocked.when(() -> ExecCmdUtil.execCommand("dmidecode")).thenReturn("""
                 Handle 0x0004, DMI type 4
@@ -289,7 +289,7 @@ class ServerInfoUtilsTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     @DisplayName("Linux 下 dmidecode 执行失败时序列号返回空串")
-    void shouldReturnEmptySerialWhenDmidecodeFailsOnLinux() throws Exception {
+    void shouldReturnEmptySerialWhenDmidecodeFailsOnLinux() {
         try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
             mocked.when(() -> ExecCmdUtil.execCommand("dmidecode"))
                 .thenThrow(new IOException("dmidecode not found"));

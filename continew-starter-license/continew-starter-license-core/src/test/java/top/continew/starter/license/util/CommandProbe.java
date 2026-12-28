@@ -21,6 +21,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 测试用命令探针：由测试用例通过本地 java 进程启动，用于校验参数传递、输出、退出码、超时与编码行为
@@ -83,7 +85,7 @@ public final class CommandProbe {
                     Files.writeString(Path.of(args[2]),
                         String.valueOf(ProcessHandle.current().pid()));
                 }
-                Thread.sleep(Long.parseLong(args[1]));
+                new CountDownLatch(1).await(Long.parseLong(args[1]), TimeUnit.MILLISECONDS);
             }
             case "spawn-child" -> {
                 String javaExecutable = javaExecutable();
@@ -92,7 +94,19 @@ public final class CommandProbe {
                     .start();
                 Files.writeString(Path.of(args[1]), ProcessHandle.current().pid() + "\n" + child
                     .pid() + "\n");
-                Thread.sleep(60_000L);
+                new CountDownLatch(1).await();
+            }
+            case "no-newline" -> {
+                int bytes = Integer.parseInt(args[1]);
+                byte[] chunk = new byte[8192];
+                Arrays.fill(chunk, (byte) 'x');
+                int remaining = bytes;
+                while (remaining > 0) {
+                    int length = Math.min(remaining, chunk.length);
+                    System.out.write(chunk, 0, length);
+                    remaining -= length;
+                }
+                System.out.flush();
             }
             case "write-bytes" -> {
                 System.out.write(args[2].getBytes(Charset.forName(args[1])));

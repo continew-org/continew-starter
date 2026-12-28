@@ -148,22 +148,25 @@ class CustomLicenseManagerTest {
         Date notBefore = new Date(System.currentTimeMillis() - 60_000L);
         Date notAfter = new Date(System.currentTimeMillis() + 60_000L);
 
-        assertThatThrownBy(() -> manager.validate(buildContent(sampleExtra(null, "MB-1"), notBefore,
-            notAfter))).isInstanceOf(LicenseException.class).hasMessage("CPU序列号不匹配");
-        assertThatThrownBy(
-            () -> manager.validate(buildContent(sampleExtra("CPU-1", null), notBefore,
-                notAfter)))
-            .isInstanceOf(LicenseException.class).hasMessage("主板序列号不匹配");
+        LicenseContent nullCpu = buildContent(sampleExtra(null, "MB-1"), notBefore, notAfter);
+        assertThatThrownBy(() -> manager.validate(nullCpu)).isInstanceOf(LicenseException.class)
+            .hasMessage("CPU序列号不匹配");
+        LicenseContent nullBoard = buildContent(sampleExtra("CPU-1", null), notBefore, notAfter);
+        assertThatThrownBy(() -> manager.validate(nullBoard))
+            .isInstanceOf(LicenseException.class)
+            .hasMessage("主板序列号不匹配");
 
         LicenseExtraModel wrongIp = sampleExtra("CPU-1", "MB-1");
         wrongIp.setIpAddress(null);
-        assertThatThrownBy(() -> manager.validate(buildContent(wrongIp, notBefore, notAfter)))
+        LicenseContent ipContent = buildContent(wrongIp, notBefore, notAfter);
+        assertThatThrownBy(() -> manager.validate(ipContent))
             .isInstanceOf(LicenseException.class)
             .hasMessage("IP地址不匹配");
 
         LicenseExtraModel wrongMac = sampleExtra("CPU-1", "MB-1");
         wrongMac.setMacAddress(null);
-        assertThatThrownBy(() -> manager.validate(buildContent(wrongMac, notBefore, notAfter)))
+        LicenseContent macContent = buildContent(wrongMac, notBefore, notAfter);
+        assertThatThrownBy(() -> manager.validate(macContent))
             .isInstanceOf(LicenseException.class)
             .hasMessage("MAC地址不匹配");
     }
@@ -214,6 +217,37 @@ class CustomLicenseManagerTest {
             assertThatThrownBy(() -> new CustomLicenseManager(invalidProperties))
                 .isInstanceOf(LicenseException.class)
                 .hasMessage("客户端证书配置缺失或无效");
+        }
+    }
+
+    @Test
+    @DisplayName("配置为空或客户端配置完整时分别拒绝与完成初始化")
+    void shouldRejectNullPropertiesAndAcceptCompleteClientConfig(@TempDir Path tempDir)
+        throws Exception {
+        assertThatThrownBy(() -> new CustomLicenseManager(null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("证书校验配置不能为空");
+
+        try (MockedStatic<ServerInfoUtils> serverInfo = mockStatic(ServerInfoUtils.class)) {
+            serverInfo.when(ServerInfoUtils::getServerInfos)
+                .thenReturn(sampleExtra("CPU-1", "MB-1"));
+            Path storeDir = Files.createDirectory(tempDir.resolve("complete"));
+            Files.createDirectory(storeDir.resolve("clientLicense"));
+            Path configFile = storeDir.resolve("clientConfig.json");
+            Files.writeString(configFile,
+                "{\"subject\":\"acme\",\"publicAlias\":\"acme-public-alias\",\"storePass\":\"pass1234\"}",
+                StandardCharsets.UTF_8);
+            try (ZipFile zip = new ZipFile(storeDir.resolve("clientLicense.zip").toFile())) {
+                zip.addFile(configFile.toFile());
+            }
+            LicenseVerifyProperties properties = new LicenseVerifyProperties();
+            properties.setStorePath(storeDir.toString());
+
+            CustomLicenseManager manager = new CustomLicenseManager(properties);
+
+            assertThat(manager).isNotNull();
+            assertThat(storeDir.resolve("clientLicense").resolve("clientConfig.json"))
+                .isRegularFile();
         }
     }
 

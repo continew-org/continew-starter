@@ -58,6 +58,8 @@ public class CustomLicenseManager extends LicenseManager {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CustomLicenseManager.class);
 
+    private static final String CLIENT_LICENSE_DIR = "clientLicense";
+
     private static volatile CustomLicenseManager instance;
 
     private LicenseExtraModel extraModel;
@@ -83,7 +85,7 @@ public class CustomLicenseManager extends LicenseManager {
         // 安装证书
         Preferences preferences = Preferences.userNodeForPackage(LicenseInstallerBean.class);
         CipherParam cipherParam = new DefaultCipherParam(configParam.getStorePass());
-        String publicKeyStorePath = Paths.get(properties.getStorePath(), "clientLicense",
+        String publicKeyStorePath = Paths.get(properties.getStorePath(), CLIENT_LICENSE_DIR,
             "publicCerts.keystore").toString();
         KeyStoreParam publicKeyStoreParam = new CustomKeyStoreParam(LicenseInstallerBean.class,
             publicKeyStorePath, configParam.getPublicAlias(), configParam.getStorePass(), null);
@@ -127,7 +129,7 @@ public class CustomLicenseManager extends LicenseManager {
      */
     private void extractZip() {
         Path zipPath = Paths.get(properties.getStorePath(), "clientLicense.zip");
-        Path outputDir = Paths.get(properties.getStorePath(), "clientLicense");
+        Path outputDir = Paths.get(properties.getStorePath(), CLIENT_LICENSE_DIR);
 
         try (ZipFile zipFile = new ZipFile(zipPath.toFile())) {
             if (!Files.exists(outputDir)) {
@@ -147,7 +149,7 @@ public class CustomLicenseManager extends LicenseManager {
      */
     private ConfigParam getConfigParam() {
         Path configPath =
-            Paths.get(properties.getStorePath(), "clientLicense", "clientConfig.json");
+            Paths.get(properties.getStorePath(), CLIENT_LICENSE_DIR, "clientConfig.json");
         if (!Files.exists(configPath)) {
             LOGGER.warn("配置文件不存在: {}", configPath);
             throw new LicenseException("客户端证书配置文件不存在: " + configPath);

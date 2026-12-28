@@ -19,11 +19,11 @@ package top.continew.starter.license.util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.Reader;
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.UnsupportedCharsetException;
@@ -76,19 +76,23 @@ public class ExecCmdUtil {
     private static final Pattern ARGUMENT_TOKEN_PATTERN =
         Pattern.compile("[^\\s&;,]+|[\\s&;,]+");
 
+    private static final Pattern URL_QUERY_PARAM_PATTERN =
+        Pattern.compile("([?&;,])([^=&#;?\\s]+)=([^&#;,\\s]*)");
+
     private static final int TOKEN_LENGTH = 168;
 
     private static final char[] TOKEN_ALPHABET =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
             .toCharArray();
 
-    private static final Set<String> SENSITIVE_OPTIONS = Set.of("-storepass", "-keypass",
-        "-password", "--password", "-passwd", "--passwd", "-pass", "--pass", "-passin",
-        "-passout", "-p", "-token", "--token", "-secret", "--secret", "-apikey", "--apikey",
-        "-api-key", "--api-key");
+    private static final Set<String> PASSWORD_SHORT_OPTION_EXECUTABLES = Set.of("sshpass", "mysql",
+        "mysqldump", "mysqladmin", "mysqlimport", "mysqlshow", "mariadb", "mariadb-dump",
+        "mariadb-admin", "mariadb-import", "mariadb-show", "sqlcmd");
 
     private static final Set<String> NON_SECRET_REFERENCES = Set.of("env", "file", "stdin",
         "stdout");
+
+    private static final int MIN_SUBSTRING_REDACT_LENGTH = 4;
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -185,9 +189,10 @@ public class ExecCmdUtil {
      * 执行命令（Unix 下经 {@code /bin/sh -c} 解释脚本，Windows 下单元素参数按空白分词后直连执行）
      *
      * <p>该入口保留历史脚本语义，不会将多个参数拼接为命令字符串；执行前关闭子进程标准输入，标准输出与标准错误分别读取后以单个空格拼接返回，
-     * 不因非 0 退出码抛出异常，最长等待 30 秒。单路输出最多保留 1 MiB 字符，超出时丢弃后续内容并追加截断标记；
-     * 异常信息中的命令摘要按敏感选项与键名脱敏并截断至 120 字符。该入口不防注入，不得传入密码、令牌或不可信输入，
-     * 此类场景请使用 {@link #execCommand(List, Map)} 并通过环境变量传递敏感值。</p>
+     * 不因非 0 退出码抛出异常，最长等待 30 秒。单路输出最多保留 1 MiB 字符（含截断标记），读取完剩余输出后丢弃；
+     * 命令摘要中的每个参数最多保留 120 字符，常见敏感选项、键值对、URL 用户信息与认证头脱敏为 {@code ***}。
+     * 该入口不防注入，不得传入密码、令牌或不可信输入，此类场景请使用 {@link #execCommand(List, Map)}
+     * 并通过环境变量传递敏感值。</p>
      *
      * @param cmd Unix sh 脚本或 Windows 命令及参数
      * @return 标准输出与标准错误以单个空格拼接后的内容
@@ -222,6 +227,7 @@ public class ExecCmdUtil {
      * @return 随机数
      * @throws IOException 保留以兼容既有方法签名，当前实现不抛出
      */
+    @SuppressWarnings("java:S1130")
     public static String create3rdSessionToken() throws IOException {
         StringBuilder token = new StringBuilder(TOKEN_LENGTH);
         for (int i = 0; i < TOKEN_LENGTH; i++) {
@@ -392,14 +398,13 @@ public class ExecCmdUtil {
     /**
      * 读取进程输出并按平台编码解码，保留原始换行
      *
-     * <p>最多保留 {@value #MAX_OUTPUT_CHARS} 个字符，超出部分继续读取丢弃以避免阻塞子进程，并追加截断标记。</p>
+     * <p>输出总长度不超过 {@value #MAX_OUTPUT_CHARS} 个字符（含截断标记），超出部分继续读取丢弃以避免阻塞子进程。</p>
      *
      * @param in 输入流
      * @return 解码后的输出，读取失败返回空字符串
      */
     private static String readProcess(InputStream in) {
-        try (BufferedReader reader =
-            new BufferedReader(new InputStreamReader(in, consoleCharset()))) {
+        try (Reader reader = new InputStreamReader(in, consoleCharset())) {
             StringBuilder sb = new StringBuilder();
             boolean truncated = false;
             char[] buffer = new char[4096];
@@ -414,10 +419,7 @@ public class ExecCmdUtil {
                     truncated = true;
                 }
             }
-            if (truncated) {
-                sb.append(OUTPUT_TRUNCATED_MARKER);
-            }
-            return sb.toString();
+            return finishOutput(sb, truncated);
         } catch (IOException e) {
             LOGGER.debug("读取进程输出异常: {}", e.getMessage());
             return "";
@@ -425,40 +427,49 @@ public class ExecCmdUtil {
     }
 
     /**
-     * 读取进程输出并按行拼接（不保留换行），用于兼容旧版 {@link #exec(String...)} 返回格式
+     * 读取进程输出并按行拼接（去掉 CR/LF，不保留换行），用于兼容旧版 {@link #exec(String...)} 返回格式
      *
-     * <p>最多保留 {@value #MAX_OUTPUT_CHARS} 个字符，超出部分继续读取丢弃以避免阻塞子进程，并追加截断标记。</p>
+     * <p>按固定大小缓冲读取，输出总长度不超过 {@value #MAX_OUTPUT_CHARS} 个字符（含截断标记），
+     * 超出部分继续读取丢弃以避免阻塞子进程。</p>
      *
      * @param in 输入流
      * @return 逐行拼接后的输出，读取失败返回空字符串
      */
     private static String readProcessLines(InputStream in) {
-        try (BufferedReader reader =
-            new BufferedReader(new InputStreamReader(in, consoleCharset()))) {
+        try (Reader reader = new InputStreamReader(in, consoleCharset())) {
             StringBuilder sb = new StringBuilder();
             boolean truncated = false;
-            String line;
-            while ((line = reader.readLine()) != null) {
-                int remaining = MAX_OUTPUT_CHARS - sb.length();
-                if (remaining <= 0) {
-                    truncated = true;
-                    continue;
-                }
-                if (line.length() <= remaining) {
-                    sb.append(line);
-                } else {
-                    sb.append(line, 0, remaining);
-                    truncated = true;
+            char[] buffer = new char[4096];
+            int length;
+            while ((length = reader.read(buffer)) != -1) {
+                for (int i = 0; i < length; i++) {
+                    char ch = buffer[i];
+                    if (ch != '\r' && ch != '\n') {
+                        if (sb.length() < MAX_OUTPUT_CHARS) {
+                            sb.append(ch);
+                        } else {
+                            truncated = true;
+                        }
+                    }
                 }
             }
-            if (truncated) {
-                sb.append(OUTPUT_TRUNCATED_MARKER);
-            }
-            return sb.toString();
+            return finishOutput(sb, truncated);
         } catch (IOException e) {
             LOGGER.debug("读取进程输出异常: {}", e.getMessage());
             return "";
         }
+    }
+
+    private static String finishOutput(StringBuilder sb, boolean truncated) {
+        if (!truncated) {
+            return sb.toString();
+        }
+        int limit = MAX_OUTPUT_CHARS - OUTPUT_TRUNCATED_MARKER.length();
+        if (sb.length() > limit) {
+            sb.setLength(limit);
+        }
+        sb.append(OUTPUT_TRUNCATED_MARKER);
+        return sb.toString();
     }
 
     /**
@@ -488,71 +499,189 @@ public class ExecCmdUtil {
         if (command == null || command.isEmpty()) {
             return "";
         }
+        String executable = command.get(0);
         StringBuilder summary = new StringBuilder();
         boolean redactNext = false;
         for (String argument : command) {
-            if (summary.length() > 0) {
+            if (!summary.isEmpty()) {
                 summary.append(' ');
             }
             if (redactNext) {
                 summary.append("***");
                 redactNext = false;
-                continue;
+            } else {
+                boolean[] pending = {false};
+                summary.append(sanitizeArgument(argument, executable, pending));
+                redactNext = pending[0];
             }
-            boolean[] pending = {false};
-            summary.append(sanitizeArgument(argument, pending));
-            redactNext = pending[0];
         }
         return summary.toString();
     }
 
-    private static String sanitizeArgument(String argument, boolean[] pendingRedact) {
+    private static String sanitizeArgument(String argument, String executable,
+        boolean[] pendingRedact) {
         if (argument == null) {
             return "";
         }
+        String inline = sanitizeInlineKeyValue(argument);
+        if (inline != null) {
+            return truncateArgument(inline);
+        }
         StringBuilder result = new StringBuilder();
         Matcher matcher = ARGUMENT_TOKEN_PATTERN.matcher(argument);
-        while (matcher.find()) {
-            String token = matcher.group();
-            if (isDelimiterToken(token)) {
-                result.append(token);
-                continue;
-            }
-            if (pendingRedact[0]) {
-                result.append("***");
-                pendingRedact[0] = false;
-                continue;
-            }
-            if (SENSITIVE_OPTIONS.contains(token.toLowerCase(Locale.ROOT))) {
-                result.append(token);
-                pendingRedact[0] = true;
-                continue;
-            }
-            result.append(sanitizeToken(token));
+        boolean redactRest = false;
+        while (!redactRest && matcher.find()) {
+            redactRest = appendSanitizedToken(result, matcher.group(), executable, pendingRedact);
         }
-        if (result.length() > MAX_ARGUMENT_LENGTH) {
-            return result.substring(0, MAX_ARGUMENT_LENGTH) + "...";
+        return truncateArgument(result.toString());
+    }
+
+    private static boolean appendSanitizedToken(StringBuilder result,
+        String token,
+        String executable,
+        boolean[] pendingRedact) {
+        if (isDelimiterToken(token)) {
+            result.append(token);
+            return false;
         }
-        return result.toString();
+        if (pendingRedact[0]) {
+            result.append("***");
+            pendingRedact[0] = false;
+            return false;
+        }
+        if (isAttachedPasswordShortOption(token, executable)) {
+            result.append("-p***");
+            return false;
+        }
+        if (isSensitiveOption(token, executable)) {
+            result.append(token);
+            pendingRedact[0] = true;
+            return false;
+        }
+        result.append(sanitizeToken(token));
+        return hasTrailingSensitiveSeparator(token);
+    }
+
+    private static String truncateArgument(String argument) {
+        if (argument.length() > MAX_ARGUMENT_LENGTH) {
+            return argument.substring(0, MAX_ARGUMENT_LENGTH) + "...";
+        }
+        return argument;
+    }
+
+    private static String sanitizeInlineKeyValue(String argument) {
+        int separatorIndex = inlineSeparatorIndex(argument);
+        if (separatorIndex < 0) {
+            return null;
+        }
+        String key = argument.substring(0, separatorIndex);
+        String value = argument.substring(separatorIndex + 1).trim();
+        if (isNonSecretReference(key, value)) {
+            return null;
+        }
+        String redacted = separatorIndex + 1 < argument.length()
+            && Character.isWhitespace(argument.charAt(separatorIndex + 1)) ? " ***" : "***";
+        return key + argument.charAt(separatorIndex) + redacted;
+    }
+
+    private static String extractInlineSecretValue(String argument) {
+        int separatorIndex = inlineSeparatorIndex(argument);
+        if (separatorIndex < 0) {
+            return null;
+        }
+        String key = argument.substring(0, separatorIndex);
+        String value = argument.substring(separatorIndex + 1).trim();
+        if (isNonSecretReference(key, value) || value.isEmpty()) {
+            return null;
+        }
+        return value;
+    }
+
+    private static int inlineSeparatorIndex(String argument) {
+        if (argument == null || argument.isEmpty() || argument.indexOf("://") >= 0) {
+            return -1;
+        }
+        int colonIndex = argument.indexOf(':');
+        int equalsIndex = argument.indexOf('=');
+        int separatorIndex;
+        if (colonIndex < 0) {
+            separatorIndex = equalsIndex;
+        } else if (equalsIndex < 0) {
+            separatorIndex = colonIndex;
+        } else {
+            separatorIndex = Math.min(colonIndex, equalsIndex);
+        }
+        if (separatorIndex <= 0) {
+            return -1;
+        }
+        String key = argument.substring(0, separatorIndex);
+        if (!isSimpleKey(key) || !isSensitiveKey(key)) {
+            return -1;
+        }
+        return separatorIndex;
     }
 
     private static String sanitizeToken(String token) {
-        int equalsIndex = token.indexOf('=');
-        if (equalsIndex > 0 && isSensitiveKey(token.substring(0, equalsIndex))) {
-            return token.substring(0, equalsIndex + 1) + "***";
+        if (token.indexOf("://") > 0) {
+            return sanitizeUrl(token);
         }
-        if (token.indexOf("://") < 0) {
-            int colonIndex = token.indexOf(':');
-            if (colonIndex > 0) {
-                String key = token.substring(0, colonIndex);
-                String value = token.substring(colonIndex + 1);
-                if (isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key,
-                    value)) {
-                    return key + ":***";
-                }
+        int equalsIndex = token.indexOf('=');
+        if (equalsIndex > 0) {
+            String key = token.substring(0, equalsIndex);
+            String value = token.substring(equalsIndex + 1);
+            if (isSensitiveKey(key) && !isNonSecretReference(key, value)) {
+                return key + "=***";
+            }
+        }
+        int colonIndex = token.indexOf(':');
+        if (colonIndex > 0) {
+            String key = token.substring(0, colonIndex);
+            String value = token.substring(colonIndex + 1);
+            if (isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key, value)) {
+                return key + ":***";
             }
         }
         return token;
+    }
+
+    private static String sanitizeUrl(String url) {
+        String result = redactUrlUserInfo(url);
+        Matcher matcher = URL_QUERY_PARAM_PATTERN.matcher(result);
+        StringBuilder sanitized = new StringBuilder();
+        while (matcher.find()) {
+            String replacement = matcher.group(1) + matcher.group(2) + "="
+                + (isSensitiveKey(matcher.group(2)) ? "***" : matcher.group(3));
+            matcher.appendReplacement(sanitized, Matcher.quoteReplacement(replacement));
+        }
+        matcher.appendTail(sanitized);
+        return sanitized.toString();
+    }
+
+    private static String redactUrlUserInfo(String url) {
+        int schemeIndex = url.indexOf("://");
+        if (schemeIndex < 0) {
+            return url;
+        }
+        int authorityStart = schemeIndex + 3;
+        int authorityEnd = urlAuthorityEnd(url, authorityStart);
+        int atIndex = url.lastIndexOf('@', authorityEnd - 1);
+        int colonIndex = url.indexOf(':', authorityStart);
+        if (atIndex < authorityStart || colonIndex < authorityStart || colonIndex >= atIndex) {
+            return url;
+        }
+        return url.substring(0, colonIndex + 1) + "***" + url.substring(atIndex);
+    }
+
+    private static int urlAuthorityEnd(String url, int authorityStart) {
+        int index = authorityStart;
+        while (index < url.length()) {
+            char ch = url.charAt(index);
+            if (ch == '/' || ch == '?' || ch == '#') {
+                return index;
+            }
+            index++;
+        }
+        return url.length();
     }
 
     private static boolean isDelimiterToken(String token) {
@@ -560,8 +689,58 @@ public class ExecCmdUtil {
         return Character.isWhitespace(first) || first == '&' || first == ';' || first == ',';
     }
 
+    private static boolean isSensitiveOption(String token, String executable) {
+        if (token == null || !token.startsWith("-") || token.indexOf(':') >= 0
+            || token.indexOf('=') >= 0) {
+            return false;
+        }
+        if ("-p".equals(token.toLowerCase(Locale.ROOT))) {
+            return isPasswordShortOptionExecutable(executable);
+        }
+        return isSensitiveKey(token);
+    }
+
+    private static boolean isPasswordShortOptionExecutable(String executable) {
+        if (executable == null) {
+            return false;
+        }
+        int slashIndex = Math.max(executable.lastIndexOf('/'), executable.lastIndexOf('\\'));
+        String name = executable.substring(slashIndex + 1).toLowerCase(Locale.ROOT);
+        if (name.endsWith(".exe")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return PASSWORD_SHORT_OPTION_EXECUTABLES.contains(name);
+    }
+
+    private static boolean isAttachedPasswordShortOption(String token, String executable) {
+        return token.length() > 2 && token.regionMatches(true, 0, "-p", 0, 2)
+            && isPasswordShortOptionExecutable(executable);
+    }
+
+    private static boolean hasTrailingSensitiveSeparator(String token) {
+        int length = token.length();
+        if (length < 2) {
+            return false;
+        }
+        char last = token.charAt(length - 1);
+        if (last != ':' && last != '=') {
+            return false;
+        }
+        String key = token.substring(0, length - 1);
+        return isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key, "");
+    }
+
     private static boolean isSimpleKey(String key) {
-        return key.indexOf('/') < 0 && key.indexOf('\\') < 0;
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < key.length(); i++) {
+            char ch = key.charAt(i);
+            if (ch == '/' || ch == '\\' || Character.isWhitespace(ch)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isNonSecretReference(String key, String value) {
@@ -577,7 +756,8 @@ public class ExecCmdUtil {
             .replace(".", "");
         return normalized.contains("pass") || normalized.contains("pwd")
             || normalized.contains("secret") || normalized.contains("token")
-            || normalized.contains("credential") || normalized.endsWith("key");
+            || normalized.contains("credential") || normalized.contains("authorization")
+            || normalized.endsWith("key");
     }
 
     /**
@@ -590,29 +770,19 @@ public class ExecCmdUtil {
     private static List<String> collectSensitiveValues(List<String> command,
         Map<String, String> environment) {
         Set<String> values = new LinkedHashSet<>();
-        if (environment != null) {
-            for (Map.Entry<String, String> entry : environment.entrySet()) {
-                if (isSensitiveKey(entry.getKey()) && entry.getValue() != null && !entry
-                    .getValue()
-                    .isEmpty()) {
-                    values.add(entry.getValue());
-                }
-            }
-        }
-        if (command != null) {
+        collectEnvironmentSecrets(environment, values);
+        if (command != null && !command.isEmpty()) {
+            String executable = command.get(0);
             boolean redactNext = false;
             for (String argument : command) {
-                if (argument == null) {
-                    continue;
-                }
                 if (redactNext) {
                     addSecretValue(argument, values);
                     redactNext = false;
-                    continue;
+                } else {
+                    boolean[] pending = {false};
+                    collectArgumentSecrets(argument, executable, values, pending);
+                    redactNext = pending[0];
                 }
-                boolean[] pending = {false};
-                collectTokenSecrets(argument, values, pending);
-                redactNext = pending[0];
             }
         }
         List<String> sorted = new ArrayList<>(values);
@@ -620,28 +790,61 @@ public class ExecCmdUtil {
         return sorted;
     }
 
-    private static void collectTokenSecrets(String argument, Set<String> values,
-        boolean[] pendingRedact) {
-        Matcher matcher = ARGUMENT_TOKEN_PATTERN.matcher(argument);
-        while (matcher.find()) {
-            String token = matcher.group();
-            if (isDelimiterToken(token)) {
-                continue;
-            }
-            if (pendingRedact[0]) {
-                addSecretValue(token, values);
-                pendingRedact[0] = false;
-                continue;
-            }
-            if (SENSITIVE_OPTIONS.contains(token.toLowerCase(Locale.ROOT))) {
-                pendingRedact[0] = true;
-                continue;
-            }
-            String secret = extractSensitiveValue(token);
-            if (secret != null && !secret.isEmpty()) {
-                values.add(secret);
+    private static void collectEnvironmentSecrets(Map<String, String> environment,
+        Set<String> values) {
+        if (environment == null) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : environment.entrySet()) {
+            if (isSensitiveKey(entry.getKey())) {
+                addNonEmpty(entry.getValue(), values);
             }
         }
+    }
+
+    private static void collectArgumentSecrets(String argument,
+        String executable,
+        Set<String> values,
+        boolean[] pendingRedact) {
+        if (argument == null || argument.isEmpty()) {
+            return;
+        }
+        String inlineSecret = extractInlineSecretValue(argument);
+        if (inlineSecret != null) {
+            addNonEmpty(inlineSecret, values);
+            return;
+        }
+        Matcher matcher = ARGUMENT_TOKEN_PATTERN.matcher(argument);
+        boolean finished = false;
+        while (!finished && matcher.find()) {
+            String token = matcher.group();
+            if (!isDelimiterToken(token)) {
+                finished = collectTokenSecret(token, argument, matcher.end(), executable, values,
+                    pendingRedact);
+            }
+        }
+    }
+
+    private static boolean collectTokenSecret(String token,
+        String argument,
+        int tokenEnd,
+        String executable,
+        Set<String> values,
+        boolean[] pendingRedact) {
+        if (pendingRedact[0]) {
+            addSecretValue(token, values);
+            pendingRedact[0] = false;
+        } else if (isAttachedPasswordShortOption(token, executable)) {
+            addNonEmpty(token.substring(2), values);
+        } else if (isSensitiveOption(token, executable)) {
+            pendingRedact[0] = true;
+        } else if (hasTrailingSensitiveSeparator(token)) {
+            addNonEmpty(argument.substring(tokenEnd).trim(), values);
+            return true;
+        } else {
+            addExtractedSecrets(token, values);
+        }
+        return false;
     }
 
     private static void addSecretValue(String value, Set<String> values) {
@@ -649,26 +852,66 @@ public class ExecCmdUtil {
             return;
         }
         values.add(value);
-        String extracted = extractSensitiveValue(value);
-        if (extracted != null && !extracted.isEmpty()) {
-            values.add(extracted);
+        String inline = extractInlineSecretValue(value);
+        if (inline != null) {
+            addNonEmpty(inline, values);
+        } else {
+            addExtractedSecrets(value, values);
+        }
+    }
+
+    private static void addExtractedSecrets(String token, Set<String> values) {
+        if (token.indexOf("://") > 0) {
+            collectUrlSecrets(token, values);
+            return;
+        }
+        addNonEmpty(extractSensitiveValue(token), values);
+    }
+
+    private static void collectUrlSecrets(String url, Set<String> values) {
+        int schemeIndex = url.indexOf("://");
+        if (schemeIndex >= 0) {
+            int authorityStart = schemeIndex + 3;
+            int authorityEnd = urlAuthorityEnd(url, authorityStart);
+            int atIndex = url.lastIndexOf('@', authorityEnd - 1);
+            int colonIndex = url.indexOf(':', authorityStart);
+            if (atIndex >= authorityStart && colonIndex >= authorityStart
+                && colonIndex < atIndex) {
+                addNonEmpty(url.substring(colonIndex + 1, atIndex), values);
+            }
+        }
+        Matcher matcher = URL_QUERY_PARAM_PATTERN.matcher(url);
+        while (matcher.find()) {
+            if (isSensitiveKey(matcher.group(2))) {
+                addNonEmpty(matcher.group(3), values);
+            }
+        }
+    }
+
+    private static void addNonEmpty(String value, Set<String> values) {
+        if (value != null && !value.isEmpty()) {
+            values.add(value);
         }
     }
 
     private static String extractSensitiveValue(String token) {
-        int equalsIndex = token.indexOf('=');
-        if (equalsIndex > 0 && isSensitiveKey(token.substring(0, equalsIndex))) {
-            return token.substring(equalsIndex + 1);
+        if (token == null || token.isEmpty() || token.indexOf("://") >= 0) {
+            return null;
         }
-        if (token.indexOf("://") < 0) {
-            int colonIndex = token.indexOf(':');
-            if (colonIndex > 0) {
-                String key = token.substring(0, colonIndex);
-                String value = token.substring(colonIndex + 1);
-                if (isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key,
-                    value)) {
-                    return value;
-                }
+        int equalsIndex = token.indexOf('=');
+        if (equalsIndex > 0) {
+            String key = token.substring(0, equalsIndex);
+            String value = token.substring(equalsIndex + 1);
+            if (isSensitiveKey(key) && !isNonSecretReference(key, value)) {
+                return value;
+            }
+        }
+        int colonIndex = token.indexOf(':');
+        if (colonIndex > 0) {
+            String key = token.substring(0, colonIndex);
+            String value = token.substring(colonIndex + 1);
+            if (isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key, value)) {
+                return value;
             }
         }
         return null;
@@ -681,10 +924,19 @@ public class ExecCmdUtil {
         }
         for (String secret : secrets) {
             if (secret != null && !secret.isEmpty()) {
-                result = result.replace(secret, "***");
+                result = redactSecret(result, secret);
             }
         }
         return result;
+    }
+
+    private static String redactSecret(String text, String secret) {
+        if (secret.length() >= MIN_SUBSTRING_REDACT_LENGTH) {
+            return text.replace(secret, "***");
+        }
+        Pattern pattern = Pattern.compile("(?<![A-Za-z0-9])" + Pattern.quote(secret)
+            + "(?![A-Za-z0-9])");
+        return pattern.matcher(text).replaceAll("***");
     }
 
     private static String summarizeFailureOutput(String output, Collection<String> secrets) {
@@ -692,7 +944,8 @@ public class ExecCmdUtil {
         if (redacted.length() <= MAX_EXCEPTION_OUTPUT_CHARS) {
             return redacted;
         }
-        return redacted.substring(0, MAX_EXCEPTION_OUTPUT_CHARS) + OUTPUT_TRUNCATED_MARKER;
+        int limit = MAX_EXCEPTION_OUTPUT_CHARS - OUTPUT_TRUNCATED_MARKER.length();
+        return redacted.substring(0, limit) + OUTPUT_TRUNCATED_MARKER;
     }
 
     private static boolean isWindows() {

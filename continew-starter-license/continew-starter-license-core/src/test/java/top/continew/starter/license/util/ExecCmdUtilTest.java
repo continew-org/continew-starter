@@ -29,6 +29,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -189,24 +192,28 @@ class ExecCmdUtilTest {
     @Test
     @DisplayName("命令参数、环境变量名与超时时间非法时抛出 IllegalArgumentException")
     void shouldRejectInvalidCommandArguments() {
-        assertThatThrownBy(() -> ExecCmdUtil.execCommand())
+        List<String> probeArgs = probeCommand("echo-args");
+        List<String> emptyCommand = Collections.emptyList();
+        List<String> blankExecutable = List.of(" ", "arg");
+        List<String> nullArgument = Collections.singletonList(null);
+        Map<String, String> nullKeyEnvironment = timeoutMap();
+        Duration zeroTimeout = Duration.ZERO;
+        Duration negativeTimeout = Duration.ofMillis(-1);
+        assertThatThrownBy(ExecCmdUtil::execCommand)
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ExecCmdUtil.execCommand((String[]) null))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExecCmdUtil.execCommand(Collections.emptyList()))
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(emptyCommand))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExecCmdUtil.execCommand(List.of(" ", "arg")))
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(blankExecutable))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExecCmdUtil.execCommand(Collections.singletonList(null)))
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(nullArgument))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExecCmdUtil.execCommand(probeCommand("echo-args"), timeoutMap()))
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(probeArgs, nullKeyEnvironment))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(
-            () -> ExecCmdUtil.execCommand(probeCommand("echo-args"), Map.of(), Duration.ZERO))
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(probeArgs, Map.of(), zeroTimeout))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExecCmdUtil.execCommand(probeCommand("echo-args"), Map.of(),
-            Duration
-                .ofMillis(-1)))
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(probeArgs, Map.of(), negativeTimeout))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(ExecCmdUtil::exec).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ExecCmdUtil.exec((String[]) null))
@@ -225,9 +232,9 @@ class ExecCmdUtilTest {
     @Test
     @DisplayName("环境变量名包含等号时抛出 IllegalArgumentException")
     void shouldRejectInvalidEnvironmentName() {
-        assertThatThrownBy(
-            () -> ExecCmdUtil.execCommand(probeCommand("echo-args", "ok"), Map.of("BAD=NAME",
-                "value")))
+        List<String> probeArgs = probeCommand("echo-args", "ok");
+        Map<String, String> environment = Map.of("BAD=NAME", "value");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(probeArgs, environment))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("环境变量名非法");
     }
@@ -362,7 +369,7 @@ class ExecCmdUtilTest {
         String output = ExecCmdUtil.execCommand(probeCommand("big", "150000"));
         assertThat(output).contains("line-0").contains("[... output truncated ...]")
             .doesNotContain("line-149999");
-        assertThat(output.length()).isLessThan(1_100_000);
+        assertThat(output.length()).isLessThanOrEqualTo(1_048_576);
     }
 
     @Test
@@ -371,7 +378,28 @@ class ExecCmdUtilTest {
         String output = ExecCmdUtil.exec(quotedJavaCommand() + " big 150000");
         assertThat(output).contains("line-0").contains("[... output truncated ...]")
             .doesNotContain("line-149999");
-        assertThat(output.length()).isLessThan(1_100_000);
+        assertThat(output.length()).isLessThanOrEqualTo(1_048_577);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("旧 exec 多行输出按旧语义去掉换行并拼接")
+    void shouldConcatenateLinesWithoutNewlinesInLegacyExec() throws Exception {
+        assertThat(ExecCmdUtil.exec(quotedJavaCommand() + " big 3"))
+            .isEqualTo("line-0line-1line-2 ");
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("旧 exec 无换行长输出按固定缓冲读取，不 OOM 且总长度受限")
+    void shouldBoundNoNewlineOutputInLegacyExec() throws Exception {
+        String output = ExecCmdUtil.exec(quotedJavaCommand() + " no-newline " + (2 * 1024 * 1024));
+        assertThat(output).startsWith("x").contains("[... output truncated ...]");
+        assertThat(output.length()).isLessThanOrEqualTo(1_048_577);
     }
 
     @Test
@@ -397,15 +425,89 @@ class ExecCmdUtilTest {
     @DisplayName("命令摘要覆盖多参数 URL、分隔参数、冒号/等号与常见敏感选项")
     void shouldRedactExtendedSensitiveArgumentForms() {
         List<String> command = List.of("continew-missing-command-for-test",
-            "https://example.test/api?a=1&token=UrlSecret123", "--token", "TokenSecret456", "-p",
-            "PSecret789", "-passin", "pass:PassinSecret000", "pass:ColonSecret111",
-            "pass=EqualsSecret222", "-storepass:env", "CONTINEW_LICENSE_STOREPASS");
+            "https://example.test/api?a=1&token=UrlSecret123", "--token", "TokenSecret456",
+            "-passin", "pass:PassinSecret000", "pass:ColonSecret111", "pass=EqualsSecret222",
+            "-storepass:env", "CONTINEW_LICENSE_STOREPASS", "-keypass=file",
+            "CONTINEW_LICENSE_KEYPASS_FILE");
         assertThatThrownBy(() -> ExecCmdUtil.execCommand(command))
             .isInstanceOf(IOException.class)
             .satisfies(e -> assertThat(e.getMessage()).contains("a=1").contains("-storepass:env")
+                .contains("CONTINEW_LICENSE_STOREPASS")
+                .contains("-keypass=file")
+                .contains("CONTINEW_LICENSE_KEYPASS_FILE")
                 .contains("***")
-                .doesNotContain("UrlSecret123", "TokenSecret456", "PSecret789", "PassinSecret000",
+                .doesNotContain("UrlSecret123", "TokenSecret456", "PassinSecret000",
                     "ColonSecret111", "EqualsSecret222"));
+    }
+
+    @Test
+    @DisplayName("脱敏覆盖独立敏感选项、Authorization 头与 URL userinfo，且保留 host 与 URL 结构")
+    void shouldRedactSensitiveOptionHeaderAndUrlUserInfo() {
+        List<String> command = List.of("continew-missing-command-for-test", "--store-pass",
+            "StorePassSecret", "--access-token", "AccessTokenSecret", "--access-key",
+            "AccessKeySecret", "--secret-key", "SecretKeySecret", "-H",
+            "Authorization: Bearer AuthHeaderSecret",
+            "Authorization: Basic dXNlcjpwYXNz==",
+            "https://u:UrlPassSecret@example.test/api?token=UrlQuerySecret&a=1",
+            "https://v:NoPathPassSecret@example.test",
+            "-H \"Authorization: Bearer CombinedHeaderSecret\"");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(command))
+            .isInstanceOf(IOException.class)
+            .satisfies(e -> assertThat(e.getMessage()).contains("--store-pass ***")
+                .contains("--access-token ***")
+                .contains("--access-key ***")
+                .contains("--secret-key ***")
+                .contains("Authorization: ***")
+                .contains("https://u:***@example.test/api")
+                .contains("https://v:***@example.test")
+                .contains("a=1")
+                .contains("***")
+                .doesNotContain("StorePassSecret", "AccessTokenSecret", "AccessKeySecret",
+                    "SecretKeySecret", "AuthHeaderSecret", "dXNlcjpwYXNz==", "UrlPassSecret",
+                    "UrlQuerySecret", "NoPathPassSecret", "CombinedHeaderSecret"));
+    }
+
+    @Test
+    @DisplayName("通用命令的 -p 不视为敏感选项，密码类命令的 -p 仍脱敏")
+    void shouldHandleShortPasswordOptionByExecutable() {
+        List<String> genericCommand = List.of("continew-missing-command-for-test", "-p",
+            "/data/license", "--token", "TokenSecret123", "-storepass:env",
+            "CONTINEW_LICENSE_STOREPASS");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(genericCommand))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("-p /data/license")
+            .hasMessageContaining("--token ***")
+            .hasMessageContaining("-storepass:env")
+            .hasMessageContaining("CONTINEW_LICENSE_STOREPASS")
+            .hasMessageNotContaining("TokenSecret123");
+        List<String> passwordCommand = List.of("/nonexistent/sshpass", "-p", "SshPassSecret",
+            "true");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(passwordCommand))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("-p ***")
+            .hasMessageNotContaining("SshPassSecret");
+        List<String> attachedCommand = List.of("/nonexistent/mysql", "-pAttachedSecret");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(attachedCommand))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("-p***")
+            .hasMessageNotContaining("AttachedSecret");
+        List<String> exeCommand = List.of("/nonexistent/mysql.exe", "-p", "ExePassSecret");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(exeCommand))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("-p ***")
+            .hasMessageNotContaining("ExePassSecret");
+    }
+
+    @Test
+    @DisplayName("短敏感值仅按词边界脱敏，避免误伤普通文本")
+    void shouldRedactShortSecretByWordBoundary() {
+        List<String> command = new ArrayList<>(probeCommand("fail", "3", "a data", "err"));
+        command.add("--token");
+        command.add("a");
+        assertThatThrownBy(() -> ExecCmdUtil.execCommand(command))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("*** data")
+            .hasMessageContaining("--token ***");
     }
 
     @Test
@@ -426,19 +528,21 @@ class ExecCmdUtilTest {
         OS.LINUX, OS.MAC
     })
     @DisplayName("旧 exec 异常摘要对敏感选项值脱敏且保留截断上限")
-    void shouldRedactSensitiveValuesInLegacyExecExceptionSummary() throws Exception {
+    void shouldRedactSensitiveValuesInLegacyExecExceptionSummary(@TempDir Path tempDir)
+        throws Exception {
         String secret = "LegacySecret123";
+        Path marker = tempDir.resolve("legacy-started");
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker = new Thread(() -> {
             try {
                 ExecCmdUtil.exec("echo -storepass " + secret + " --token TokenSecret456 "
-                    + "pass:ColonSecret789 && sleep 30");
+                    + "pass:ColonSecret789 && printf started > \"" + marker + "\" && sleep 30");
             } catch (Throwable e) {
                 failure.set(e);
             }
         });
         worker.start();
-        Thread.sleep(300L);
+        awaitFileContent(marker);
         worker.interrupt();
         worker.join(5000L);
         assertThat(worker.isAlive()).isFalse();
@@ -475,25 +579,50 @@ class ExecCmdUtilTest {
         return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     }
 
-    private static void awaitProcessGone(long pid) throws InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-        while (isAlive(pid) && System.nanoTime() < deadline) {
-            Thread.sleep(20L);
-        }
+    private static void awaitProcessGone(long pid) throws Exception {
+        ProcessHandle.of(pid).ifPresent(handle -> {
+            try {
+                handle.onExit().get(5L, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException("等待进程退出失败: " + pid, e);
+            }
+        });
     }
 
-    private static void awaitFileContent(Path file) throws InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (System.nanoTime() < deadline) {
-            try {
-                if (Files.exists(file) && !Files.readString(file).isBlank()) {
+    private static void awaitFileContent(Path file) throws Exception {
+        Path directory = file.toAbsolutePath().getParent();
+        try (WatchService watchService = directory.getFileSystem().newWatchService()) {
+            directory.register(watchService, StandardWatchEventKinds.ENTRY_CREATE,
+                StandardWatchEventKinds.ENTRY_MODIFY);
+            if (hasContent(file)) {
+                return;
+            }
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (System.nanoTime() < deadline) {
+                long remainingMillis = Duration
+                    .ofNanos(Math.max(0L, deadline - System.nanoTime()))
+                    .toMillis();
+                if (remainingMillis <= 0) {
+                    break;
+                }
+                WatchKey key = watchService.poll(remainingMillis, TimeUnit.MILLISECONDS);
+                if (key != null) {
+                    key.pollEvents();
+                    key.reset();
+                }
+                if (hasContent(file)) {
                     return;
                 }
-            } catch (IOException ignored) {
-                // 进程尚未写完 PID 文件时重试
             }
-            Thread.sleep(20L);
         }
-        throw new IllegalStateException("等待进程写入 PID 文件超时: " + file);
+        throw new IllegalStateException("等待进程写入文件超时: " + file);
+    }
+
+    private static boolean hasContent(Path file) {
+        try {
+            return Files.exists(file) && !Files.readString(file).isBlank();
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 }

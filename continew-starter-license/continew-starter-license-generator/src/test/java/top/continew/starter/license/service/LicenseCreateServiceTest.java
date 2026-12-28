@@ -129,7 +129,8 @@ class LicenseCreateServiceTest {
                 "客户名称不能包含路径分隔符或上级目录引用");
         }
         for (String controlName : List.of("acme\nbad", "acme\u0001bad", "acme\u007fbad",
-            "acme\u0085bad", "acme\u2028bad", "acme\u2029bad")) {
+            "acme\u0085bad", "acme\u2028bad", "acme\u2029bad", "acme\u202Abad",
+            "acme\u202Ebad", "acme\u2066bad", "acme\u2069bad")) {
             assertGenerateFails(buildParam(controlName, "pass1234", "pass1234", saveRoot),
                 "客户名称不能包含控制字符");
         }
@@ -171,6 +172,7 @@ class LicenseCreateServiceTest {
         List<Map<String, String>> environments = new ArrayList<>();
         String originalVersion = System.getProperty("java.version");
         System.setProperty("java.version", "1.8.0_999");
+        LicenseCreateService service = LicenseCreateService.getInstance();
         try {
             try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
                 mocked.when(() -> ExecCmdUtil.execCommand(anyList(), anyMap()))
@@ -188,7 +190,7 @@ class LicenseCreateServiceTest {
                         }
                         return "";
                     });
-                assertThatThrownBy(() -> LicenseCreateService.getInstance().generateLicense(param))
+                assertThatThrownBy(() -> service.generateLicense(param))
                     .isInstanceOf(LicenseException.class)
                     .hasMessageContaining("生成证书失败: " + customerName);
             }
@@ -230,10 +232,11 @@ class LicenseCreateServiceTest {
     void shouldCleanupPartialDirectoryWhenKeytoolFails(@TempDir Path tempDir) throws Exception {
         Path saveRoot = tempDir.resolve("licenses");
         LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+        LicenseCreateService service = LicenseCreateService.getInstance();
         try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
             mocked.when(() -> ExecCmdUtil.execCommand(anyList(), anyMap()))
                 .thenThrow(new IOException("模拟 keytool 失败"));
-            assertThatThrownBy(() -> LicenseCreateService.getInstance().generateLicense(param))
+            assertThatThrownBy(() -> service.generateLicense(param))
                 .isInstanceOf(LicenseException.class)
                 .hasMessage("生成证书失败")
                 .hasCauseInstanceOf(IOException.class);
@@ -248,9 +251,10 @@ class LicenseCreateServiceTest {
         Path fakeJavaHome = Files.createDirectory(tempDir.resolve("fake-jdk"));
         LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
         String originalJavaHome = System.getProperty("java.home");
+        LicenseCreateService service = LicenseCreateService.getInstance();
         try {
             System.setProperty("java.home", fakeJavaHome.toString());
-            assertThatThrownBy(() -> LicenseCreateService.getInstance().generateLicense(param))
+            assertThatThrownBy(() -> service.generateLicense(param))
                 .isInstanceOf(LicenseException.class)
                 .hasMessage("生成证书失败")
                 .satisfies(e -> assertThat(e.getCause()).isInstanceOf(IOException.class)
@@ -275,6 +279,10 @@ class LicenseCreateServiceTest {
         assertDirectoryEmpty(realBase);
 
         Files.setPosixFilePermissions(realBase, PosixFilePermissions.fromString("rwxrwxrwx"));
+        assertGenerateFails(buildParam("acme", "pass1234", "pass1234", realBase),
+            "证书保存路径不能为其他用户可写目录");
+
+        Files.setAttribute(realBase, "unix:mode", 01777);
         assertGenerateFails(buildParam("acme", "pass1234", "pass1234", realBase),
             "证书保存路径不能为其他用户可写目录");
     }
@@ -320,6 +328,7 @@ class LicenseCreateServiceTest {
         Path outsideDir = Files.createDirectory(tempDir.resolve("outside"));
         Path sentinel = Files.writeString(outsideDir.resolve("sentinel.txt"), "keep");
         LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+        LicenseCreateService service = LicenseCreateService.getInstance();
         try (MockedStatic<ExecCmdUtil> mocked = mockStatic(ExecCmdUtil.class)) {
             mocked.when(() -> ExecCmdUtil.execCommand(anyList(), anyMap()))
                 .thenAnswer(invocation -> {
@@ -333,11 +342,72 @@ class LicenseCreateServiceTest {
                     }
                     return "";
                 });
-            assertGenerateFails(param, "证书输出目录异常");
+            assertThatThrownBy(() -> service.generateLicense(param))
+                .isInstanceOf(LicenseException.class)
+                .hasMessage("证书输出目录异常");
         }
         assertThat(sentinel).hasContent("keep");
         assertThat(outsideDir.resolve("privateKeys.keystore")).exists();
         assertDirectoryEmpty(saveRoot);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("保存路径目录所有者与当前运行账户不一致或无法取得运行账户时拒绝")
+    void shouldRejectBaseDirectoryOwnedByOtherUser(@TempDir Path tempDir) throws Exception {
+        Path saveRoot = Files.createDirectory(tempDir.resolve("licenses"));
+        String originalUser = System.getProperty("user.name");
+        try {
+            System.setProperty("user.name", "continew-other-owner");
+            assertGenerateFails(buildParam("acme", "pass1234", "pass1234", saveRoot),
+                "证书保存路径必须为当前运行账户所有");
+            System.setProperty("user.name", "");
+            assertGenerateFails(buildParam("acme", "pass1234", "pass1234", saveRoot),
+                "无法校验证书保存路径所有者");
+        } finally {
+            restoreProperty("user.name", originalUser);
+        }
+        assertDirectoryEmpty(saveRoot);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("保存路径上级目录为非粘滞的其他用户可写目录时拒绝")
+    void shouldRejectWritableNonStickyParentDirectory(@TempDir Path tempDir) throws Exception {
+        Path sharedParent = Files.createDirectory(tempDir.resolve("shared"));
+        Files.setPosixFilePermissions(sharedParent, PosixFilePermissions.fromString("rwxrwxrwx"));
+        Path saveRoot = sharedParent.resolve("licenses");
+        assertGenerateFails(buildParam("acme", "pass1234", "pass1234", saveRoot),
+            "证书保存路径上级目录不能为其他用户可写目录");
+        assertThat(saveRoot).doesNotExist();
+
+        Files.createDirectory(saveRoot);
+        assertGenerateFails(buildParam("acme", "pass1234", "pass1234", saveRoot),
+            "证书保存路径上级目录不能为其他用户可写目录");
+        assertDirectoryEmpty(saveRoot);
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("保存路径上级目录为粘滞的可写目录时允许")
+    void shouldAllowStickyWritableParentDirectory(@TempDir Path tempDir) throws Exception {
+        Path stickyParent = Files.createDirectory(tempDir.resolve("sticky"));
+        Files.setPosixFilePermissions(stickyParent, PosixFilePermissions.fromString("rwxrwxrwx"));
+        Files.setAttribute(stickyParent, "unix:mode", 01777);
+        Path saveRoot = Files.createDirectory(stickyParent.resolve("licenses"));
+        LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+
+        LicenseCreateService.getInstance().generateLicense(param);
+
+        try (Stream<Path> dirs = Files.list(saveRoot)) {
+            assertThat(dirs.toList()).hasSize(1);
+        }
     }
 
     @Test
@@ -383,7 +453,8 @@ class LicenseCreateServiceTest {
     }
 
     private static void assertGenerateFails(LicenseCreatorParamVO param, String message) {
-        assertThatThrownBy(() -> LicenseCreateService.getInstance().generateLicense(param))
+        LicenseCreateService service = LicenseCreateService.getInstance();
+        assertThatThrownBy(() -> service.generateLicense(param))
             .isInstanceOf(LicenseException.class)
             .hasMessage(message);
     }
