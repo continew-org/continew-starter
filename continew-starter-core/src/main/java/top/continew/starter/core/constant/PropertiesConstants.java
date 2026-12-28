@@ -196,6 +196,13 @@ public class PropertiesConstants {
         CONTINEW_STARTER + StringConstants.DOT + "data-permission";
 
     /**
+     * MyBatis-Plus 扩展配置
+     *
+     * @since 3.1.0
+     */
+    public static final String MYBATIS_PLUS_EXTENSION = "mybatis-plus.extension";
+
+    /**
      * 租户配置
      */
     public static final String TENANT = CONTINEW_STARTER + StringConstants.DOT + "tenant";

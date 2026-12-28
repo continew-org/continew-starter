@@ -174,10 +174,10 @@ public class DemoServiceImpl extends ServiceImpl<DemoMapper, DemoDO> implements 
 
 ## 插件与扩展能力
 
-- **拦截器自动注入**：Spring 容器中所有 `InnerInterceptor` Bean 会自动注入 `MybatisPlusInterceptor`，再依次追加分页、乐观锁、防全表更新删除插件（见 `MybatisPlusAutoConfiguration.java:79-103`）。
+- **拦截器自动注入**：Spring 容器中所有 `InnerInterceptor` Bean 会按 `@Order` / `Ordered` 顺序先注入 `MybatisPlusInterceptor`，再依次追加分页、乐观锁、防全表更新删除插件；外部已注册同类型（含子类）拦截器时不再重复追加对应内置插件（见 `MybatisPlusAutoConfiguration.java:81-109`）。
 - **`BaseEnum` 枚举支持**：通过 `MybatisPlusPropertiesCustomizer` 将默认枚举 TypeHandler 设置为 `CompositeBaseEnumTypeHandler`，实现 `BaseEnum` 接口的枚举按 `getValue()` 值入库，无需逐个标注（`MybatisPlusAutoConfiguration.java:68-72`）。
 - **P6Spy SQL 分析**：内置 `spy.properties`，默认输出 SQL 到控制台、记录超过 2 秒的慢 SQL（`outagedetectioninterval=2`），并排除 `SELECT 1` 等心跳语句；配合 `log-impl: NoLoggingImpl` 可避免 MyBatis 日志与 P6Spy 重复输出。
-- **ID 生成器**：`type` 为 `COSID` 时需自行引入 `cosid-spring-boot-starter`；为 `CUSTOM` 时必须自行提供 `IdentifierGenerator` Bean，否则启动时报 `NoSuchBeanDefinitionException`（`MyBatisPlusIdGeneratorConfiguration.java:84-109`）。
+- **ID 生成器**：`type` 为 `COSID` 时需自行引入 `cosid-spring-boot-starter`；为 `CUSTOM` 时必须自行提供 `IdentifierGenerator` Bean，否则启动时报 `NoSuchBeanDefinitionException`（`MyBatisPlusIdGeneratorConfiguration.java:91-107`）。
 
 ## 2.13 → 4.0 升级须知
 

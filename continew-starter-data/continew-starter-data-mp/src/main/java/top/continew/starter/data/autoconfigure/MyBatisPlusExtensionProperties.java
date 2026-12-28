@@ -19,6 +19,7 @@ package top.continew.starter.data.autoconfigure;
 import com.baomidou.mybatisplus.annotation.DbType;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
+import top.continew.starter.core.constant.PropertiesConstants;
 import top.continew.starter.data.autoconfigure.idgenerator.MyBatisPlusIdGeneratorProperties;
 
 /**
@@ -27,7 +28,7 @@ import top.continew.starter.data.autoconfigure.idgenerator.MyBatisPlusIdGenerato
  * @author Charles7c
  * @since 1.0.0
  */
-@ConfigurationProperties("mybatis-plus.extension")
+@ConfigurationProperties(PropertiesConstants.MYBATIS_PLUS_EXTENSION)
 public class MyBatisPlusExtensionProperties {
 
     /**
@@ -44,7 +45,7 @@ public class MyBatisPlusExtensionProperties {
     /**
      * 分页插件配置
      */
-    private PaginationProperties pagination;
+    private PaginationProperties pagination = new PaginationProperties();
 
     /**
      * 启用乐观锁插件
