@@ -20,6 +20,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.support.AopUtils;
@@ -211,9 +212,6 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         }
         Method signatureMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
         Class<?> targetClass = AopUtils.getTargetClass(target);
-        if (targetClass == null) {
-            targetClass = target.getClass();
-        }
         Method method = AopUtils.getMostSpecificMethod(signatureMethod, targetClass);
         Cacheable cacheable = resolveCacheable(method, targetClass);
         if (cacheable == null && method != signatureMethod) {
@@ -331,7 +329,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      * @param targetClass 目标类
      * @return @Cacheable 注解，未找到时返回 null
      */
-    private static Cacheable resolveCacheable(Method method, Class<?> targetClass) {
+    private static Cacheable resolveCacheable(Method method, @NonNull Class<?> targetClass) {
         Cacheable cacheable = AnnotatedElementUtils.findMergedAnnotation(method, Cacheable.class);
         if (cacheable != null) {
             return cacheable;
@@ -366,7 +364,7 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
      * @param targetClass 目标类
      * @return @CacheConfig 注解，未找到时返回 null
      */
-    private static CacheConfig resolveCacheConfig(Class<?> targetClass) {
+    private static CacheConfig resolveCacheConfig(@NonNull Class<?> targetClass) {
         for (Class<?> current = targetClass; current != null && current != Object.class; current =
             current.getSuperclass()) {
             CacheConfig cacheConfig = AnnotatedElementUtils.findMergedAnnotation(current,

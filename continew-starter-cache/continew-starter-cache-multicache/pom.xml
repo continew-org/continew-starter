@@ -28,6 +28,12 @@
             <artifactId>caffeine</artifactId>
         </dependency>
 
+        <!-- JSpecify 空安全注解（与 Spring 7 保持一致） -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
         <!-- Spring AOP（@MultiCacheRefresh 切面） -->
         <dependency>
             <groupId>org.springframework</groupId>
