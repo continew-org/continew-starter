@@ -172,9 +172,9 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     @Around("@annotation(multiCacheRefresh)")
     public Object around(ProceedingJoinPoint joinPoint, MultiCacheRefresh multiCacheRefresh)
         throws Throwable {
-        Object[] args = snapshotArgs(joinPoint.getArgs());
+        Object[] args = snapshotArgsSafely(joinPoint);
         Object result = joinPoint.proceed();
-        if (!Boolean.TRUE.equals(REFRESHING.get()) && !destroyed) {
+        if (args != null && !Boolean.TRUE.equals(REFRESHING.get()) && !destroyed) {
             try {
                 registerRefreshTask(joinPoint, multiCacheRefresh, args);
             } catch (RuntimeException e) {
@@ -183,6 +183,23 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             }
         }
         return result;
+    }
+
+    /**
+     * 调用前拷贝实参快照，拷贝失败时跳过任务注册以免中断业务调用
+     *
+     * @param joinPoint 连接点
+     * @return 实参快照，拷贝失败时返回 null
+     */
+    private static Object[] snapshotArgsSafely(ProceedingJoinPoint joinPoint) {
+        try {
+            return snapshotArgs(joinPoint.getArgs());
+        } catch (RuntimeException e) {
+            LOGGER.warn("[ContiNew Starter] - Failed to snapshot cache refresh arguments, "
+                + "refresh task is not registered: {}, cause: {}",
+                joinPoint.getSignature().toShortString(), e.getMessage());
+            return null;
+        }
     }
 
     private void registerRefreshTask(ProceedingJoinPoint joinPoint, MultiCacheRefresh annotation,
@@ -428,9 +445,10 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
             int length = Array.getLength(value);
             Object copy = Array.newInstance(value.getClass().getComponentType(), length);
             if (value instanceof Object[]) {
+                Class<?> componentType = copy.getClass().getComponentType();
                 for (int i = 0; i < length; i++) {
-                    Array.set(copy, i,
-                        snapshotValue(Array.get(value, i), visiting, depth + 1));
+                    Object element = snapshotValue(Array.get(value, i), visiting, depth + 1);
+                    Array.set(copy, i, toComponentValue(element, componentType));
                 }
             } else {
                 System.arraycopy(value, 0, copy, 0, length);
@@ -439,6 +457,44 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         } finally {
             visiting.remove(value);
         }
+    }
+
+    /**
+     * 将数组元素快照转换为元素类型可容纳的值，避免向类型化数组写入占位标记时类型不匹配
+     *
+     * @param element       元素快照
+     * @param componentType 数组元素类型
+     * @return 可写入该元素类型的值
+     */
+    private static Object toComponentValue(Object element, Class<?> componentType) {
+        if (!(element instanceof SnapshotMarker marker) || componentType.isInstance(marker)) {
+            return element;
+        }
+        return markerPlaceholder(marker, componentType);
+    }
+
+    /**
+     * 构造与元素类型兼容且携带占位标记的嵌套占位数组；元素类型无法承载标记时返回 null
+     *
+     * @param marker        占位标记
+     * @param componentType 目标元素类型
+     * @return 类型兼容的占位值，无法承载标记时返回 null
+     */
+    private static Object markerPlaceholder(SnapshotMarker marker, Class<?> componentType) {
+        if (componentType.isInstance(marker)) {
+            return marker;
+        }
+        Class<?> nestedComponent = componentType.getComponentType();
+        if (nestedComponent == null || nestedComponent.isPrimitive()) {
+            return null;
+        }
+        Object nested = markerPlaceholder(marker, nestedComponent);
+        if (nested == null) {
+            return null;
+        }
+        Object placeholder = Array.newInstance(nestedComponent, 1);
+        Array.set(placeholder, 0, nested);
+        return placeholder;
     }
 
     /**

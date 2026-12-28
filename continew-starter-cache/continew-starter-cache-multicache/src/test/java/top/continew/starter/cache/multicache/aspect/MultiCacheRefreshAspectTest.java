@@ -71,6 +71,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 class MultiCacheRefreshAspectTest {
 
     private static final String CACHE_NAME = "REFRESH:";
+    private static final String SELF_CACHE_KEY = "self";
+    private static final String MATRIX_CACHE_KEY = "matrix";
 
     @Test
     @DisplayName("缓存命中期间后台刷新真实回源并更新缓存")
@@ -483,11 +485,92 @@ class MultiCacheRefreshAspectTest {
             Cache cache = cacheManager.getCache(CACHE_NAME);
             assertNotNull(cache);
             scheduled.get(0).run();
-            assertEquals("self-v2", cache.get("self").get(), "自引用数组参数任务应可正常刷新");
+            assertEquals("self-v2", cache.get(SELF_CACHE_KEY).get(), "自引用数组参数任务应可正常刷新");
             assertEquals(1, aspect.getRefreshTaskCount());
-            cache.evict("self");
+            cache.evict(SELF_CACHE_KEY);
             assertEquals("self-v3", service.load(cyclic));
             assertEquals(1, aspect.getRefreshTaskCount(), "同一自引用数组参数不应重复注册任务");
+        }
+    }
+
+    @Test
+    @DisplayName("自引用 Object[][] 实参快照不抛异常，任务可注册并连续刷新且重放隔离")
+    void testSelfReferencingTypedArraySnapshotDoesNotFail() {
+        ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        List<Runnable> scheduled = new ArrayList<>();
+        Mockito.when(scheduler.schedule(Mockito.any(Runnable.class), Mockito.anyLong(),
+            Mockito.any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return new RecordingFuture();
+            });
+        try (
+            AnnotationConfigApplicationContext context = newContext(SelfReferencingArgsConfig.class,
+                scheduler)) {
+            MatrixArgsService service = context.getBean(MatrixArgsService.class);
+            MultiCacheRefreshAspect aspect = context.getBean(MultiCacheRefreshAspect.class);
+            MultiLevelCacheManager cacheManager = context.getBean(MultiLevelCacheManager.class);
+            Object[][] cyclic = new Object[1][];
+            cyclic[0] = cyclic;
+            assertEquals("matrix-1-v1", service.loadMatrix(cyclic));
+            assertEquals(1, aspect.getRefreshTaskCount(), "自引用 Object[][] 参数应能注册刷新任务");
+            Cache cache = cacheManager.getCache(CACHE_NAME);
+            assertNotNull(cache);
+            assertEquals(1, scheduled.size());
+
+            scheduled.get(0).run();
+            assertEquals("matrix-1-v2", cache.get(MATRIX_CACHE_KEY).get(),
+                "第一次刷新应按注册快照重放并写回");
+            assertEquals(1, aspect.getRefreshTaskCount());
+            assertEquals(2, scheduled.size());
+
+            scheduled.get(1).run();
+            assertEquals("matrix-1-v3", cache.get(MATRIX_CACHE_KEY).get(),
+                "连续刷新应使用独立快照副本并可重复回源");
+            assertEquals(1, aspect.getRefreshTaskCount());
+            assertEquals(3, scheduled.size());
+            assertEquals(3, service.received().size(), "初始调用加两次刷新共执行三次");
+            assertTrue(service.receivedDistinctInstances(), "每次重放应收到独立参数快照副本");
+            assertNotNull(service.received().get(1)[0], "循环元素应降级为携带标记的兼容占位数组");
+
+            cache.evict(MATRIX_CACHE_KEY);
+            assertEquals("matrix-1-v4", service.loadMatrix(cyclic));
+            assertEquals(1, aspect.getRefreshTaskCount(),
+                "同一自引用 Object[][] 参数不应重复注册任务");
+            assertEquals(3, scheduled.size(), "已有任务不应重复调度");
+        }
+    }
+
+    @Test
+    @DisplayName("超深嵌套多维数组实参快照降级后任务可注册并刷新")
+    void testDeepNestedTypedArraySnapshotDegrades() {
+        ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        List<Runnable> scheduled = new ArrayList<>();
+        Mockito.when(scheduler.schedule(Mockito.any(Runnable.class), Mockito.anyLong(),
+            Mockito.any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return new RecordingFuture();
+            });
+        try (
+            AnnotationConfigApplicationContext context = newContext(SelfReferencingArgsConfig.class,
+                scheduler)) {
+            MatrixArgsService service = context.getBean(MatrixArgsService.class);
+            MultiCacheRefreshAspect aspect = context.getBean(MultiCacheRefreshAspect.class);
+            MultiLevelCacheManager cacheManager = context.getBean(MultiLevelCacheManager.class);
+            Object[][] deep = new Object[1][];
+            Object[][] current = deep;
+            for (int i = 0; i < 40; i++) {
+                Object[][] child = new Object[1][];
+                current[0] = child;
+                current = child;
+            }
+            assertEquals("matrix-1-v1", service.loadMatrix(deep));
+            assertEquals(1, aspect.getRefreshTaskCount(), "超深 Object[][] 参数应能注册刷新任务");
+            Cache cache = cacheManager.getCache(CACHE_NAME);
+            assertNotNull(cache);
+            scheduled.get(0).run();
+            assertEquals("matrix-1-v2", cache.get(MATRIX_CACHE_KEY).get(),
+                "超深多维数组参数任务应可正常刷新");
+            assertEquals(1, aspect.getRefreshTaskCount());
         }
     }
 
@@ -512,6 +595,28 @@ class MultiCacheRefreshAspectTest {
             assertEquals("outer-v2", outer.load());
             assertEquals("after-v2", inner.loadInner("after"));
             assertEquals(2, aspect.getRefreshTaskCount(), "刷新结束应恢复线程状态");
+        }
+    }
+
+    @Test
+    @DisplayName("实参快照异常时不影响业务方法执行且不注册刷新任务")
+    void testSnapshotFailureDoesNotBlockInvocation() throws Throwable {
+        CacheManager cacheManager = Mockito.mock(CacheManager.class);
+        MultiCacheRefreshAspect aspect = new MultiCacheRefreshAspect(cacheManager);
+        ProceedingJoinPoint joinPoint = Mockito.mock(ProceedingJoinPoint.class);
+        MethodSignature signature = Mockito.mock(MethodSignature.class);
+        MultiCacheRefresh refresh = RefreshService.class.getMethod("load")
+            .getAnnotation(MultiCacheRefresh.class);
+        assertNotNull(refresh);
+        Mockito.when(joinPoint.getArgs()).thenThrow(new IllegalStateException("snapshot failure"));
+        Mockito.when(joinPoint.proceed()).thenReturn("ok");
+        Mockito.when(joinPoint.getSignature()).thenReturn(signature);
+        Mockito.when(signature.toShortString()).thenReturn("refresh#load");
+        try {
+            assertEquals("ok", aspect.around(joinPoint, refresh));
+            assertEquals(0, aspect.getRefreshTaskCount());
+        } finally {
+            aspect.destroy();
         }
     }
 
@@ -742,12 +847,22 @@ class MultiCacheRefreshAspectTest {
 
         @Bean
         KeyGenerator selfReferencingKeyGenerator() {
-            return (target, method, params) -> "self";
+            return (target, method, params) -> SELF_CACHE_KEY;
+        }
+
+        @Bean
+        KeyGenerator matrixKeyGenerator() {
+            return (target, method, params) -> MATRIX_CACHE_KEY;
         }
 
         @Bean
         SelfReferencingArgsService selfReferencingArgsService() {
             return new SelfReferencingArgsService();
+        }
+
+        @Bean
+        MatrixArgsService matrixArgsService() {
+            return new MatrixArgsService();
         }
 
         @Bean
@@ -1071,6 +1186,33 @@ class MultiCacheRefreshAspectTest {
         @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
         public String load(Object[] values) {
             return "self-v" + counter.incrementAndGet();
+        }
+    }
+
+    static class MatrixArgsService {
+
+        private final AtomicInteger counter = new AtomicInteger();
+        private final List<Object[][]> received = new ArrayList<>();
+
+        @Cacheable(cacheNames = CACHE_NAME, keyGenerator = "matrixKeyGenerator")
+        @MultiCacheRefresh(refresh = 1, timeUnit = TimeUnit.HOURS)
+        public String loadMatrix(Object[][] values) {
+            received.add(values);
+            return "matrix-" + values.length + "-v" + counter.incrementAndGet();
+        }
+
+        List<Object[][]> received() {
+            return new ArrayList<>(received);
+        }
+
+        boolean receivedDistinctInstances() {
+            IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
+            for (Object[][] values : received) {
+                if (seen.put(values, Boolean.TRUE) != null) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 

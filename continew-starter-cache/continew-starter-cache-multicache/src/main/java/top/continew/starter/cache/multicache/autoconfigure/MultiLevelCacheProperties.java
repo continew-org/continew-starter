@@ -224,6 +224,12 @@ public class MultiLevelCacheProperties {
             this.expireAfterWriteConfigured = true;
         }
 
+        /**
+         * 配置字段的空值缓存开关（实际生效策略需结合显式配置标记解析，见
+         * {@link #resolveCacheNullValues()}）
+         *
+         * @return 配置字段值
+         */
         public boolean isCacheNullValues() {
             return cacheNullValues;
         }
