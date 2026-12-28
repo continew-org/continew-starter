@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Locale;
+
 /**
  * SQL 注入检测工具测试
  *
@@ -105,5 +107,55 @@ class SqlInjectionUtilsTest {
         assertTrue(SqlInjectionUtils.check("chr(65)"));
         assertTrue(SqlInjectionUtils.check("user()"));
         assertTrue(SqlInjectionUtils.check("show tables"));
+    }
+
+    /**
+     * 修正拼写后的 performance_schema 与跨行注入形态均应检出。
+     */
+    @Test
+    void shouldDetectPerformanceSchemaAndNewlineBypass() {
+        assertTrue(SqlInjectionUtils.check("PERFORMANCE_SCHEMA.threads"));
+        assertTrue(SqlInjectionUtils.check("abc\nsleep(5)"));
+        assertTrue(SqlInjectionUtils.check("sleep(5)\nabc"));
+        assertTrue(SqlInjectionUtils.check("abc' \n# comment"));
+    }
+
+    /**
+     * char 函数匹配以单词边界约束，不误伤 varchar、character 等更长标识符。
+     */
+    @Test
+    void shouldDetectCharFunctionWithoutFalsePositiveOnLongerIdentifiers() {
+        assertTrue(SqlInjectionUtils.check("char(65)"));
+        assertTrue(SqlInjectionUtils.check("CHAR (65)"));
+        assertFalse(SqlInjectionUtils.check("varchar(255)"));
+        assertFalse(SqlInjectionUtils.check("character(65)"));
+        assertFalse(SqlInjectionUtils.check("unicode(65)"));
+    }
+
+    /**
+     * 自定义关键字忽略大小写，跳过空段，避免空白关键字命中任意值。
+     */
+    @Test
+    void shouldMatchCustomKeywordIgnoreCaseAndSkipEmptySegments() {
+        assertTrue(SqlInjectionUtils.check("hello SECRET world", "secret"));
+        assertTrue(SqlInjectionUtils.check("hello secret world", "SECRET|other"));
+        assertTrue(SqlInjectionUtils.check("hello secret world", "||secret|"));
+        assertFalse(SqlInjectionUtils.check("normal_value", "secret||other|"));
+        assertFalse(SqlInjectionUtils.check("normal_value", "|"));
+    }
+
+    /**
+     * 大小写归一与自定义关键字匹配不依赖默认 Locale（避免土耳其语 I 转换漏检）。
+     */
+    @Test
+    void shouldMatchKeywordsIndependentOfDefaultLocale() {
+        Locale defaultLocale = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertTrue(SqlInjectionUtils.check("abc INSERT x"));
+            assertTrue(SqlInjectionUtils.check("hello ADMIN world", "admin"));
+        } finally {
+            Locale.setDefault(defaultLocale);
+        }
     }
 }
