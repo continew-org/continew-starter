@@ -26,11 +26,7 @@ import top.continew.starter.core.util.CollUtils;
 import top.continew.starter.license.exception.LicenseException;
 import top.continew.starter.license.model.LicenseExtraModel;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
@@ -42,7 +38,10 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 服务器信息工具类
@@ -54,18 +53,55 @@ public class ServerInfoUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ServerInfoUtils.class);
 
+    private static final String CPU_SERIAL_VBS = """
+        Set objWMIService = GetObject("winmgmts:\\\\.\\root\\cimv2")
+        Set colItems = objWMIService.ExecQuery("Select * from Win32_Processor")
+
+        For Each objItem In colItems
+            WScript.Echo objItem.ProcessorId
+            Exit For ' do the first cpu only!
+        Next
+        """;
+
+    private static final String MAIN_BOARD_SERIAL_VBS = """
+        Set objWMIService = GetObject("winmgmts:\\\\.\\root\\cimv2")
+        Set colItems = objWMIService.ExecQuery _
+           ("Select * from Win32_BaseBoard")
+        For Each objItem in colItems
+            Wscript.Echo objItem.SerialNumber
+            exit for  ' do the first cpu only!
+        Next
+        """;
+
+    /**
+     * 服务器硬件信息不可变快照
+     *
+     * @param ipAddress       IP 地址集合
+     * @param macAddress      MAC 地址集合
+     * @param cpuSerial       CPU 序列号
+     * @param mainBoardSerial 主板序列号
+     */
+    private record ServerInfoSnapshot(Set<String> ipAddress, Set<String> macAddress,
+        String cpuSerial,
+        String mainBoardSerial) {
+    }
+
     /**
      * 服务器信息容器
      */
     private static class ServerInfosContainer {
 
-        private static Set<String> ipAddress = null;
-        private static Set<String> macAddress = null;
-        private static String cpuSerial = null;
-        private static String mainBoardSerial = null;
+        private static final AtomicReference<ServerInfoSnapshot> SNAPSHOT = new AtomicReference<>();
     }
 
     private ServerInfoUtils() {
+    }
+
+    /**
+     * 清空服务器硬件信息缓存
+     */
+    static void clearCache() {
+        ServerInfosContainer.SNAPSHOT.set(null);
     }
 
     /**
@@ -76,35 +112,39 @@ public class ServerInfoUtils {
     public static LicenseExtraModel getServerInfos() {
         LicenseExtraModel result = new LicenseExtraModel();
         try {
-            initServerInfos();
-            result.setIpAddress(ServerInfosContainer.ipAddress);
-            result.setMacAddress(ServerInfosContainer.macAddress);
-            result.setCpuSerial(ServerInfosContainer.cpuSerial);
-            result.setMainBoardSerial(ServerInfosContainer.mainBoardSerial);
+            ServerInfoSnapshot snapshot = getOrInitSnapshot();
+            result.setIpAddress(snapshot.ipAddress());
+            result.setMacAddress(snapshot.macAddress());
+            result.setCpuSerial(snapshot.cpuSerial());
+            result.setMainBoardSerial(snapshot.mainBoardSerial());
         } catch (Exception e) {
             LOGGER.error("获取服务器硬件信息异常", e);
-            throw new LicenseException(String.format("获取服务器硬件信息异常, %s", e.getMessage()));
+            throw new LicenseException("获取服务器硬件信息异常", e);
         }
         return result;
     }
 
     /**
-     * 初始化服务器硬件信息，并将信息缓存到内存
+     * 线程安全初始化并缓存服务器硬件信息快照
      *
+     * @return 服务器硬件信息不可变快照
      * @throws SocketException 获取网络接口信息失败
      */
-    private static void initServerInfos() throws SocketException {
-        if (ServerInfosContainer.ipAddress == null) {
-            ServerInfosContainer.ipAddress = getIpAddress();
+    private static ServerInfoSnapshot getOrInitSnapshot() throws SocketException {
+        ServerInfoSnapshot current = ServerInfosContainer.SNAPSHOT.get();
+        if (current != null) {
+            return current;
         }
-        if (ServerInfosContainer.macAddress == null) {
-            ServerInfosContainer.macAddress = getMacAddress();
-        }
-        if (ServerInfosContainer.cpuSerial == null) {
-            ServerInfosContainer.cpuSerial = getCpuSerial();
-        }
-        if (ServerInfosContainer.mainBoardSerial == null) {
-            ServerInfosContainer.mainBoardSerial = getMainBoardSerial();
+        synchronized (ServerInfosContainer.class) {
+            current = ServerInfosContainer.SNAPSHOT.get();
+            if (current == null) {
+                Set<String> ipAddress = Collections.unmodifiableSet(getIpAddress());
+                Set<String> macAddress = Collections.unmodifiableSet(getMacAddress());
+                current = new ServerInfoSnapshot(ipAddress, macAddress, getCpuSerial(),
+                    getMainBoardSerial());
+                ServerInfosContainer.SNAPSHOT.set(current);
+            }
+            return current;
         }
     }
 
@@ -122,18 +162,34 @@ public class ServerInfoUtils {
      *
      * @param suffix  脚本文件后缀
      * @param content 脚本内容
-     * @return 脚本文件
+     * @return 脚本文件路径（调用方须在 finally 中连同其父目录一并删除）
      * @throws IOException 创建或写入文件失败
      */
-    private static File createPrivateTempScript(String suffix, String content) throws IOException {
+    private static Path createPrivateTempScript(String suffix, String content) throws IOException {
         Path tempDir = createPrivateTempDirectory();
-        tempDir.toFile().deleteOnExit();
-        File script = createPrivateTempFile(tempDir, suffix).toFile();
-        script.deleteOnExit();
-        try (FileWriter fw = new FileWriter(script, StandardCharsets.UTF_8)) {
-            fw.write(content);
+        try {
+            Path script = createPrivateTempFile(tempDir, suffix);
+            Files.writeString(script, content, StandardCharsets.UTF_8);
+            return script;
+        } catch (IOException | RuntimeException e) {
+            deleteQuietly(tempDir, e);
+            throw e;
         }
-        return script;
+    }
+
+    private static void deleteQuietly(Path path, Throwable primary) {
+        if (path == null) {
+            return;
+        }
+        try {
+            FileUtil.del(path);
+        } catch (RuntimeException ex) {
+            if (primary != null) {
+                primary.addSuppressed(ex);
+            } else {
+                LOGGER.warn("清理临时目录失败: {}", path, ex);
+            }
+        }
     }
 
     /**
@@ -163,7 +219,7 @@ public class ServerInfoUtils {
      * @throws IOException 创建失败时抛出
      */
     // S5443 针对 POSIX 世界可写临时目录：POSIX 分支已显式限定 rwx------；
-    // Windows 回退分支使用 %USERPROFILE%\AppData\Local\Temp，按用户 ACL 隔离、不存在世界可写问题
+    // 非 POSIX 分支使用系统临时目录按用户 ACL 隔离，不存在世界可写问题
     @SuppressWarnings("java:S5443")
     private static Path createPrivateTempDirectory() throws IOException {
         try {
@@ -183,10 +239,51 @@ public class ServerInfoUtils {
      */
     private static String getWindowsCscriptPath() {
         String systemRoot = System.getenv("SystemRoot");
-        if (systemRoot == null || systemRoot.isBlank()) {
+        if (!isSafeWindowsRoot(systemRoot)) {
             systemRoot = "C:\\Windows";
         }
         return systemRoot + "\\System32\\cscript.exe";
+    }
+
+    /**
+     * 校验 Windows 系统根目录格式：仅接受盘符根路径，拒绝控制字符、路径分隔符与上级目录引用
+     *
+     * @param systemRoot 环境变量 SystemRoot 取值
+     * @return 格式合法时返回 true
+     */
+    private static boolean isSafeWindowsRoot(String systemRoot) {
+        if (systemRoot == null || systemRoot.length() < 3 || !Character
+            .isLetter(systemRoot.charAt(0)) || systemRoot.charAt(1) != ':' || systemRoot
+                .charAt(2) != '\\') {
+            return false;
+        }
+        if (systemRoot.contains("..")) {
+            return false;
+        }
+        for (int i = 0; i < systemRoot.length(); i++) {
+            char ch = systemRoot.charAt(i);
+            if (ch < 0x20 || ch == 0x7F || "\"<>|?*".indexOf(ch) >= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 通过私有临时脚本执行 Windows WMI 查询，并确保脚本及其父目录在成功或失败后均被清理
+     *
+     * @param scriptContent VBS 脚本内容
+     * @return 命令输出（去除首尾空白）
+     * @throws IOException 脚本创建或命令执行失败时抛出
+     */
+    static String queryWindowsScript(String scriptContent) throws IOException {
+        Path script = createPrivateTempScript(".vbs", scriptContent);
+        try {
+            List<String> command = List.of(getWindowsCscriptPath(), "//NoLogo", script.toString());
+            return ExecCmdUtil.execCommand(command).trim();
+        } finally {
+            deleteQuietly(script.getParent(), null);
+        }
     }
 
     /**
@@ -213,29 +310,39 @@ public class ServerInfoUtils {
      * @return {@link String}
      */
     private static String getLinuxCpuSerial() {
-        String result = StringConstants.EMPTY;
-        String cpuIdCmd = "dmidecode";
-        // 使用绝对路径调用 shell，避免依赖可被篡改的 PATH 环境变量
         try {
-            Process p = Runtime.getRuntime().exec(new String[] {"/bin/sh", "-c", cpuIdCmd});
-            try (BufferedReader bufferedReader = new BufferedReader(
-                new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                int index;
-                while ((line = bufferedReader.readLine()) != null) {
-                    // 寻找标示字符串[uuid]
-                    index = line.toLowerCase().indexOf("uuid");
-                    if (index >= 0) {
-                        // 取出序列号并去除两边空格
-                        result = line.substring(index + "uuid".length() + 1).trim();
-                        break;
-                    }
+            return parseCpuSerial(ExecCmdUtil.execCommand("dmidecode"));
+        } catch (IOException e) {
+            LOGGER.error("获取 Linux CPU 序列号失败: {}", e.getMessage());
+            return StringConstants.EMPTY;
+        }
+    }
+
+    /**
+     * 从 dmidecode 输出中解析 CPU UUID 序列号
+     *
+     * @param dmidecodeOutput dmidecode 标准输出
+     * @return CPU 序列号，未匹配时返回空字符串
+     */
+    static String parseCpuSerial(String dmidecodeOutput) {
+        if (dmidecodeOutput == null || dmidecodeOutput.isEmpty()) {
+            return StringConstants.EMPTY;
+        }
+        for (String line : dmidecodeOutput.split("\\R")) {
+            int index = line.toLowerCase(Locale.ROOT).indexOf("uuid");
+            if (index >= 0) {
+                String value = line.substring(index + "uuid".length());
+                int colonIndex = value.indexOf(':');
+                if (colonIndex >= 0) {
+                    value = value.substring(colonIndex + 1);
+                }
+                value = value.trim();
+                if (!value.isEmpty()) {
+                    return value;
                 }
             }
-        } catch (IOException e) {
-            LOGGER.error("获取Linux cpu信息错误 {}", e.getMessage());
         }
-        return result.trim();
+        return StringConstants.EMPTY;
     }
 
     /**
@@ -244,33 +351,12 @@ public class ServerInfoUtils {
      * @return {@link String}
      */
     private static String getWindowCpuSerial() {
-        StringBuilder result = new StringBuilder(StringConstants.EMPTY);
-        String vbs = """
-            Set objWMIService = GetObject("winmgmts:\\\\.\\root\\cimv2")
-            Set colItems = objWMIService.ExecQuery("Select * from Win32_Processor")
-
-            For Each objItem In colItems
-                WScript.Echo objItem.ProcessorId
-                Exit For ' do the first cpu only!
-            Next
-            """;
         try {
-            File file = createPrivateTempScript(".vbs", vbs);
-            Process p = new ProcessBuilder(getWindowsCscriptPath(), "//NoLogo", file.getPath())
-                .start();
-            try (BufferedReader input = new BufferedReader(
-                new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = input.readLine()) != null) {
-                    result.append(line);
-                }
-            } finally {
-                FileUtil.del(file);
-            }
+            return queryWindowsScript(CPU_SERIAL_VBS).trim();
         } catch (Exception e) {
-            LOGGER.error("获取window cpu信息错误, {}", e.getMessage());
+            LOGGER.error("获取 window CPU 序列号失败, {}", e.getMessage());
+            return StringConstants.EMPTY;
         }
-        return result.toString().trim();
     }
 
     /**
@@ -279,19 +365,32 @@ public class ServerInfoUtils {
      * @return {@link String}
      */
     private static String getLinuxMainBoardSerial() {
-        String command = "dmidecode | grep 'Serial Number' | awk '{print $3}' | tail -1";
         try {
-            // 使用绝对路径调用 shell，避免依赖可被篡改的 PATH 环境变量
-            Process process = new ProcessBuilder("/bin/sh", "-c", command).start();
-            try (BufferedReader reader =
-                new BufferedReader(
-                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                return reader.lines().findFirst().orElse(StringConstants.EMPTY);
-            }
+            return parseMainBoardSerial(ExecCmdUtil.execCommand("dmidecode"));
         } catch (IOException e) {
             LOGGER.error("获取 Linux 主板序列号失败: {}", e.getMessage());
             return StringConstants.EMPTY;
         }
+    }
+
+    /**
+     * 从 dmidecode 输出中解析主板序列号（取最后一条 Serial Number 行的第三列）
+     *
+     * @param dmidecodeOutput dmidecode 标准输出
+     * @return 主板序列号，未匹配时返回空字符串
+     */
+    static String parseMainBoardSerial(String dmidecodeOutput) {
+        if (dmidecodeOutput == null || dmidecodeOutput.isEmpty()) {
+            return StringConstants.EMPTY;
+        }
+        String result = StringConstants.EMPTY;
+        for (String line : dmidecodeOutput.split("\\R")) {
+            if (line.contains("Serial Number")) {
+                String[] fields = line.trim().split("\\s+");
+                result = fields.length >= 3 ? fields[2] : StringConstants.EMPTY;
+            }
+        }
+        return result;
     }
 
     /**
@@ -300,33 +399,12 @@ public class ServerInfoUtils {
      * @return {@link String}
      */
     private static String getWindowMainBoardSerial() {
-        StringBuilder result = new StringBuilder(StringConstants.EMPTY);
-        String vbs = """
-            Set objWMIService = GetObject("winmgmts:\\\\.\\root\\cimv2")
-            Set colItems = objWMIService.ExecQuery _
-               ("Select * from Win32_BaseBoard")
-            For Each objItem in colItems
-                Wscript.Echo objItem.SerialNumber
-                exit for  ' do the first cpu only!
-            Next
-            """;
         try {
-            File file = createPrivateTempScript(".vbs", vbs);
-            Process p = new ProcessBuilder(getWindowsCscriptPath(), "//NoLogo", file.getPath())
-                .start();
-            try (BufferedReader input = new BufferedReader(
-                new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = input.readLine()) != null) {
-                    result.append(line);
-                }
-            } finally {
-                FileUtil.del(file);
-            }
+            return queryWindowsScript(MAIN_BOARD_SERIAL_VBS).trim();
         } catch (Exception e) {
-            LOGGER.error("获取Window主板信息错误 {}", e.getMessage());
+            LOGGER.error("获取 Window 主板序列号失败, {}", e.getMessage());
+            return StringConstants.EMPTY;
         }
-        return result.toString().trim();
     }
 
     /**
@@ -408,15 +486,14 @@ public class ServerInfoUtils {
     private static Set<InetAddress> getLocalAllInetAddress() throws SocketException {
         Set<InetAddress> result = CollUtil.newHashSet();
         // 遍历所有的网络接口
-        for (Enumeration<NetworkInterface> networkInterfaces =
-            NetworkInterface.getNetworkInterfaces(); networkInterfaces.hasMoreElements();) {
+        for (Enumeration<NetworkInterface> networkInterfaces = NetworkInterface
+            .getNetworkInterfaces(); networkInterfaces.hasMoreElements();) {
             NetworkInterface ni = networkInterfaces.nextElement();
             // 在所有的接口下再遍历IP
             for (Enumeration<InetAddress> addresses = ni.getInetAddresses(); addresses
                 .hasMoreElements();) {
                 InetAddress address = addresses.nextElement();
-                //排除LoopbackAddress、SiteLocalAddress、LinkLocalAddress、MulticastAddress类型的IP地址
-                /*&& !inetAddr.isSiteLocalAddress()*/
+                // 排除LoopbackAddress、SiteLocalAddress、LinkLocalAddress、MulticastAddress类型的IP地址
                 if (!address.isLoopbackAddress() && !address.isLinkLocalAddress()
                     && !address.isMulticastAddress()) {
                     result.add(address);

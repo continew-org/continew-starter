@@ -79,4 +79,6 @@ public class LicenseController {
 - 生成路径：未设置 `licenseSavePath` 时，Windows 下默认输出到 `C:/license/`，Linux/macOS 下默认输出到 `/data/license/`（见 `LicenseCreateService.relativePath`）。
 - 生成器会在运行环境调用 `keytool` 命令，请确保运行环境中 JDK 的 `keytool` 可执行（JDK 17 及以上会自动追加 `-keyalg DSA` 参数）。
 - 硬件信息采集建议在**目标部署服务器**上执行 `getServerInfo()`（或由客户提供其服务器信息），否则校验端会因硬件不匹配而验证失败。
+- `customerName` 会作为输出目录名与 keytool 别名前缀，不能为 `.`/`..`、包含 `..`、以 `-` 开头或以 `.` 结尾，且不允许路径分隔符、控制字符及 `< > : " | ? *` 等非法路径字符；`licenseSavePath` 不允许包含控制字符。
+- keytool 以参数数组直连执行，不经过 shell 解释；`storePass` 与 `keyPass` 通过环境变量传递（`-storepass:env` / `-keypass:env`），不会出现在进程命令行或异常信息中。生成失败时会清理本次创建的半成品目录。
 </Callout>

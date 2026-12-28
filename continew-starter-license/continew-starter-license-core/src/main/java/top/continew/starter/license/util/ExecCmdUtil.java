@@ -16,14 +16,36 @@
 
 package top.continew.starter.license.util;
 
-import cn.hutool.core.util.ArrayUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.LineNumberReader;
+import java.io.OutputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
+import java.nio.charset.UnsupportedCharsetException;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.StringTokenizer;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 
 /**
  * 运行命令行工具类
@@ -35,64 +57,496 @@ public class ExecCmdUtil {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExecCmdUtil.class);
 
-    private static final String CREATE_3RDSESSION_SHELL_SCRIPT =
-        "head -n 80 /dev/urandom | tr -dc A-Za-z0-9 | head -c 168";
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30L);
+
+    private static final Duration STREAM_DRAIN_TIMEOUT = Duration.ofSeconds(5L);
+
+    private static final Executor VIRTUAL_EXECUTOR = task -> Thread.ofVirtual().start(task);
+
+    private static final int MAX_ARGUMENT_LENGTH = 120;
+
+    private static final int TOKEN_LENGTH = 168;
+
+    private static final char[] TOKEN_ALPHABET =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+            .toCharArray();
+
+    private static final Set<String> SENSITIVE_OPTIONS =
+        Set.of("-storepass", "-keypass", "-password",
+            "--password");
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private ExecCmdUtil() {
     }
 
     /**
-     * 执行cmd命令(shell脚本)
+     * 直接执行命令参数数组，不经过系统 shell 解释器
      *
-     * @param cmd linux sh/windows bat命令
-     * @return String 返回打印信息
+     * @param command 命令及参数数组
+     * @return 合并后的标准输出与标准错误内容
+     * @throws IOException              命令启动失败、超时、被中断、读取输出失败或返回非 0 退出码时抛出
+     * @throws IllegalArgumentException 命令参数为空、命令为空白或包含 null 参数时抛出
+     * @since 3.1.0
      */
-    public static String exec(String... cmd) throws IOException {
-        Process process;
-        if (System.getProperty("os.name").contains("Windows")) {
-            if (cmd != null && cmd.length == 1) {
-                process = Runtime.getRuntime().exec(cmd[0]);
-            } else {
-                process = Runtime.getRuntime().exec(cmd);
-            }
-        } else {
-            cmd = ArrayUtil.addAll(new String[] {"/bin/sh", "-c"}, cmd);
-            process = Runtime.getRuntime().exec(cmd);
+    public static String execCommand(String... command) throws IOException {
+        if (command == null || command.length == 0) {
+            throw new IllegalArgumentException("命令参数不能为空");
         }
-
-        String print = readProcess(process.getInputStream());
-        String err = readProcess(process.getErrorStream());
-        return print + " " + err;
+        return execCommand(Arrays.asList(command), Collections.emptyMap());
     }
 
     /**
-     * 读取 InputStream 内容为字符串（使用 GBK 编码）。
+     * 直接执行命令参数列表，不经过系统 shell 解释器
+     *
+     * @param command 命令及参数列表
+     * @return 合并后的标准输出与标准错误内容
+     * @throws IOException              命令启动失败、超时、被中断、读取输出失败或返回非 0 退出码时抛出
+     * @throws IllegalArgumentException 命令参数为空、命令为空白或包含 null 参数时抛出
+     * @since 3.1.0
+     */
+    public static String execCommand(List<String> command) throws IOException {
+        return execCommand(command, Collections.emptyMap());
+    }
+
+    /**
+     * 直接执行命令参数列表并附加环境变量，不经过系统 shell 解释器
+     *
+     * <p>敏感参数（如密码）应通过环境变量传递，避免出现在进程命令行中；环境变量值不会写入异常信息或日志。</p>
+     *
+     * @param command     命令及参数列表
+     * @param environment 附加环境变量，可为 {@code null} 或空
+     * @return 合并后的标准输出与标准错误内容
+     * @throws IOException              命令启动失败、超时、被中断、读取输出失败或返回非 0 退出码时抛出
+     * @throws IllegalArgumentException 命令参数为空、命令为空白、包含 null 参数或环境变量名非法时抛出
+     * @since 3.1.0
+     */
+    public static String execCommand(List<String> command, Map<String, String> environment)
+        throws IOException {
+        return execCommand(command, environment, DEFAULT_TIMEOUT);
+    }
+
+    /**
+     * 直接执行命令参数列表并附加环境变量与自定义超时时间
+     *
+     * @param command     命令及参数列表
+     * @param environment 附加环境变量，可为 {@code null} 或空
+     * @param timeout     等待进程退出的超时时间，必须大于 0
+     * @return 合并后的标准输出与标准错误内容
+     * @throws IOException              命令启动失败、超时、被中断、读取输出失败或返回非 0 退出码时抛出
+     * @throws IllegalArgumentException 命令参数、环境变量或超时时间非法时抛出
+     */
+    static String execCommand(List<String> command, Map<String, String> environment,
+        Duration timeout)
+        throws IOException {
+        validateCommand(command);
+        if (timeout == null || timeout.toMillis() <= 0) {
+            throw new IllegalArgumentException("超时时间必须大于 0");
+        }
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.redirectErrorStream(true);
+        applyEnvironment(builder, environment);
+        List<String> secrets = collectSensitiveValues(command, environment);
+        String summary = redactSecrets(summarizeCommand(command), secrets);
+        CommandResult result = execute(builder, summary, timeout, false, false);
+        if (result.exitCode() != 0) {
+            throw new IOException("命令执行失败 [" + summary + "], exitCode=" + result.exitCode()
+                + ", output=" + redactSecrets(result.stdout(), secrets));
+        }
+        return result.stdout();
+    }
+
+    /**
+     * 执行命令（Unix 下经 {@code /bin/sh -c} 解释脚本，Windows 下单元素参数按空白分词后直连执行）
+     *
+     * <p>该入口保留历史脚本语义，不会将多个参数拼接为命令字符串；标准输出与标准错误以单个空格拼接返回，
+     * 不因非 0 退出码抛出异常，最长等待 30 秒。由不可信输入拼装的命令请改用 {@link #execCommand(String...)}。</p>
+     *
+     * @param cmd Unix sh 脚本或 Windows 命令及参数
+     * @return 标准输出与标准错误以单个空格拼接后的内容
+     * @throws IOException              命令启动失败、超时、被中断或读取输出失败时抛出
+     * @throws IllegalArgumentException 命令参数为空、命令为空或包含 null 参数时抛出
+     */
+    public static String exec(String... cmd) throws IOException {
+        if (cmd == null) {
+            throw new IllegalArgumentException("命令参数不能为空");
+        }
+        validateCommand(Arrays.asList(cmd));
+        List<String> command;
+        if (isWindows()) {
+            command = cmd.length == 1 ? tokenizeWindowsCommand(cmd[0]) : Arrays.asList(cmd);
+        } else {
+            command = new ArrayList<>(cmd.length + 2);
+            command.add("/bin/sh");
+            command.add("-c");
+            command.addAll(Arrays.asList(cmd));
+        }
+        validateCommand(command);
+        ProcessBuilder builder = new ProcessBuilder(command);
+        CommandResult result = execute(builder, summarizeCommand(command), DEFAULT_TIMEOUT, true,
+            true);
+        return result.stdout() + " " + result.stderr();
+    }
+
+    /**
+     * 生成 168 位字母数字随机串（3rd_session）
+     *
+     * @return 随机数
+     * @throws IOException 保留以兼容既有方法签名，当前实现不抛出
+     */
+    public static String create3rdSessionToken() throws IOException {
+        StringBuilder token = new StringBuilder(TOKEN_LENGTH);
+        for (int i = 0; i < TOKEN_LENGTH; i++) {
+            token.append(TOKEN_ALPHABET[SECURE_RANDOM.nextInt(TOKEN_ALPHABET.length)]);
+        }
+        return token.toString();
+    }
+
+    private static void validateCommand(List<String> command) {
+        if (command == null || command.isEmpty()) {
+            throw new IllegalArgumentException("命令参数不能为空");
+        }
+        String executable = command.get(0);
+        if (executable == null || executable.isBlank()) {
+            throw new IllegalArgumentException("命令不能为空");
+        }
+        for (String argument : command) {
+            if (argument == null) {
+                throw new IllegalArgumentException("命令参数不能包含 null");
+            }
+        }
+    }
+
+    private static void applyEnvironment(ProcessBuilder builder, Map<String, String> environment) {
+        if (environment == null || environment.isEmpty()) {
+            return;
+        }
+        Map<String, String> processEnvironment = builder.environment();
+        for (Map.Entry<String, String> entry : environment.entrySet()) {
+            String key = entry.getKey();
+            String value = entry.getValue();
+            if (key == null || key.isBlank() || key.indexOf('=') >= 0 || key.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException("环境变量名非法");
+            }
+            if (value != null) {
+                processEnvironment.put(key, value);
+            }
+        }
+    }
+
+    private static List<String> tokenizeWindowsCommand(String commandLine) {
+        List<String> tokens = new ArrayList<>();
+        StringTokenizer tokenizer = new StringTokenizer(commandLine);
+        while (tokenizer.hasMoreTokens()) {
+            tokens.add(tokenizer.nextToken());
+        }
+        return tokens;
+    }
+
+    private static CommandResult execute(ProcessBuilder builder,
+        String summary,
+        Duration timeout,
+        boolean lineConcat,
+        boolean separateError) throws IOException {
+        Process process;
+        try {
+            process = builder.start();
+        } catch (IOException e) {
+            throw new IOException("命令启动失败 [" + summary + "]", e);
+        }
+        CompletableFuture<String> outFuture = null;
+        CompletableFuture<String> errFuture = null;
+        try {
+            closeQuietly(process.getOutputStream());
+            outFuture = readStreamAsync(process.getInputStream(), lineConcat);
+            if (separateError) {
+                errFuture = readStreamAsync(process.getErrorStream(), lineConcat);
+            }
+            waitForProcess(process, summary, timeout);
+            String output = awaitStreamOutput(outFuture, process.getInputStream(), summary);
+            String error =
+                errFuture == null ? "" : awaitStreamOutput(errFuture, process.getErrorStream(),
+                    summary);
+            return new CommandResult(process.exitValue(), output, error);
+        } finally {
+            destroyProcessTree(process);
+            closeQuietly(process.getInputStream());
+            closeQuietly(process.getErrorStream());
+            cancelQuietly(outFuture);
+            cancelQuietly(errFuture);
+        }
+    }
+
+    private static void waitForProcess(Process process, String summary, Duration timeout)
+        throws IOException {
+        try {
+            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                destroyProcessTree(process);
+                throw new IOException("命令执行超时 [" + summary + "]");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            destroyProcessTree(process);
+            throw new IOException("命令执行被中断 [" + summary + "]", e);
+        }
+    }
+
+    private static CompletableFuture<String> readStreamAsync(InputStream in, boolean lineConcat) {
+        Function<InputStream, String> reader = lineConcat ? ExecCmdUtil::readProcessLines
+            : ExecCmdUtil::readProcess;
+        return CompletableFuture.supplyAsync(() -> reader.apply(in), VIRTUAL_EXECUTOR);
+    }
+
+    private static String awaitStreamOutput(CompletableFuture<String> future,
+        InputStream stream,
+        String summary) throws IOException {
+        try {
+            return future.get(STREAM_DRAIN_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            closeQuietly(stream);
+            future.cancel(true);
+            throw new IOException("读取命令输出被中断 [" + summary + "]", e);
+        } catch (TimeoutException e) {
+            closeQuietly(stream);
+            future.cancel(true);
+            throw new IOException("读取命令输出超时 [" + summary + "]", e);
+        } catch (ExecutionException e) {
+            LOGGER.warn("读取命令输出异常: {}", e.getCause() == null ? "" : e.getCause().getMessage());
+            return "";
+        }
+    }
+
+    private static void destroyProcessTree(Process process) {
+        if (process == null) {
+            return;
+        }
+        List<ProcessHandle> descendants = new ArrayList<>();
+        try {
+            process.descendants().forEach(descendants::add);
+        } catch (UnsupportedOperationException ignored) {
+            // 部分受限运行时不支持枚举子进程
+        }
+        descendants.forEach(ProcessHandle::destroyForcibly);
+        if (process.isAlive()) {
+            process.destroyForcibly();
+        }
+    }
+
+    private static void cancelQuietly(CompletableFuture<String> future) {
+        if (future != null && !future.isDone()) {
+            future.cancel(true);
+        }
+    }
+
+    private static void closeQuietly(OutputStream out) {
+        if (out == null) {
+            return;
+        }
+        try {
+            out.close();
+        } catch (IOException ignored) {
+            // 关闭 stdin 失败不影响后续读取
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in == null) {
+            return;
+        }
+        try {
+            in.close();
+        } catch (IOException ignored) {
+            // 仅用于超时唤醒阻塞读线程
+        }
+    }
+
+    /**
+     * 读取进程输出并按平台编码解码，保留原始换行
      *
      * @param in 输入流
-     * @return 拼接后的字符串，读取失败返回空字符串
+     * @return 解码后的输出，读取失败返回空字符串
      */
     private static String readProcess(InputStream in) {
-        try (LineNumberReader print = new LineNumberReader(new InputStreamReader(in, "GBK"))) {
-            StringBuffer sb = new StringBuffer();
+        try (BufferedReader reader =
+            new BufferedReader(new InputStreamReader(in, consoleCharset()))) {
+            StringBuilder sb = new StringBuilder();
+            char[] buffer = new char[1024];
+            int length;
+            while ((length = reader.read(buffer)) != -1) {
+                sb.append(buffer, 0, length);
+            }
+            return sb.toString();
+        } catch (IOException e) {
+            LOGGER.debug("读取进程输出异常: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 读取进程输出并按行拼接（不保留换行），用于兼容旧版 {@link #exec(String...)} 返回格式
+     *
+     * @param in 输入流
+     * @return 逐行拼接后的输出，读取失败返回空字符串
+     */
+    private static String readProcessLines(InputStream in) {
+        try (BufferedReader reader =
+            new BufferedReader(new InputStreamReader(in, consoleCharset()))) {
+            StringBuilder sb = new StringBuilder();
             String line;
-            while ((line = print.readLine()) != null) {
+            while ((line = reader.readLine()) != null) {
                 sb.append(line);
             }
             return sb.toString();
-        } catch (Exception e) {
-            LOGGER.error("读取进程输出异常", e);
+        } catch (IOException e) {
+            LOGGER.debug("读取进程输出异常: {}", e.getMessage());
+            return "";
         }
-        return null;
-
     }
 
     /**
-     * 执行linux命令(shell脚本)生成3rd_session随机数
+     * 控制台输出字符集：优先使用操作系统原生编码（如中文 Windows 的 GBK），否则回退 JVM 默认编码
      *
-     * @return 随机数
-     * @throws IOException 执行失败时抛出
+     * @return 控制台输出字符集
      */
-    public static String create3rdSessionToken() throws IOException {
-        return exec(CREATE_3RDSESSION_SHELL_SCRIPT);
+    private static Charset consoleCharset() {
+        String nativeEncoding = System.getProperty("native.encoding");
+        if (nativeEncoding != null && !nativeEncoding.isBlank()) {
+            try {
+                return Charset.forName(nativeEncoding);
+            } catch (IllegalCharsetNameException | UnsupportedCharsetException ignored) {
+                // 非法编码名时回退默认字符集
+            }
+        }
+        return Charset.defaultCharset();
+    }
+
+    /**
+     * 生成用于异常信息的命令摘要，敏感参数值以 {@code ***} 脱敏且不包含环境变量
+     *
+     * @param command 命令及参数列表
+     * @return 脱敏后的命令摘要
+     */
+    private static String summarizeCommand(List<String> command) {
+        if (command == null || command.isEmpty()) {
+            return "";
+        }
+        StringBuilder summary = new StringBuilder();
+        boolean redactNext = false;
+        for (String argument : command) {
+            if (summary.length() > 0) {
+                summary.append(' ');
+            }
+            if (redactNext) {
+                summary.append("***");
+                redactNext = false;
+                continue;
+            }
+            String sanitized = sanitizeArgument(argument);
+            summary.append(sanitized);
+            if (argument != null && SENSITIVE_OPTIONS.contains(argument.toLowerCase(Locale.ROOT))) {
+                redactNext = true;
+            }
+        }
+        return summary.toString();
+    }
+
+    private static String sanitizeArgument(String argument) {
+        if (argument == null) {
+            return "";
+        }
+        int equalsIndex = argument.indexOf('=');
+        String result = argument;
+        if (equalsIndex > 0 && isSensitiveKey(argument.substring(0, equalsIndex))) {
+            result = argument.substring(0, equalsIndex + 1) + "***";
+        }
+        if (result.length() > MAX_ARGUMENT_LENGTH) {
+            return result.substring(0, MAX_ARGUMENT_LENGTH) + "...";
+        }
+        return result;
+    }
+
+    private static boolean isSensitiveKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        String lower = key.toLowerCase(Locale.ROOT);
+        return lower.contains("pass") || lower.contains("pwd") || lower.contains("secret")
+            || lower.contains("token") || lower.contains("credential") || lower.endsWith("key");
+    }
+
+    /**
+     * 收集需要从异常信息中脱敏的敏感值：附带环境变量中的敏感项与命令行敏感选项的取值
+     *
+     * @param command     命令及参数列表
+     * @param environment 附带环境变量，可为 null
+     * @return 按长度降序排列的敏感值列表
+     */
+    private static List<String> collectSensitiveValues(List<String> command,
+        Map<String, String> environment) {
+        Set<String> values = new LinkedHashSet<>();
+        if (environment != null) {
+            for (Map.Entry<String, String> entry : environment.entrySet()) {
+                if (isSensitiveKey(entry.getKey()) && entry.getValue() != null && !entry
+                    .getValue()
+                    .isEmpty()) {
+                    values.add(entry.getValue());
+                }
+            }
+        }
+        boolean redactNext = false;
+        for (String argument : command) {
+            if (argument == null) {
+                continue;
+            }
+            if (redactNext) {
+                if (!argument.isEmpty()) {
+                    values.add(argument);
+                }
+                redactNext = false;
+                continue;
+            }
+            if (SENSITIVE_OPTIONS.contains(argument.toLowerCase(Locale.ROOT))) {
+                redactNext = true;
+                continue;
+            }
+            int equalsIndex = argument.indexOf('=');
+            if (equalsIndex > 0 && isSensitiveKey(argument.substring(0, equalsIndex))) {
+                String value = argument.substring(equalsIndex + 1);
+                if (!value.isEmpty()) {
+                    values.add(value);
+                }
+            }
+        }
+        List<String> sorted = new ArrayList<>(values);
+        sorted.sort(Comparator.comparingInt(String::length).reversed());
+        return sorted;
+    }
+
+    private static String redactSecrets(String text, Collection<String> secrets) {
+        String result = text == null ? "" : text;
+        if (secrets == null || secrets.isEmpty()) {
+            return result;
+        }
+        for (String secret : secrets) {
+            if (secret != null && !secret.isEmpty()) {
+                result = result.replace(secret, "***");
+            }
+        }
+        return result;
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows");
+    }
+
+    /**
+     * 命令执行结果
+     *
+     * @param exitCode 退出码
+     * @param stdout   标准输出
+     * @param stderr   标准错误
+     */
+    private record CommandResult(int exitCode, String stdout, String stderr) {
     }
 }
