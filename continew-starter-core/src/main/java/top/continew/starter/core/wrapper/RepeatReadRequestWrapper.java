@@ -16,9 +16,9 @@
 
 package top.continew.starter.core.wrapper;
 
+import org.springframework.http.MediaType;
 import org.springframework.util.FastByteArrayOutputStream;
 import org.springframework.util.StreamUtils;
-import top.continew.starter.core.constant.StringConstants;
 import top.continew.starter.core.util.ServletUtils;
 
 import jakarta.servlet.ReadListener;
@@ -30,17 +30,22 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.SequenceInputStream;
 import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 
 /**
- * 可重复读取请求体的包装器 支持文件流直接透传，非文件流可重复读取
+ * 可重复读取请求体的包装器
  * <p>
- * 虽然这里可以多次读取流里面的数据， 但是建议还是调用getContentAsString()/getCachedContent() 方法， 已经把内容缓存在内存中了。
+ * 支持文件流及超大请求直接透传，非文件小请求可重复读取。虽然这里可以多次读取流里面的数据，
+ * 但是建议还是调用 {@code getContentAsString()} / {@code getCachedContent()} 方法，
+ * 已经把内容缓存在内存中了。
  * </p>
  *
  * @author Jasmine
@@ -49,15 +54,61 @@ import java.util.Map;
 public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
     /**
-     * 缓存内容
+     * 默认最大请求体缓存字节数（10 MB）
+     *
+     * @since 3.1.0
+     */
+    public static final int DEFAULT_MAX_CACHE_BYTES = 10 * 1024 * 1024;
+
+    private static final int MAX_INITIAL_BUFFER_SIZE = 64 * 1024;
+
+    private static final int READ_BUFFER_SIZE = 8192;
+
+    /**
+     * 缓存上限溢出策略
+     *
+     * @since 3.1.0
+     */
+    public enum OverflowPolicy {
+
+        /**
+         * 严格模式：超出上限立即抛出 {@link RequestBodySizeExceededException}
+         */
+        REJECT,
+
+        /**
+         * 软模式：超出上限不缓存，完整透传原始请求体
+         */
+        PASSTHROUGH
+    }
+
+    /**
+     * 缓存内容（未缓存时为空）
      */
     private final FastByteArrayOutputStream cachedContent;
 
-    /*** 用于缓存输入流 */
-    private ContentCachingInputStream contentCachingInputStream;
+    /**
+     * 完整缓存的请求体字节（未缓存时为 {@code null}）
+     */
+    private final byte[] cachedBody;
 
     /**
-     * 字符编码
+     * 是否跳过缓存并直接透传底层请求流
+     */
+    private final boolean passthrough;
+
+    /**
+     * 未知长度请求超限时用于无损透传的组合流
+     */
+    private final ServletInputStream passthroughInputStream;
+
+    /**
+     * 已校验的字符集
+     */
+    private final Charset charset;
+
+    /**
+     * 字符编码名
      */
     private final String characterEncoding;
 
@@ -65,18 +116,19 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * Constructs a request object wrapping the given request.
      *
      * @param request the {@link HttpServletRequest} to be wrapped.
+     * @throws IOException              if an I/O error occurs while reading the request body
      * @throws IllegalArgumentException if the request is null
      */
     public RepeatReadRequestWrapper(HttpServletRequest request) throws IOException {
-        this(request, -1);
+        this(request, OverflowPolicy.REJECT, -1L);
     }
 
     /**
      * 构造包装器并按 {@code maxBytes} 有界缓存请求体
      *
-     * <p>拷贝请求体时累计超过 {@code maxBytes} 立即终止并抛出
-     * {@link RequestBodySizeExceededException}，不等待流读完，用于在无 Content-Length
-     * （如 chunked 传输）时限制内存占用；{@code maxBytes} 为负时与单参构造等价（无界）。
+     * <p>启用严格模式：拷贝请求体时累计超过 {@code maxBytes} 立即终止并抛出
+     * {@link RequestBodySizeExceededException}，不等待流读完；已知 Content-Length 超限时在读取前即抛出。
+     * 用于在无 Content-Length（如 chunked 传输）时限制内存占用；{@code maxBytes} 为负时与单参构造等价（无界）。
      * multipart 请求不拷贝请求体，不受该上限约束。</p>
      *
      * @param request  the {@link HttpServletRequest} to be wrapped.
@@ -86,118 +138,412 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @since 3.1.0
      */
     public RepeatReadRequestWrapper(HttpServletRequest request, long maxBytes) throws IOException {
-        super(request);
-        this.characterEncoding = request.getCharacterEncoding() != null
-            ? request.getCharacterEncoding()
-            : StandardCharsets.UTF_8.name();
-        int contentLength = super.getRequest().getContentLength();
-        cachedContent = (contentLength > 0)
-            ? new FastByteArrayOutputStream(contentLength)
-            : new FastByteArrayOutputStream();
-        // 判断是否为文件上传请求
-        if (!ServletUtils.isMultipart(request)) {
+        this(request, OverflowPolicy.REJECT, maxBytes < 0 ? -1L : maxBytes);
+    }
+
+    /**
+     * 构造带缓存上限与溢出策略的包装器
+     *
+     * <p>{@link OverflowPolicy#REJECT} 为严格模式，超限抛出
+     * {@link RequestBodySizeExceededException}；{@link OverflowPolicy#PASSTHROUGH} 为软模式，
+     * 已知 Content-Length 超限、未知长度读取超限、multipart、octet-stream 或上限为 0 时不缓存，
+     * 完整透传原始请求体。两种模式均跳过多文件上传请求；严格模式仍缓存 octet-stream 请求体。</p>
+     *
+     * @param request       请求对象
+     * @param maxCacheBytes 请求体缓存大小上限（字节），{@code 0} 表示不缓存
+     * @param policy        溢出策略
+     * @throws RequestBodySizeExceededException 严格模式下请求体超过上限
+     * @throws IllegalArgumentException         请求对象为空、上限为负或策略为空
+     * @since 3.1.0
+     */
+    public RepeatReadRequestWrapper(HttpServletRequest request, long maxCacheBytes,
+        OverflowPolicy policy) throws IOException {
+        this(request, requireNonNull(policy), requireNonNegative(maxCacheBytes));
+    }
+
+    private RepeatReadRequestWrapper(HttpServletRequest request, OverflowPolicy policy,
+        long maxCacheBytes) throws IOException {
+        super(requireRequest(request));
+        this.charset = resolveCharset(request.getCharacterEncoding());
+        this.characterEncoding = this.charset.name();
+        long contentLength = super.getRequest().getContentLengthLong();
+        int initialCapacity = contentLength > 0
+            ? (int) Math.min(contentLength, MAX_INITIAL_BUFFER_SIZE)
+            : 256;
+        FastByteArrayOutputStream cache = new FastByteArrayOutputStream(initialCapacity);
+        byte[] body = null;
+        boolean skipCache = false;
+        ServletInputStream overflowStream = null;
+        if (ServletUtils.isMultipart(request)) {
+            skipCache = true;
+        } else if (maxCacheBytes < 0) {
             if (ServletUtils.isForm(request)) {
-                writeRequestParametersToCachedContent();
+                writeRequestParametersToCachedContent(cache, -1L);
+                body = cache.toByteArray();
             } else {
-                copyBodyToCache(request.getInputStream(), maxBytes);
+                StreamUtils.copy(request.getInputStream(), cache);
+                body = cache.toByteArray();
             }
-            contentCachingInputStream = new ContentCachingInputStream(cachedContent.toByteArray());
+        } else {
+            skipCache = shouldSkipSoftCaching(request, contentLength, maxCacheBytes, policy);
+            if (!skipCache) {
+                boolean soft = policy == OverflowPolicy.PASSTHROUGH;
+                if (!soft && contentLength > maxCacheBytes) {
+                    throw new RequestBodySizeExceededException(maxCacheBytes);
+                }
+                if (ServletUtils.isForm(request)) {
+                    boolean written = writeRequestParametersToCachedContent(cache, maxCacheBytes);
+                    if (!written) {
+                        cache.reset();
+                        if (!soft) {
+                            throw new RequestBodySizeExceededException(maxCacheBytes);
+                        }
+                        skipCache = true;
+                    } else {
+                        body = cache.toByteArray();
+                    }
+                } else if (soft) {
+                    overflowStream = copyBodyWithSoftLimit(request.getInputStream(), cache,
+                        maxCacheBytes);
+                    if (overflowStream == null) {
+                        body = cache.toByteArray();
+                    } else {
+                        cache.reset();
+                    }
+                } else {
+                    copyBodyWithStrictLimit(request.getInputStream(), cache, maxCacheBytes);
+                    body = cache.toByteArray();
+                }
+            }
+        }
+        this.cachedContent = cache;
+        this.cachedBody = body;
+        this.passthrough = skipCache;
+        this.passthroughInputStream = overflowStream;
+    }
+
+    private static boolean shouldSkipSoftCaching(HttpServletRequest request, long contentLength,
+        long maxCacheBytes, OverflowPolicy policy) {
+        if (policy != OverflowPolicy.PASSTHROUGH) {
+            return false;
+        }
+        return maxCacheBytes == 0 || contentLength > maxCacheBytes
+            || isOctetStream(request.getContentType());
+    }
+
+    /**
+     * 按软模式有界读取请求体：未超限时写入缓存并返回 {@code null}；超限时保留已读前缀并拼接剩余原始流返回
+     *
+     * @param in            原始请求输入流
+     * @param cache         缓存目标
+     * @param maxCacheBytes 缓存大小上限
+     * @return 超限时的完整透传流；未超限时为 {@code null}
+     * @throws IOException 读取失败
+     */
+    private ServletInputStream copyBodyWithSoftLimit(InputStream in,
+        FastByteArrayOutputStream cache,
+        long maxCacheBytes) throws IOException {
+        byte[] buffer = new byte[READ_BUFFER_SIZE];
+        long total = 0L;
+        while (true) {
+            long remaining = maxCacheBytes - total;
+            int toRead = (int) Math.min(buffer.length,
+                remaining < buffer.length - 1L ? remaining + 1L : buffer.length);
+            int read = in.read(buffer, 0, toRead);
+            if (read == -1) {
+                return null;
+            }
+            if (read == 0) {
+                continue;
+            }
+            cache.write(buffer, 0, read);
+            total += read;
+            if (total > maxCacheBytes) {
+                // 前缀必须复制为精确长度字节数组，避免底层缓冲容量尾部污染透传流
+                byte[] prefix = cache.toByteArray();
+                return new PassthroughServletInputStream(new SequenceInputStream(
+                    new ByteArrayInputStream(prefix), in));
+            }
         }
     }
 
     /**
-     * 拷贝请求体到缓存，{@code maxBytes} 为负时无界，否则累计超过上限即抛出超限异常
+     * 按严格模式有界读取请求体：累计超过上限立即抛出
      *
-     * @param in       请求输入流
-     * @param maxBytes 请求体缓存大小上限（字节），负数表示无界
-     * @throws IOException 读取失败或超过上限
+     * @param in            原始请求输入流
+     * @param cache         缓存目标
+     * @param maxCacheBytes 缓存大小上限
+     * @throws IOException                     读取失败
+     * @throws RequestBodySizeExceededException 请求体超过上限
      */
-    private void copyBodyToCache(InputStream in, long maxBytes) throws IOException {
-        if (maxBytes < 0) {
-            StreamUtils.copy(in, cachedContent);
-            return;
-        }
-        byte[] buffer = new byte[StreamUtils.BUFFER_SIZE];
-        long total = 0;
-        int read;
-        while ((read = in.read(buffer)) != -1) {
-            total += read;
-            if (total > maxBytes) {
-                throw new RequestBodySizeExceededException(maxBytes);
+    private void copyBodyWithStrictLimit(InputStream in, FastByteArrayOutputStream cache,
+        long maxCacheBytes) throws IOException {
+        byte[] buffer = new byte[READ_BUFFER_SIZE];
+        long total = 0L;
+        while (true) {
+            long remaining = maxCacheBytes - total;
+            int toRead = (int) Math.min(buffer.length,
+                remaining < buffer.length - 1L ? remaining + 1L : buffer.length);
+            int read = in.read(buffer, 0, toRead);
+            if (read == -1) {
+                return;
             }
-            cachedContent.write(buffer, 0, read);
+            if (read == 0) {
+                continue;
+            }
+            if ((long) read > remaining) {
+                throw new RequestBodySizeExceededException(maxCacheBytes);
+            }
+            cache.write(buffer, 0, read);
+            total += read;
         }
     }
 
     @Override
     public ServletInputStream getInputStream() throws IOException {
-        // 如果是文件上传，直接返回原始输入流
-        if (ServletUtils.isMultipart((HttpServletRequest) super.getRequest())) {
+        if (this.passthrough) {
             return super.getRequest().getInputStream();
         }
-        synchronized (this) {
-            contentCachingInputStream.reset();
-            return contentCachingInputStream;
+        if (this.passthroughInputStream != null) {
+            return this.passthroughInputStream;
         }
+        return new ContentCachingInputStream(this.cachedBody);
     }
 
     @Override
     public BufferedReader getReader() throws IOException {
-        // 如果是文件上传，直接返回原始Reader
-        if (ServletUtils.isMultipart((HttpServletRequest) super.getRequest())) {
+        if (this.passthrough) {
             return super.getRequest().getReader();
         }
-
-        // BufferedReader不支持多次reset()（除非手动调用 mark() 并控制其生命周期），最安全的方式是每次调用getReader()时基于缓存内容重新创建一个新的BufferedReader实例。
-        synchronized (this) {
-            return new BufferedReader(
-                new InputStreamReader(getInputStream(), getCharacterEncoding()));
-        }
-    }
-
-    private void writeRequestParametersToCachedContent() {
-        try {
-            if (this.cachedContent.size() == 0) {
-                Map<String, String[]> form = super.getParameterMap();
-                int nameCount = 0;
-                for (Map.Entry<String, String[]> entry : form.entrySet()) {
-                    writeFormParameter(entry.getKey(), entry.getValue());
-                    if (++nameCount < form.size()) {
-                        this.cachedContent.write(StringConstants.AMP
-                            .getBytes(StandardCharsets.UTF_8));
-                    }
-                }
-            }
-        } catch (IOException ex) {
-            throw new IllegalStateException("Failed to write request parameters to cached content",
-                ex);
-        }
+        return new BufferedReader(new InputStreamReader(getInputStream(), this.charset));
     }
 
     /**
-     * 将单个表单参数（name=value1&value2...）写入缓存
+     * 将表单参数序列化写入缓存，受 {@code maxCacheBytes} 约束
      *
-     * @param name   参数名
-     * @param values 参数值数组
+     * @param cache         缓存目标
+     * @param maxCacheBytes 缓存大小上限，负数表示无界
+     * @return 序列化结果是否完整写入缓存
+     * @throws IOException 编码或写入失败
      */
-    private void writeFormParameter(String name, String[] values) throws IOException {
-        this.cachedContent.write(URLEncoder.encode(name, characterEncoding)
-            .getBytes(StandardCharsets.UTF_8));
-        List<String> formValues = Arrays.asList(values);
-        for (int i = 0; i < formValues.size(); i++) {
-            String value = formValues.get(i);
-            if (value == null) {
+    private boolean writeRequestParametersToCachedContent(FastByteArrayOutputStream cache,
+        long maxCacheBytes) throws IOException {
+        Map<String, String[]> form = super.getParameterMap();
+        if (form == null || form.isEmpty()) {
+            return true;
+        }
+        if (maxCacheBytes >= 0 && formSizeExceedsLimit(form, maxCacheBytes)) {
+            return false;
+        }
+        boolean firstSegment = true;
+        for (Map.Entry<String, String[]> entry : form.entrySet()) {
+            String name = entry.getKey();
+            if (name == null) {
                 continue;
             }
-            this.cachedContent.write(StringConstants.EQUAL_SIGN
-                .getBytes(StandardCharsets.UTF_8));
-            this.cachedContent.write(URLEncoder.encode(value, characterEncoding)
-                .getBytes(StandardCharsets.UTF_8));
-            if (i < formValues.size() - 1) {
-                this.cachedContent.write(StringConstants.AMP
-                    .getBytes(StandardCharsets.UTF_8));
+            String[] values = entry.getValue();
+            boolean written = false;
+            if (values != null) {
+                for (String value : values) {
+                    if (value == null) {
+                        continue;
+                    }
+                    if (!writeFormSegment(cache, name, value, firstSegment, maxCacheBytes)) {
+                        return false;
+                    }
+                    firstSegment = false;
+                    written = true;
+                }
+            }
+            if (!written) {
+                if (!writeFormSegment(cache, name, "", firstSegment, maxCacheBytes)) {
+                    return false;
+                }
+                firstSegment = false;
             }
         }
+        return true;
+    }
+
+    /**
+     * 预检表单序列化后的总长度是否超过上限（不构造完整编码串）
+     *
+     * @param form          表单参数
+     * @param maxCacheBytes 缓存大小上限
+     * @return 超过上限返回 {@code true}
+     */
+    private boolean formSizeExceedsLimit(Map<String, String[]> form, long maxCacheBytes) {
+        long total = 0L;
+        boolean firstSegment = true;
+        for (Map.Entry<String, String[]> entry : form.entrySet()) {
+            String name = entry.getKey();
+            if (name == null) {
+                continue;
+            }
+            String[] values = entry.getValue();
+            boolean emitted = false;
+            if (values != null) {
+                for (String value : values) {
+                    if (value == null) {
+                        continue;
+                    }
+                    total = addSegmentLength(total, firstSegment, name, value, maxCacheBytes);
+                    if (total > maxCacheBytes) {
+                        return true;
+                    }
+                    firstSegment = false;
+                    emitted = true;
+                }
+            }
+            if (!emitted) {
+                total = addSegmentLength(total, firstSegment, name, "", maxCacheBytes);
+                if (total > maxCacheBytes) {
+                    return true;
+                }
+                firstSegment = false;
+            }
+        }
+        return total > maxCacheBytes;
+    }
+
+    private long addSegmentLength(long total, boolean firstSegment, String name, String value,
+        long maxCacheBytes) {
+        long length = total;
+        if (!firstSegment) {
+            length += 1L;
+        }
+        long remaining = maxCacheBytes - length;
+        long nameLength = encodedLength(name, this.charset, remaining);
+        if (nameLength > remaining) {
+            return maxCacheBytes + 1L;
+        }
+        length += nameLength;
+        remaining = maxCacheBytes - length;
+        if (remaining < 1L) {
+            return maxCacheBytes + 1L;
+        }
+        length += 1L;
+        remaining = maxCacheBytes - length;
+        long valueLength = encodedLength(value, this.charset, remaining);
+        if (valueLength > remaining) {
+            return maxCacheBytes + 1L;
+        }
+        return length + valueLength;
+    }
+
+    private boolean writeFormSegment(FastByteArrayOutputStream cache, String name, String value,
+        boolean firstSegment, long maxCacheBytes) throws IOException {
+        byte[] nameBytes = URLEncoder.encode(name, this.charset)
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] valueBytes = URLEncoder.encode(value, this.charset)
+            .getBytes(StandardCharsets.UTF_8);
+        long needed = (long) nameBytes.length + 1L + valueBytes.length
+            + (firstSegment ? 0L : 1L);
+        if (maxCacheBytes >= 0 && cache.size() + needed > maxCacheBytes) {
+            return false;
+        }
+        if (!firstSegment) {
+            cache.write('&');
+        }
+        cache.write(nameBytes);
+        cache.write('=');
+        cache.write(valueBytes);
+        return true;
+    }
+
+    /**
+     * 计算字符串经 URL 编码后的长度，超过 {@code limit} 时提前返回
+     *
+     * @param value  原始字符串
+     * @param charset 字符集
+     * @param limit  长度上限（负数表示不限制）
+     * @return 编码后长度，超过上限时返回大于上限的值
+     */
+    private static long encodedLength(String value, Charset charset, long limit) {
+        long length = 0L;
+        int index = 0;
+        int valueLength = value.length();
+        CharsetEncoder encoder = null;
+        CharBuffer charBuffer = null;
+        ByteBuffer byteBuffer = null;
+        while (index < valueLength) {
+            char ch = value.charAt(index);
+            if (ch < 0x80) {
+                length += (isUrlSafeAscii(ch) || ch == ' ') ? 1L : 3L;
+                index++;
+            } else {
+                if (encoder == null) {
+                    encoder = charset.newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPLACE)
+                        .onUnmappableCharacter(CodingErrorAction.REPLACE);
+                    charBuffer = CharBuffer.allocate(2);
+                    byteBuffer = ByteBuffer.allocate(16);
+                }
+                int charCount = Character.isHighSurrogate(ch) && index + 1 < valueLength
+                    && Character.isLowSurrogate(value.charAt(index + 1)) ? 2 : 1;
+                charBuffer.clear();
+                for (int i = 0; i < charCount; i++) {
+                    charBuffer.put(value.charAt(index + i));
+                }
+                charBuffer.flip();
+                byteBuffer.clear();
+                encoder.encode(charBuffer, byteBuffer, false);
+                length += (long) byteBuffer.position() * 3L;
+                index += charCount;
+            }
+            if (limit >= 0 && length > limit) {
+                return length;
+            }
+        }
+        return length;
+    }
+
+    private static boolean isUrlSafeAscii(char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+            || ch == '-' || ch == '_' || ch == '.' || ch == '*';
+    }
+
+    private static boolean isOctetStream(String contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        int semicolonIndex = contentType.indexOf(';');
+        String mediaType = (semicolonIndex >= 0 ? contentType.substring(0, semicolonIndex)
+            : contentType).trim();
+        return MediaType.APPLICATION_OCTET_STREAM_VALUE.equalsIgnoreCase(mediaType);
+    }
+
+    private static Charset resolveCharset(String encoding) {
+        if (encoding == null || encoding.isEmpty()) {
+            return StandardCharsets.UTF_8;
+        }
+        try {
+            return Charset.forName(encoding);
+        } catch (IllegalArgumentException ignored) {
+            return StandardCharsets.UTF_8;
+        }
+    }
+
+    private static HttpServletRequest requireRequest(HttpServletRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+        return request;
+    }
+
+    private static long requireNonNegative(long maxCacheBytes) {
+        if (maxCacheBytes < 0) {
+            throw new IllegalArgumentException("maxCacheBytes must not be negative: "
+                + maxCacheBytes);
+        }
+        return maxCacheBytes;
+    }
+
+    private static OverflowPolicy requireNonNull(OverflowPolicy policy) {
+        if (policy == null) {
+            throw new IllegalArgumentException("policy must not be null");
+        }
+        return policy;
     }
 
     @Override
@@ -205,20 +551,40 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return this.characterEncoding;
     }
 
+    /**
+     * 获取缓存的请求体内容
+     *
+     * @return 缓存的请求体内容；请求体未缓存时返回 {@code null}
+     */
     public String getContentAsString() {
-        return this.cachedContent.toString(Charset.forName(getCharacterEncoding()));
-    }
-
-    public FastByteArrayOutputStream getCachedContent() {
-        return cachedContent;
+        return this.cachedBody == null ? null : new String(this.cachedBody, this.charset);
     }
 
     /**
-     * Body 缓存的ServletInputStream实现 DefaultServerRequestBuilder.BodyInputStream
+     * 获取缓存内容
+     *
+     * @return 缓存内容，请求体未缓存时为空
+     */
+    public FastByteArrayOutputStream getCachedContent() {
+        return this.cachedContent;
+    }
+
+    /**
+     * 请求体是否已完整缓存
+     *
+     * @return 完整缓存请求体时返回 {@code true}；跳过缓存或超限透传时返回 {@code false}
+     * @since 3.1.0
+     */
+    public boolean isBodyCached() {
+        return this.cachedBody != null;
+    }
+
+    /**
+     * Body 缓存的 ServletInputStream 实现
      */
     private static class ContentCachingInputStream extends ServletInputStream {
 
-        private final InputStream delegate;
+        private final ByteArrayInputStream delegate;
 
         ContentCachingInputStream(byte[] body) {
             this.delegate = new ByteArrayInputStream(body);
@@ -226,7 +592,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
         @Override
         public boolean isFinished() {
-            return false;
+            return this.delegate.available() == 0;
         }
 
         @Override
@@ -282,6 +648,73 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         @Override
         public boolean markSupported() {
             return this.delegate.markSupported();
+        }
+    }
+
+    /**
+     * 未知长度请求超限后的无损透传流
+     */
+    private static class PassthroughServletInputStream extends ServletInputStream {
+
+        private final InputStream delegate;
+
+        private boolean finished;
+
+        PassthroughServletInputStream(InputStream delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean isFinished() {
+            return this.finished;
+        }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
+
+        @Override
+        public void setReadListener(ReadListener readListener) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = this.delegate.read();
+            if (value == -1) {
+                this.finished = true;
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int count = this.delegate.read(b, off, len);
+            if (count == -1) {
+                this.finished = true;
+            }
+            return count;
+        }
+
+        @Override
+        public int read(byte[] b) throws IOException {
+            return this.read(b, 0, b.length);
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            return this.delegate.skip(n);
+        }
+
+        @Override
+        public int available() throws IOException {
+            return this.delegate.available();
+        }
+
+        @Override
+        public void close() throws IOException {
+            this.delegate.close();
         }
     }
 }

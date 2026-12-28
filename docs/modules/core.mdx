@@ -182,6 +182,9 @@ public class CustomCorsConfiguration {
 
 `top.continew.starter.core.wrapper` 包下提供 `RepeatReadRequestWrapper` 与 `RepeatReadResponseWrapper`，用于在过滤器链中**重复读取**请求体/响应体内容（Servlet 流默认只能读取一次），常用于日志记录、加解密、签名校验等场景。
 
+- `RepeatReadRequestWrapper`：单参构造无界缓存请求体；`(request, maxBytes)` 为严格有界模式，超限抛出 `RequestBodySizeExceededException`；`(request, maxCacheBytes, OverflowPolicy)` 支持 `REJECT`（严格）与 `PASSTHROUGH`（超限不缓存并完整透传原始请求体），multipart 请求始终跳过缓存直接透传。
+- `RepeatReadResponseWrapper`：单参构造无界缓存响应体；`(response, maxCacheBytes)` 指定缓存上限（`0` 禁用），SSE、二进制与附件下载响应跳过缓存，超过上限后丢弃缓存且不影响原始响应输出。
+
 ## 版本日志打印
 
 应用启动时，核心模块会通过 `ContiNewStarterVersionLogger` 在 Debug 级别打印当前使用的 ContiNew Starter 版本号（如 `Running with ContiNew Starter vX.Y.Z`）。该日志遵循 `spring.main.log-startup-info` 配置，设为 `false` 时不再打印。
