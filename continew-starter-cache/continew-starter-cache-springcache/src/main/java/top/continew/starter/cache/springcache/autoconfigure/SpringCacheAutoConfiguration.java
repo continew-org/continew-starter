@@ -66,7 +66,7 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
         LoggerFactory.getLogger(SpringCacheAutoConfiguration.class);
 
     /**
-     * 保留 null 参数槽位，避免无参与 null 实参生成相同缓存键
+     * 保留 null 参数槽位，使无参与 null 实参生成不同缓存键
      */
     private static final JSONConfig KEY_JSON_CONFIG = JSONConfig.create().setIgnoreNullValue(false);
 
