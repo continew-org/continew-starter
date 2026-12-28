@@ -317,10 +317,13 @@ public class LicenseCreateService {
         Set<PosixFilePermission> permissions;
         try {
             permissions = Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException | UnsupportedOperationException e) {
-            // 非 POSIX 文件系统（如 Windows）不校验目录所有者与权限
-            LOGGER.debug("无法读取目录 POSIX 权限，跳过所有者与权限校验: {}", directory, e);
+        } catch (UnsupportedOperationException e) {
+            // 非 POSIX 文件系统（如 Windows）不校验目录所有者与权限；I/O 读取失败按失败关闭拒绝
+            LOGGER.debug("当前文件系统不支持 POSIX 权限，跳过所有者与权限校验: {}", directory, e);
             return;
+        } catch (IOException e) {
+            LOGGER.debug("读取目录 POSIX 权限失败: {}", directory, e);
+            throw new LicenseException("无法校验证书保存路径权限", e);
         }
         verifyDirectoryOwner(directory);
         if (isWritableByOthers(permissions)) {
@@ -362,9 +365,12 @@ public class LicenseCreateService {
         Set<PosixFilePermission> permissions;
         try {
             permissions = Files.getPosixFilePermissions(directory);
-        } catch (IOException | UnsupportedOperationException e) {
-            LOGGER.debug("无法读取上级目录 POSIX 权限，跳过权限校验: {}", directory, e);
+        } catch (UnsupportedOperationException e) {
+            LOGGER.debug("当前文件系统不支持 POSIX 权限，跳过上级目录权限校验: {}", directory, e);
             return;
+        } catch (IOException e) {
+            LOGGER.debug("读取上级目录 POSIX 权限失败: {}", directory, e);
+            throw new LicenseException("无法校验证书保存路径上级目录权限", e);
         }
         if (isWritableByOthers(permissions) && !isStickyDirectory(directory)) {
             throw new LicenseException("证书保存路径上级目录不能为其他用户可写目录");

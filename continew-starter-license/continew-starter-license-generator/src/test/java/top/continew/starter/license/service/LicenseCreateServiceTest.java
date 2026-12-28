@@ -18,8 +18,10 @@ package top.continew.starter.license.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 
 import net.lingala.zip4j.ZipFile;
@@ -37,6 +39,7 @@ import top.continew.starter.license.util.ExecCmdUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -405,6 +408,66 @@ class LicenseCreateServiceTest {
 
         LicenseCreateService.getInstance().generateLicense(param);
 
+        try (Stream<Path> dirs = Files.list(saveRoot)) {
+            assertThat(dirs.toList()).hasSize(1);
+        }
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("读取 POSIX 权限发生 I/O 失败时 fail-closed 拒绝保存路径及其上级目录")
+    void shouldFailClosedWhenPosixPermissionsReadFails(@TempDir Path tempDir) throws Exception {
+        Path saveRoot = Files.createDirectory(tempDir.resolve("licenses"));
+        LicenseCreatorParamVO param = buildParam("acme", "pass1234", "pass1234", saveRoot);
+        LicenseCreateService service = LicenseCreateService.getInstance();
+        try (MockedStatic<Files> mocked = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            mocked.when(() -> Files.getPosixFilePermissions(any(Path.class),
+                any(LinkOption[].class))).thenThrow(new IOException("模拟权限读取失败"));
+            assertThatThrownBy(() -> service.generateLicense(param))
+                .isInstanceOf(LicenseException.class)
+                .hasMessage("无法校验证书保存路径权限")
+                .hasCauseInstanceOf(IOException.class);
+        }
+        assertDirectoryEmpty(saveRoot);
+
+        Path missingRoot = tempDir.resolve("missing-parent").resolve("licenses");
+        LicenseCreatorParamVO parentParam = buildParam("acme", "pass1234", "pass1234",
+            missingRoot);
+        try (MockedStatic<Files> mocked = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            mocked.when(() -> Files.getPosixFilePermissions(any(Path.class),
+                any(LinkOption[].class))).thenThrow(new IOException("模拟权限读取失败"));
+            assertThatThrownBy(() -> service.generateLicense(parentParam))
+                .isInstanceOf(LicenseException.class)
+                .hasMessage("无法校验证书保存路径上级目录权限")
+                .hasCauseInstanceOf(IOException.class);
+        }
+        assertThat(missingRoot).doesNotExist();
+    }
+
+    @Test
+    @EnabledOnOs({
+        OS.LINUX, OS.MAC
+    })
+    @DisplayName("文件系统不支持 POSIX 权限读取时跳过所有者与权限校验")
+    void shouldSkipOwnerAndPermissionCheckWhenPosixUnsupported(@TempDir Path tempDir)
+        throws Exception {
+        Path saveRoot = Files.createDirectory(tempDir.resolve("licenses"));
+        Files.setPosixFilePermissions(saveRoot, PosixFilePermissions.fromString("rwxrwxrwx"));
+        String originalUser = System.getProperty("user.name");
+        try {
+            try (MockedStatic<Files> mocked = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+                mocked.when(() -> Files.getPosixFilePermissions(any(Path.class),
+                    any(LinkOption[].class)))
+                    .thenThrow(new UnsupportedOperationException("模拟非 POSIX 文件系统"));
+                System.setProperty("user.name", "continew-other-owner");
+                LicenseCreateService.getInstance()
+                    .generateLicense(buildParam("acme", "pass1234", "pass1234", saveRoot));
+            }
+        } finally {
+            restoreProperty("user.name", originalUser);
+        }
         try (Stream<Path> dirs = Files.list(saveRoot)) {
             assertThat(dirs.toList()).hasSize(1);
         }
