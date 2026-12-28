@@ -42,7 +42,8 @@ mybatis-flex:
     pagination:
       enabled: true
       # 未设置时由数据源自动检测；数据权限方言仅支持 MYSQL / POSTGRE_SQL
-      # FlexDataSource 全局默认类型优先取默认键的声明类型，缺失时回退 getDefaultDbType() 或默认数据源实际检测
+      # FlexDataSource 全局默认类型优先取默认键在类型表中的声明类型，
+      # 缺失时依次回退 getDefaultDbType() 与默认数据源实际检测
       # 显式配置与最终默认类型冲突或包含其他数据库类型时启动失败
       # db-type: MYSQL
       overflow: false
