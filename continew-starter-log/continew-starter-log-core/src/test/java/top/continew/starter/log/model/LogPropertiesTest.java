@@ -51,6 +51,8 @@ class LogPropertiesTest {
             .isEqualTo(RepeatReadRequestWrapper.DEFAULT_MAX_CACHE_BYTES);
         assertThat(properties.getMaxResponseBodyCacheBytes())
             .isEqualTo(RepeatReadResponseWrapper.DEFAULT_MAX_CACHE_BYTES);
+        assertThat(properties.getMaxFormParameterCount())
+            .isEqualTo(RepeatReadRequestWrapper.DEFAULT_MAX_FORM_PARAMETER_COUNT);
     }
 
     /**
@@ -64,6 +66,8 @@ class LogPropertiesTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> properties.setMaxResponseBodyCacheBytes(-1))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> properties.setMaxFormParameterCount(0))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     /**
@@ -75,8 +79,10 @@ class LogPropertiesTest {
         LogProperties properties = new LogProperties();
         properties.setMaxRequestBodyCacheBytes(0);
         properties.setMaxResponseBodyCacheBytes(4096);
+        properties.setMaxFormParameterCount(2048);
         assertThat(properties.getMaxRequestBodyCacheBytes()).isZero();
         assertThat(properties.getMaxResponseBodyCacheBytes()).isEqualTo(4096);
+        assertThat(properties.getMaxFormParameterCount()).isEqualTo(2048);
     }
 
     /**

@@ -178,6 +178,29 @@ class LogFilterTest {
     }
 
     /**
+     * 配置的表单参数上限传递到请求包装器，超限正文参数被忽略
+     */
+    @Test
+    @DisplayName("表单参数上限配置传递到请求包装器")
+    void shouldApplyConfiguredFormParameterLimit() throws Exception {
+        byte[] rawBody = "tag=a&tag=b&tag=c&tag=d".getBytes(StandardCharsets.UTF_8);
+        FormRequest request = new FormRequest(rawBody);
+        LogProperties properties = new LogProperties();
+        properties.setMaxFormParameterCount(3);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> captured = new AtomicReference<>();
+        FilterChain chain = (req, resp) -> {
+            HttpServletRequest wrapped = (HttpServletRequest) req;
+            captured.set(wrapped);
+            assertThat(wrapped.getParameterValues("tag")).containsExactly("a", "b", "c");
+        };
+
+        new LogFilter(properties, new MockEnvironment()).doFilter(request, response, chain);
+
+        assertThat(captured.get()).isNotNull();
+    }
+
+    /**
      * 模拟真实容器语义的表单请求：读取原始流后仅返回查询参数
      */
     private static final class FormRequest extends MockHttpServletRequest {

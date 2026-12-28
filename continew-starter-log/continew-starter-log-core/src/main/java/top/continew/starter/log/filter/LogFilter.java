@@ -70,7 +70,8 @@ public class LogFilter extends OncePerRequestFilter {
                 ? wrapped
                 : new RepeatReadRequestWrapper(request,
                     logProperties.getMaxRequestBodyCacheBytes(),
-                    RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+                    RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH,
+                    logProperties.getMaxFormParameterCount());
         RepeatReadResponseWrapper wrappedResponse =
             response instanceof RepeatReadResponseWrapper wrapped
                 ? wrapped

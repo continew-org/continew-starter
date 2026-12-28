@@ -231,8 +231,14 @@ public class ServletUtils extends JakartaServletUtil {
      * @since 2.15.1
      */
     public static boolean isForm(HttpServletRequest request) {
-        return StrUtil.contains(request.getContentType(),
-            MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+        String contentType = request.getContentType();
+        if (contentType == null) {
+            return false;
+        }
+        int semicolonIndex = contentType.indexOf(';');
+        String mediaType = (semicolonIndex >= 0 ? contentType.substring(0, semicolonIndex)
+            : contentType).trim();
+        return MediaType.APPLICATION_FORM_URLENCODED_VALUE.equalsIgnoreCase(mediaType);
     }
 
     /**

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -117,5 +118,39 @@ class ServletUtilsTest {
         assertThat(ServletUtils.getHeaderMap(response))
             .containsEntry("Content-Type", "application/json")
             .containsEntry("X-Trace", "trace-1");
+    }
+
+    @Test
+    @DisplayName("isForm 精确匹配表单 media type，忽略大小写与参数")
+    void isFormShouldMatchExactMediaTypeIgnoringCaseAndParameters() {
+        assertThat(ServletUtils.isForm(contentTypeRequest("application/x-www-form-urlencoded")))
+            .isTrue();
+        assertThat(ServletUtils.isForm(
+            contentTypeRequest("Application/X-WWW-Form-Urlencoded"))).isTrue();
+        assertThat(ServletUtils.isForm(
+            contentTypeRequest("application/x-www-form-urlencoded; charset=UTF-8"))).isTrue();
+        assertThat(ServletUtils.isForm(
+            contentTypeRequest(" application/x-www-form-urlencoded ; charset=UTF-8")))
+            .isTrue();
+    }
+
+    @Test
+    @DisplayName("isForm 不把 JSON profile 或相似前缀误判为表单")
+    void isFormShouldRejectJsonProfileAndSimilarMediaTypes() {
+        assertThat(ServletUtils.isForm(contentTypeRequest(
+            "application/json; profile=\"application/x-www-form-urlencoded\""))).isFalse();
+        assertThat(ServletUtils.isForm(contentTypeRequest(
+            "application/x-www-form-urlencodedx"))).isFalse();
+        assertThat(ServletUtils.isForm(contentTypeRequest(
+            "multipart/form-data; boundary=----boundary"))).isFalse();
+        assertThat(ServletUtils.isForm(contentTypeRequest(null))).isFalse();
+    }
+
+    private static MockHttpServletRequest contentTypeRequest(String contentType) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/test");
+        if (contentType != null) {
+            request.setContentType(contentType);
+        }
+        return request;
     }
 }

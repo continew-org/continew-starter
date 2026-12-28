@@ -333,54 +333,6 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             || this.maxCacheBytes == 0;
     }
 
-    private boolean shouldCache() {
-        return !this.cacheDropped && !this.isCacheDisabled();
-    }
-
-    private void mirrorToCache(int b) {
-        if (!this.shouldCache()) {
-            this.dropCache();
-            return;
-        }
-        if (this.maxCacheBytes > 0) {
-            int currentSize = this.cachedOutputStream != null
-                ? this.cachedOutputStream.size()
-                : 0;
-            if (currentSize + 1L > this.maxCacheBytes) {
-                this.dropCache();
-                return;
-            }
-        }
-        this.ensureCacheBuffer().write(b);
-    }
-
-    private void mirrorToCache(byte[] b, int off, int len) {
-        if (len <= 0) {
-            return;
-        }
-        if (!this.shouldCache()) {
-            this.dropCache();
-            return;
-        }
-        if (this.maxCacheBytes > 0) {
-            int currentSize = this.cachedOutputStream != null
-                ? this.cachedOutputStream.size()
-                : 0;
-            if ((long) currentSize + len > this.maxCacheBytes) {
-                this.dropCache();
-                return;
-            }
-        }
-        this.ensureCacheBuffer().write(b, off, len);
-    }
-
-    private ByteArrayOutputStream ensureCacheBuffer() {
-        if (this.cachedOutputStream == null) {
-            this.cachedOutputStream = new ByteArrayOutputStream();
-        }
-        return this.cachedOutputStream;
-    }
-
     private void dropCache() {
         this.cachedOutputStream = null;
         this.cacheDropped = true;
@@ -572,7 +524,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
                 dropCache();
                 throw ex;
             }
-            mirrorToCache(b);
+            this.mirrorToCache(b);
         }
 
         @Override
@@ -591,7 +543,7 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
                 dropCache();
                 throw ex;
             }
-            mirrorToCache(b, off, len);
+            this.mirrorToCache(b, off, len);
         }
 
         @Override
@@ -622,6 +574,50 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         private boolean isStale() {
             return this.generation != streamGeneration;
+        }
+
+        private boolean shouldCache() {
+            return !cacheDropped && !isCacheDisabled();
+        }
+
+        private void mirrorToCache(int b) {
+            if (!this.shouldCache()) {
+                dropCache();
+                return;
+            }
+            if (maxCacheBytes > 0) {
+                int currentSize = cachedOutputStream != null ? cachedOutputStream.size() : 0;
+                if (currentSize + 1L > maxCacheBytes) {
+                    dropCache();
+                    return;
+                }
+            }
+            this.ensureCacheBuffer().write(b);
+        }
+
+        private void mirrorToCache(byte[] b, int off, int len) {
+            if (len <= 0) {
+                return;
+            }
+            if (!this.shouldCache()) {
+                dropCache();
+                return;
+            }
+            if (maxCacheBytes > 0) {
+                int currentSize = cachedOutputStream != null ? cachedOutputStream.size() : 0;
+                if ((long) currentSize + len > maxCacheBytes) {
+                    dropCache();
+                    return;
+                }
+            }
+            this.ensureCacheBuffer().write(b, off, len);
+        }
+
+        private ByteArrayOutputStream ensureCacheBuffer() {
+            if (cachedOutputStream == null) {
+                cachedOutputStream = new ByteArrayOutputStream();
+            }
+            return cachedOutputStream;
         }
     }
 

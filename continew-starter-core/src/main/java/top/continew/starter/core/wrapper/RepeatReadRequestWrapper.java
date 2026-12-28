@@ -16,6 +16,8 @@
 
 package top.continew.starter.core.wrapper;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.util.FastByteArrayOutputStream;
 import org.springframework.util.StreamUtils;
@@ -23,6 +25,8 @@ import top.continew.starter.core.util.ServletUtils;
 
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletRequestWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.io.BufferedReader;
@@ -37,12 +41,14 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -58,10 +64,20 @@ import java.util.Map;
  * <p>
  * 表单请求（{@code application/x-www-form-urlencoded}）需要同时保证正文可重复读取与参数可用：
  * 无界与严格模式已知 Content-Length 请求按容器解析后的参数序列化缓存；严格模式未知长度请求与软模式
- * 已知长度请求按原始正文有界缓存并由包装器自行解析参数（查询参数与正文参数合并，覆写
- * {@code getParameter*}）；软模式未知 Content-Length 请求跳过缓存且不读取原始流，交由容器完成参数解析。
- * 软模式已知 Content-Length 不超过上限但实际流超限时抛出 {@link RequestBodySizeExceededException}，
- * 避免已消费原始流后参数静默丢失。
+ * 已知长度请求按原始正文有界缓存，并在首次调用 {@code getParameter*} 时由包装器自行解析参数
+ * （查询参数与正文参数合并，覆写 {@code getParameterMap} / {@code getParameter} /
+ * {@code getParameterValues} / {@code getParameterNames}）；软模式未知 Content-Length 请求跳过缓存且
+ * 不读取原始流，交由容器完成参数解析。软模式已知 Content-Length 不超过上限但实际流超限时抛出
+ * {@link RequestBodySizeExceededException}，避免已消费原始流后参数静默丢失。
+ * </p>
+ * <p>
+ * 自行解析的表单参数合计（含容器解析的查询参数）默认上限为
+ * {@value #DEFAULT_MAX_FORM_PARAMETER_COUNT}，可通过四参构造调整；超限时忽略后续正文参数并记录一次
+ * 告警，容器已解析的查询参数不会被截断。包装器假定构造前容器尚未解析表单正文参数：若底层为已合并
+ * 正文参数的 {@code RepeatReadRequestWrapper} 则直接复用其结果；若其他上游请求已触发容器正文解析且
+ * 流仍可重放，底层参数已包含正文参数，包装器无法识别而会重复追加。软模式未知 Content-Length 的表单
+ * 请求下游须在读取原始流前访问 {@code getParameter*}，否则容器会跳过正文参数解析；其
+ * {@code getContentAsString()} 返回 {@code null} 且不读取流。
  * </p>
  *
  * @author Jasmine
@@ -76,6 +92,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @since 3.1.0
      */
     public static final int DEFAULT_MAX_CACHE_BYTES = 10 * 1024 * 1024;
+
+    /**
+     * 默认最大表单参数个数（查询参数与正文参数合计，与容器默认上限对齐）
+     *
+     * @since 3.1.0
+     */
+    public static final int DEFAULT_MAX_FORM_PARAMETER_COUNT = 1000;
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(RepeatReadRequestWrapper.class);
 
     private static final int MAX_INITIAL_BUFFER_SIZE = 64 * 1024;
 
@@ -130,9 +155,24 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     private boolean passthroughReaderObtained;
 
     /**
-     * 自行解析的表单参数（查询参数与已缓存正文参数合并），未接管容器参数解析时为 {@code null}
+     * 是否由包装器自行解析已缓存表单正文参数
      */
-    private final Map<String, String[]> formParameters;
+    private final boolean selfParseFormBody;
+
+    /**
+     * 表单参数是否已包含正文参数（由容器序列化或包装器自行解析）
+     */
+    private final boolean formParametersIncludeBody;
+
+    /**
+     * 最大表单参数个数（查询参数与正文参数合计）
+     */
+    private final int maxFormParameterCount;
+
+    /**
+     * 已解析的表单参数（延迟解析并缓存）
+     */
+    private volatile Map<String, String[]> formParameters;
 
     /**
      * 已校验的字符集
@@ -152,7 +192,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @throws IllegalArgumentException if the request is null
      */
     public RepeatReadRequestWrapper(HttpServletRequest request) throws IOException {
-        this(request, OverflowPolicy.REJECT, -1L);
+        this(request, OverflowPolicy.REJECT, -1L, DEFAULT_MAX_FORM_PARAMETER_COUNT);
     }
 
     /**
@@ -170,7 +210,8 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @since 3.1.0
      */
     public RepeatReadRequestWrapper(HttpServletRequest request, long maxBytes) throws IOException {
-        this(request, OverflowPolicy.REJECT, maxBytes < 0 ? -1L : maxBytes);
+        this(request, OverflowPolicy.REJECT, maxBytes < 0 ? -1L : maxBytes,
+            DEFAULT_MAX_FORM_PARAMETER_COUNT);
     }
 
     /**
@@ -193,15 +234,38 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      */
     public RepeatReadRequestWrapper(HttpServletRequest request, long maxCacheBytes,
         OverflowPolicy policy) throws IOException {
-        this(request, requireNonNull(policy), requireNonNegative(maxCacheBytes));
+        this(request, requireNonNull(policy), requireNonNegative(maxCacheBytes),
+            DEFAULT_MAX_FORM_PARAMETER_COUNT);
+    }
+
+    /**
+     * 构造带缓存上限、溢出策略与表单参数上限的包装器
+     *
+     * <p>表单参数上限同时约束容器解析的查询参数与包装器自行解析的正文参数；超出后忽略后续正文参数并
+     * 记录一次告警，不截断容器已解析的查询参数。其余语义与
+     * {@link #RepeatReadRequestWrapper(HttpServletRequest, long, OverflowPolicy)} 一致。</p>
+     *
+     * @param request               请求对象
+     * @param maxCacheBytes         请求体缓存大小上限（字节），{@code 0} 表示不缓存
+     * @param policy                溢出策略
+     * @param maxFormParameterCount 表单参数最大个数，必须大于 0
+     * @throws RequestBodySizeExceededException 严格模式下请求体超过上限
+     * @throws IllegalArgumentException         请求对象为空、上限为负、策略为空或表单参数上限非正数
+     * @since 3.1.0
+     */
+    public RepeatReadRequestWrapper(HttpServletRequest request, long maxCacheBytes,
+        OverflowPolicy policy, int maxFormParameterCount) throws IOException {
+        this(request, requireNonNull(policy), requireNonNegative(maxCacheBytes),
+            requirePositive(maxFormParameterCount));
     }
 
     @SuppressWarnings("java:S2095")
     private RepeatReadRequestWrapper(HttpServletRequest request, OverflowPolicy policy,
-        long maxCacheBytes) throws IOException {
+        long maxCacheBytes, int maxFormParameterCount) throws IOException {
         super(requireRequest(request));
         this.charset = resolveCharset(request.getCharacterEncoding());
         this.characterEncoding = this.charset.name();
+        this.maxFormParameterCount = maxFormParameterCount;
         long contentLength = super.getRequest().getContentLengthLong();
         int initialCapacity = contentLength > 0
             ? (int) Math.min(contentLength, MAX_INITIAL_BUFFER_SIZE)
@@ -210,10 +274,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         FastByteArrayOutputStream cache = new FastByteArrayOutputStream(initialCapacity);
         CachedBody cached = this.readBody(request, cache, contentLength, maxCacheBytes, policy);
         this.cachedContent = cache;
-        this.cachedBody = cached.body();
-        this.passthrough = cached.passthrough();
-        this.passthroughInputStream = cached.overflowStream();
-        this.formParameters = cached.formBody() ? this.parseFormParameters(cached.body()) : null;
+        this.cachedBody = cached.body;
+        this.passthrough = cached.passthrough;
+        this.passthroughInputStream = cached.overflowStream;
+        this.selfParseFormBody = cached.formBody && !hasUpstreamFormParameters(request);
+        this.formParametersIncludeBody = cached.formBody || cached.containerFormParameters;
     }
 
     private CachedBody readBody(HttpServletRequest request, FastByteArrayOutputStream cache,
@@ -234,9 +299,9 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         FastByteArrayOutputStream cache) throws IOException {
         if (ServletUtils.isForm(request)) {
             this.writeRequestParametersToCachedContent(cache, -1L);
-        } else {
-            StreamUtils.copy(request.getInputStream(), cache);
+            return CachedBody.containerFormCached(cache.toByteArray());
         }
+        StreamUtils.copy(request.getInputStream(), cache);
         return CachedBody.cached(cache.toByteArray());
     }
 
@@ -266,7 +331,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             cache.reset();
             throw new RequestBodySizeExceededException(maxCacheBytes);
         }
-        return CachedBody.cached(cache.toByteArray());
+        return CachedBody.containerFormCached(cache.toByteArray());
     }
 
     /**
@@ -423,92 +488,81 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
     @Override
     public Map<String, String[]> getParameterMap() {
-        return this.formParameters != null ? this.formParameters : super.getParameterMap();
+        return this.selfParseFormBody ? this.parseFormParametersOnce()
+            : super.getParameterMap();
     }
 
     @Override
     public String getParameter(String name) {
-        if (this.formParameters == null) {
+        if (!this.selfParseFormBody) {
             return super.getParameter(name);
         }
-        String[] values = this.formParameters.get(name);
+        String[] values = this.parseFormParametersOnce().get(name);
         return values == null || values.length == 0 ? null : values[0];
     }
 
     @Override
     public String[] getParameterValues(String name) {
-        if (this.formParameters == null) {
+        if (!this.selfParseFormBody) {
             return super.getParameterValues(name);
         }
-        String[] values = this.formParameters.get(name);
+        String[] values = this.parseFormParametersOnce().get(name);
         return values == null ? null : values.clone();
     }
 
     @Override
     public Enumeration<String> getParameterNames() {
-        if (this.formParameters == null) {
+        if (!this.selfParseFormBody) {
             return super.getParameterNames();
         }
-        return Collections.enumeration(this.formParameters.keySet());
+        return Collections.enumeration(this.parseFormParametersOnce().keySet());
     }
 
     /**
-     * 合并容器解析的查询参数与自行解析的正文参数
+     * 延迟解析并缓存自行解析的表单参数
      *
-     * @param body 已完整缓存的表单原始正文
+     * <p>构造期已消费原始请求流，容器据此跳过正文参数解析，此处调用 {@code super.getParameterMap()}
+     * 仅获取容器解析的查询参数。</p>
+     *
      * @return 不可变参数 Map
      */
-    private Map<String, String[]> parseFormParameters(byte[] body) {
-        Map<String, String[]> parameters = new LinkedHashMap<>();
-        Map<String, String[]> containerParameters = super.getParameterMap();
-        if (containerParameters != null) {
-            for (Map.Entry<String, String[]> entry : containerParameters.entrySet()) {
-                String name = entry.getKey();
-                String[] values = entry.getValue();
-                if (name != null && values != null) {
-                    parameters.put(name, values.clone());
+    private Map<String, String[]> parseFormParametersOnce() {
+        Map<String, String[]> parameters = this.formParameters;
+        if (parameters == null) {
+            synchronized (this) {
+                parameters = this.formParameters;
+                if (parameters == null) {
+                    parameters = this.parseFormParameters();
+                    this.formParameters = parameters;
                 }
             }
         }
-        this.appendFormBodyParameters(parameters, new String(body, this.charset));
-        return Collections.unmodifiableMap(parameters);
+        return parameters;
     }
 
-    private void appendFormBodyParameters(Map<String, String[]> parameters, String formBody) {
-        int start = 0;
-        int length = formBody.length();
-        while (start < length) {
-            int separator = formBody.indexOf('&', start);
-            int end = separator < 0 ? length : separator;
-            if (end > start) {
-                this.appendFormParameter(parameters, formBody.substring(start, end));
+    private Map<String, String[]> parseFormParameters() {
+        FormParameterCollector collector = new FormParameterCollector(this.charset,
+            this.maxFormParameterCount);
+        collector.addContainerParameters(super.getParameterMap());
+        collector.addFormBody(new String(this.cachedBody, this.charset));
+        if (collector.isTruncated()) {
+            LOGGER.warn(
+                "Form parameter count exceeds limit ({}), remaining body parameters ignored",
+                this.maxFormParameterCount);
+        }
+        return collector.freeze();
+    }
+
+    private static boolean hasUpstreamFormParameters(HttpServletRequest request) {
+        ServletRequest current = request;
+        while (current instanceof ServletRequestWrapper wrapper) {
+            if (current instanceof RepeatReadRequestWrapper repeat
+                && repeat.formParametersIncludeBody) {
+                return true;
             }
-            start = end + 1;
+            current = wrapper.getRequest();
         }
-    }
-
-    private void appendFormParameter(Map<String, String[]> parameters, String segment) {
-        int separator = segment.indexOf('=');
-        String name = this.decodeFormComponent(separator < 0 ? segment
-            : segment.substring(0, separator));
-        String value = separator < 0 ? ""
-            : this.decodeFormComponent(segment.substring(separator + 1));
-        String[] existing = parameters.get(name);
-        if (existing == null) {
-            parameters.put(name, new String[] {value});
-            return;
-        }
-        String[] merged = Arrays.copyOf(existing, existing.length + 1);
-        merged[existing.length] = value;
-        parameters.put(name, merged);
-    }
-
-    private String decodeFormComponent(String value) {
-        try {
-            return URLDecoder.decode(value, this.charset);
-        } catch (IllegalArgumentException ignored) {
-            return value;
-        }
+        return false;
     }
 
     /**
@@ -662,82 +716,118 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 计算字符串经 URL 编码后的长度，超过 {@code limit} 时提前返回
      *
+     * <p>按 {@link URLEncoder#encode(String, Charset)} 的分段规则统计：连续需要编码的字符作为同一段
+     * 按字符集编码（stateful 字符集在段首只写一次 BOM 或状态头），其余字符直接计 1 个字符长度。</p>
+     *
      * @param value   原始字符串
      * @param charset 字符集
      * @param limit   长度上限（负数表示不限制）
      * @return 编码后长度，超过上限时返回大于上限的值
      */
     private static long encodedLength(String value, Charset charset, long limit) {
-        EncodedLengthCounter counter = new EncodedLengthCounter(charset);
+        EncodedLengthCounter counter = new EncodedLengthCounter(charset, limit);
         int index = 0;
         int valueLength = value.length();
         while (index < valueLength) {
-            char ch = value.charAt(index);
-            if (ch < 0x80) {
-                counter.addAscii(ch);
+            if (isDirectFormChar(value.charAt(index))) {
+                counter.addDirect();
                 index++;
             } else {
-                int charCount = isSurrogatePair(value, index) ? 2 : 1;
-                counter.addNonAscii(value, index, charCount);
-                index += charCount;
+                int chunkStart = index;
+                while (index < valueLength && !isDirectFormChar(value.charAt(index))) {
+                    index++;
+                }
+                counter.addEncodedRange(value, chunkStart, index);
             }
-            if (limit >= 0 && counter.length > limit) {
+            if (counter.exceedsLimit()) {
                 return counter.length;
             }
         }
         return counter.length;
     }
 
-    private static boolean isSurrogatePair(String value, int index) {
-        return Character.isHighSurrogate(value.charAt(index)) && index + 1 < value.length()
-            && Character.isLowSurrogate(value.charAt(index + 1));
+    private static boolean isDirectFormChar(char ch) {
+        return ch == ' ' || ch < 0x80 && isUrlSafeAscii(ch);
+    }
+
+    private static boolean isUrlSafeAscii(char ch) {
+        return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
+            || ch == '-' || ch == '_' || ch == '.' || ch == '*';
     }
 
     private static final class EncodedLengthCounter {
 
         private final Charset charset;
 
-        private final CharBuffer charBuffer = CharBuffer.allocate(2);
+        private final long limit;
 
-        private final ByteBuffer byteBuffer = ByteBuffer.allocate(16);
+        private final ByteBuffer byteBuffer = ByteBuffer.allocate(64);
 
         private CharsetEncoder encoder;
 
         private long length;
 
-        EncodedLengthCounter(Charset charset) {
+        EncodedLengthCounter(Charset charset, long limit) {
             this.charset = charset;
+            this.limit = limit;
         }
 
-        void addAscii(char ch) {
-            this.length += isUrlSafeAscii(ch) || ch == ' ' ? 1L : 3L;
+        void addDirect() {
+            this.length += 1L;
         }
 
-        void addNonAscii(String value, int index, int charCount) {
+        void addEncodedRange(String value, int start, int end) {
             if (this.encoder == null) {
                 this.encoder = this.charset.newEncoder()
                     .onMalformedInput(CodingErrorAction.REPLACE)
                     .onUnmappableCharacter(CodingErrorAction.REPLACE);
             }
-            this.charBuffer.clear();
-            for (int i = 0; i < charCount; i++) {
-                this.charBuffer.put(value.charAt(index + i));
-            }
             this.encoder.reset();
-            this.charBuffer.flip();
             this.byteBuffer.clear();
-            this.encoder.encode(this.charBuffer, this.byteBuffer, false);
-            if (this.charBuffer.hasRemaining()) {
-                // 孤立代理项按替换字符编码，与 URLEncoder 输出长度一致
-                this.encoder.encode(this.charBuffer, this.byteBuffer, true);
+            CharBuffer input = CharBuffer.wrap(value, start, end);
+            boolean endOfInput = false;
+            while (true) {
+                CoderResult result = this.encoder.encode(input, this.byteBuffer, endOfInput);
+                this.collectBytes();
+                if (this.exceedsLimit()) {
+                    return;
+                }
+                if (result.isOverflow()) {
+                    continue;
+                }
+                if (result.isUnderflow()) {
+                    if (endOfInput) {
+                        break;
+                    }
+                    endOfInput = true;
+                    continue;
+                }
+                break;
             }
-            this.length += this.byteBuffer.position() * 3L;
+            this.flush();
         }
-    }
 
-    private static boolean isUrlSafeAscii(char ch) {
-        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-            || ch == '-' || ch == '_' || ch == '.' || ch == '*';
+        private void flush() {
+            while (true) {
+                CoderResult result = this.encoder.flush(this.byteBuffer);
+                this.collectBytes();
+                if (this.exceedsLimit() || !result.isOverflow()) {
+                    return;
+                }
+            }
+        }
+
+        private void collectBytes() {
+            int produced = this.byteBuffer.position();
+            if (produced > 0) {
+                this.length += produced * 3L;
+                this.byteBuffer.clear();
+            }
+        }
+
+        boolean exceedsLimit() {
+            return this.limit >= 0 && this.length > this.limit;
+        }
     }
 
     private static boolean isOctetStream(String contentType) {
@@ -783,6 +873,14 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return policy;
     }
 
+    private static int requirePositive(int maxFormParameterCount) {
+        if (maxFormParameterCount < 1) {
+            throw new IllegalArgumentException("maxFormParameterCount must be positive: "
+                + maxFormParameterCount);
+        }
+        return maxFormParameterCount;
+    }
+
     @Override
     public String getCharacterEncoding() {
         return this.characterEncoding;
@@ -818,29 +916,133 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
     /**
      * 构造期间解析出的请求体缓存结果
-     *
-     * @param body           完整缓存的请求体字节
-     * @param passthrough    是否跳过缓存并直接透传底层请求流
-     * @param overflowStream 未知长度超限时的无损透传流
-     * @param formBody       是否为需由包装器自行解析参数的表单原始正文
      */
-    private record CachedBody(byte[] body, boolean passthrough,
-        ServletInputStream overflowStream, boolean formBody) {
+    private static final class CachedBody {
+
+        private final byte[] body;
+
+        private final boolean passthrough;
+
+        private final ServletInputStream overflowStream;
+
+        private final boolean formBody;
+
+        private final boolean containerFormParameters;
+
+        private CachedBody(byte[] body, boolean passthrough, ServletInputStream overflowStream,
+            boolean formBody, boolean containerFormParameters) {
+            this.body = body;
+            this.passthrough = passthrough;
+            this.overflowStream = overflowStream;
+            this.formBody = formBody;
+            this.containerFormParameters = containerFormParameters;
+        }
 
         static CachedBody cached(byte[] body) {
-            return new CachedBody(body, false, null, false);
+            return new CachedBody(body, false, null, false, false);
+        }
+
+        static CachedBody containerFormCached(byte[] body) {
+            return new CachedBody(body, false, null, false, true);
         }
 
         static CachedBody formCached(byte[] body) {
-            return new CachedBody(body, false, null, true);
+            return new CachedBody(body, false, null, true, false);
         }
 
         static CachedBody skipped() {
-            return new CachedBody(null, true, null, false);
+            return new CachedBody(null, true, null, false, false);
         }
 
         static CachedBody overflow(ServletInputStream overflowStream) {
-            return new CachedBody(null, false, overflowStream, false);
+            return new CachedBody(null, false, overflowStream, false, false);
+        }
+    }
+
+    /**
+     * 合并容器查询参数与自解析正文参数，按上限截断并冻结为不可变参数 Map
+     */
+    private static final class FormParameterCollector {
+
+        private final Charset charset;
+
+        private final int maxParameterCount;
+
+        private final Map<String, List<String>> parameters = new LinkedHashMap<>();
+
+        private int parameterCount;
+
+        private boolean truncated;
+
+        FormParameterCollector(Charset charset, int maxParameterCount) {
+            this.charset = charset;
+            this.maxParameterCount = maxParameterCount;
+        }
+
+        void addContainerParameters(Map<String, String[]> containerParameters) {
+            if (containerParameters == null) {
+                return;
+            }
+            for (Map.Entry<String, String[]> entry : containerParameters.entrySet()) {
+                String name = entry.getKey();
+                String[] values = entry.getValue();
+                if (name == null || values == null) {
+                    continue;
+                }
+                List<String> target = this.parameters.computeIfAbsent(name,
+                    key -> new ArrayList<>());
+                for (String value : values) {
+                    target.add(value);
+                    this.parameterCount++;
+                }
+            }
+        }
+
+        void addFormBody(String formBody) {
+            int start = 0;
+            int length = formBody.length();
+            while (start < length) {
+                int separator = formBody.indexOf('&', start);
+                int end = separator < 0 ? length : separator;
+                if (end > start) {
+                    if (this.parameterCount >= this.maxParameterCount) {
+                        this.truncated = true;
+                        return;
+                    }
+                    this.addSegment(formBody.substring(start, end));
+                }
+                start = end + 1;
+            }
+        }
+
+        private void addSegment(String segment) {
+            int separator = segment.indexOf('=');
+            String name = this.decode(separator < 0 ? segment
+                : segment.substring(0, separator));
+            String value = separator < 0 ? ""
+                : this.decode(segment.substring(separator + 1));
+            this.parameters.computeIfAbsent(name, key -> new ArrayList<>()).add(value);
+            this.parameterCount++;
+        }
+
+        private String decode(String value) {
+            try {
+                return URLDecoder.decode(value, this.charset);
+            } catch (IllegalArgumentException ignored) {
+                return value;
+            }
+        }
+
+        boolean isTruncated() {
+            return this.truncated;
+        }
+
+        Map<String, String[]> freeze() {
+            Map<String, String[]> frozen = new LinkedHashMap<>();
+            for (Map.Entry<String, List<String>> entry : this.parameters.entrySet()) {
+                frozen.put(entry.getKey(), entry.getValue().toArray(new String[0]));
+            }
+            return Collections.unmodifiableMap(frozen);
         }
     }
 
