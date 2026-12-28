@@ -43,7 +43,7 @@ public class MyBatisPlusExtensionProperties {
     private MyBatisPlusIdGeneratorProperties idGenerator;
 
     /**
-     * 分页插件配置
+     * 分页插件配置（默认启用，显式配置 {@code pagination.enabled=false} 可关闭）
      */
     private PaginationProperties pagination = new PaginationProperties();
 

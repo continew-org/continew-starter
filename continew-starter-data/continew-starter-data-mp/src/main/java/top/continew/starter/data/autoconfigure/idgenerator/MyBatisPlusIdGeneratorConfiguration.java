@@ -30,6 +30,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.ResolvableType;
 import top.continew.starter.core.constant.PropertiesConstants;
+import top.continew.starter.core.constant.StringConstants;
 import top.continew.starter.data.idgenerator.MyBatisPlusCosIdIdentifierGenerator;
 
 import jakarta.annotation.PostConstruct;
@@ -49,7 +50,7 @@ public class MyBatisPlusIdGeneratorConfiguration {
         LoggerFactory.getLogger(MyBatisPlusIdGeneratorConfiguration.class);
 
     private static final String ID_GENERATOR_TYPE_PROPERTY =
-        PropertiesConstants.MYBATIS_PLUS_EXTENSION + ".id-generator.type";
+        PropertiesConstants.MYBATIS_PLUS_EXTENSION + StringConstants.DOT + "id-generator.type";
 
     /**
      * 使用雪花算法（使用网卡信息绑定雪花生成器，防止集群雪花 ID 重复）

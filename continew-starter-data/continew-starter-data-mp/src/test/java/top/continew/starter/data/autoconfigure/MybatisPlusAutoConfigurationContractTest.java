@@ -18,6 +18,7 @@ package top.continew.starter.data.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusPropertiesCustomizer;
 import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
 import com.baomidou.mybatisplus.core.incrementer.IdentifierGenerator;
@@ -108,6 +109,30 @@ class MybatisPlusAutoConfigurationContractTest {
                     .hasSize(1)
                     .first()
                     .isInstanceOf(BlockAttackInnerInterceptor.class);
+            });
+    }
+
+    /**
+     * 分页属性传播：db-type、overflow、max-limit 配置应用到内置分页拦截器。
+     */
+    @Test
+    void shouldPropagatePaginationPropertiesToInterceptor() {
+        this.contextRunner
+            .withPropertyValues("mybatis-plus.extension.enabled=true",
+                "mybatis-plus.extension.pagination.db-type=mysql",
+                "mybatis-plus.extension.pagination.overflow=true",
+                "mybatis-plus.extension.pagination.max-limit=500")
+            .run(context -> {
+                List<InnerInterceptor> interceptors = context
+                    .getBean(MybatisPlusInterceptor.class)
+                    .getInterceptors();
+                assertThat(interceptors).hasSize(2);
+                assertThat(interceptors.get(0))
+                    .isInstanceOfSatisfying(PaginationInnerInterceptor.class, pagination -> {
+                        assertThat(pagination.getDbType()).isEqualTo(DbType.MYSQL);
+                        assertThat(pagination.isOverflow()).isTrue();
+                        assertThat(pagination.getMaxLimit()).isEqualTo(500L);
+                    });
             });
     }
 
@@ -216,7 +241,6 @@ class MybatisPlusAutoConfigurationContractTest {
     static class OrderedInterceptorsConfig {
 
         @Bean
-        @Order(20)
         InnerInterceptor orderedCustomInterceptor() {
             return new OrderedCustomInterceptor();
         }
@@ -269,7 +293,7 @@ class MybatisPlusAutoConfigurationContractTest {
 
         @Override
         public int getOrder() {
-            return 20;
+            return 15;
         }
     }
 
