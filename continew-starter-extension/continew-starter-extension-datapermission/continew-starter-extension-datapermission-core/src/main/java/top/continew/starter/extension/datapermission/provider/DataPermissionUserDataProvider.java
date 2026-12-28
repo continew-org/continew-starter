@@ -29,6 +29,10 @@ public interface DataPermissionUserDataProvider {
     /**
      * 是否过滤
      *
+     * <p>无 {@code @DataPermission} 注解的语句不会调用该方法。受保护查询在一次执行中可能调用多次
+     * （分页计数校验与 SQL 改写各一次），实现应基于当前请求上下文返回稳定结果，不要在方法内修改
+     * 状态。</p>
+     *
      * @return true：过滤；false：不过滤
      */
     boolean isFilter();

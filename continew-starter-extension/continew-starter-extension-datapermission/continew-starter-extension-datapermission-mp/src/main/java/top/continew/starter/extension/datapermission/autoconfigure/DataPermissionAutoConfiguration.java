@@ -29,6 +29,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.ResolvableType;
 import top.continew.starter.core.constant.PropertiesConstants;
 import top.continew.starter.extension.datapermission.handler.DefaultDataPermissionHandler;
+import top.continew.starter.extension.datapermission.handler.DefaultDataPermissionInterceptor;
 import top.continew.starter.extension.datapermission.provider.DataPermissionUserDataProvider;
 
 /**
@@ -56,7 +57,7 @@ public class DataPermissionAutoConfiguration {
     @ConditionalOnMissingBean
     public DataPermissionInterceptor dataPermissionInterceptor(
         DataPermissionHandler dataPermissionHandler) {
-        return new DataPermissionInterceptor(dataPermissionHandler);
+        return new DefaultDataPermissionInterceptor(dataPermissionHandler);
     }
 
     /**
