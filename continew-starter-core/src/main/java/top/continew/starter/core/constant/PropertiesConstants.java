@@ -196,6 +196,17 @@ public class PropertiesConstants {
         CONTINEW_STARTER + StringConstants.DOT + "data-permission";
 
     /**
+     * MyBatis-Plus 扩展配置
+     * <p>
+     * 沿用 MyBatis-Plus 上游命名空间，不接 {@link #CONTINEW_STARTER} 前缀。
+     * </p>
+     *
+     * @since 3.1.0
+     */
+    public static final String MYBATIS_PLUS_EXTENSION = "mybatis-plus" + StringConstants.DOT
+        + "extension";
+
+    /**
      * 租户配置
      */
     public static final String TENANT = CONTINEW_STARTER + StringConstants.DOT + "tenant";
