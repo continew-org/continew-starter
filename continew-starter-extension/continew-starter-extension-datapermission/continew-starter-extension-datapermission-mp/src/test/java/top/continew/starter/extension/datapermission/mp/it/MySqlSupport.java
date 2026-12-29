@@ -20,6 +20,7 @@ import cn.hutool.extra.spring.SpringUtil;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
+import com.baomidou.mybatisplus.core.toolkit.PluginUtils;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor;
@@ -31,10 +32,12 @@ import net.sf.jsqlparser.expression.LongValue;
 import org.apache.ibatis.cache.CacheKey;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.executor.statement.StatementHandler;
 import org.apache.ibatis.logging.nologging.NoLoggingImpl;
 import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.SqlCommandType;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.plugin.Intercepts;
 import org.apache.ibatis.plugin.Invocation;
@@ -56,6 +59,7 @@ import top.continew.starter.extension.datapermission.autoconfigure.DataPermissio
 import top.continew.starter.extension.datapermission.model.UserData;
 import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpIgnoredUserMapper;
 import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpUserMapper;
+import top.continew.starter.extension.datapermission.mp.it.mapper.ItDpWriteMapper;
 import top.continew.starter.extension.datapermission.provider.DataPermissionUserDataProvider;
 import top.continew.starter.test.support.ContainerImages;
 
@@ -338,6 +342,12 @@ abstract class MySqlSupport {
             sqlSessionFactory.getConfiguration().addMapper(ItDpIgnoredUserMapper.class);
             return sqlSessionFactory.openSession(true).getMapper(ItDpIgnoredUserMapper.class);
         }
+
+        @Bean
+        ItDpWriteMapper itDpWriteMapper(SqlSessionFactory sqlSessionFactory) {
+            sqlSessionFactory.getConfiguration().addMapper(ItDpWriteMapper.class);
+            return sqlSessionFactory.openSession(true).getMapper(ItDpWriteMapper.class);
+        }
     }
 
     /**
@@ -377,15 +387,29 @@ abstract class MySqlSupport {
     }
 
     /**
-     * 记录 Executor 实际执行的查询语句。
+     * 记录实际执行的语句：查询在 Executor 层记录，写操作在 StatementHandler 预处理后记录改写完成的 SQL。
      */
     @Intercepts({
         @Signature(type = Executor.class, method = "query", args = {MappedStatement.class,
-            Object.class, RowBounds.class, ResultHandler.class, CacheKey.class, BoundSql.class})})
+            Object.class, RowBounds.class, ResultHandler.class, CacheKey.class, BoundSql.class}),
+        @Signature(type = StatementHandler.class, method = "prepare", args = {Connection.class,
+            Integer.class})})
     static final class RecordingInterceptor implements Interceptor {
 
         @Override
         public Object intercept(Invocation invocation) throws Throwable {
+            if (invocation.getTarget() instanceof StatementHandler handler) {
+                Object result = invocation.proceed();
+                PluginUtils.MPStatementHandler mpStatementHandler = PluginUtils
+                    .mpStatementHandler(handler);
+                SqlCommandType commandType = mpStatementHandler.mappedStatement()
+                    .getSqlCommandType();
+                if (commandType == SqlCommandType.UPDATE || commandType == SqlCommandType.DELETE) {
+                    EXECUTED_QUERIES.add(new QueryRecord(mpStatementHandler.mappedStatement()
+                        .getId(), mpStatementHandler.mPBoundSql().sql()));
+                }
+                return result;
+            }
             MappedStatement mappedStatement = (MappedStatement) invocation.getArgs()[0];
             BoundSql boundSql = (BoundSql) invocation.getArgs()[5];
             EXECUTED_QUERIES.add(new QueryRecord(mappedStatement.getId(), boundSql.getSql()));
@@ -394,7 +418,7 @@ abstract class MySqlSupport {
     }
 
     /**
-     * 已执行的查询语句。
+     * 已执行的语句。
      *
      * @param id  statement ID
      * @param sql 执行时的 SQL
