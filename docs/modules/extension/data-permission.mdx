@@ -32,7 +32,7 @@ description: 基于 MyBatis Plus 数据权限插件封装的通用行级数据�
 
 ### 配置
 
-配置属性类为 `top.continew.starter.extension.datapermission.autoconfigure.DataPermissionProperties`，配置前缀为 `continew-starter.data-permission`（见 `PropertiesConstants.java:180`）：
+配置属性类为 `top.continew.starter.extension.datapermission.autoconfigure.DataPermissionProperties`，配置前缀为 `continew-starter.data-permission`（见 `PropertiesConstants.java`）：
 
 | 配置项 | 说明 | 默认值 |
 |:-------|:-----|:-------|
@@ -84,7 +84,7 @@ public class DefaultDataPermissionUserDataProvider implements DataPermissionUser
 ```
 
 <Callout type="warn">
-`DataPermissionUserDataProvider` 是必须由业务方提供的 Bean。未提供时自动配置会抛出 `NoSuchBeanDefinitionException`（见 `DataPermissionAutoConfiguration.java:77-85`），应用无法启动。示例中的 `UserContextHolder` 为业务项目自身的用户上下文组件，需按项目实际情况替换。
+`DataPermissionUserDataProvider` 是必须由业务方提供的 Bean。未提供时自动配置会抛出 `NoSuchBeanDefinitionException`（见 `DataPermissionAutoConfiguration.java`），应用无法启动。示例中的 `UserContextHolder` 为业务项目自身的用户上下文组件，需按项目实际情况替换。
 </Callout>
 
 ### 使用 @DataPermission 注解
@@ -128,8 +128,12 @@ public interface DataPermissionMapper<T> extends BaseMapper<T> {
 
 <Callout type="info">
 为什么没有重写 `selectOne`、`selectPage` 方法？因为它们都依赖 `selectList` 实现，只需重写 `selectList` 即可。
+</Callout>
 
-`deleteById` 的重写签名需与 `BaseMapper#deleteById(Serializable id)` 保持一致，不要添加 `@Param("id")`：逻辑删除配合删除自动填充（如填充 `updateUser`）时，MyBatis Plus 生成的删除语句会按实体参数检查并绑定填充字段，`@Param` 会把参数包装为 Map 而被识别为实体参数，导致填充字段找不到、参数绑定失败。
+`deleteById` 的重写签名需与 `BaseMapper#deleteById(Serializable id)` 保持一致，不要添加 `@Param("id")`。逻辑删除配合删除自动填充（如填充 `updateUser`）时，`@Param("id")` 会把参数包装为 Map；MyBatis Plus 检测到参数包含 `id` 属性后按实体参数生成填充字段绑定，但 Map 中没有填充字段，导致参数绑定失败（`Parameter 'updateUser' not found` 一类错误）。
+
+<Callout type="warn">
+将 `deleteById(Serializable)` 重写为直接执行的 Mapper 方法后，不会经过 `BaseMapper` 默认的实体包装与删除自动填充路径。去掉 `@Param` 后单条逻辑删除可正常执行，但若业务依赖删除自动填充审计字段，应在调用侧显式处理，或改用实体参数。
 </Callout>
 
 `@DataPermission` 注解支持按表结构调整字段映射（见 `DataPermission.java`）：
@@ -206,7 +210,7 @@ MyBatis 的 statement ID 由 Mapper 接口全限定名与方法名组成，不�
 
 ### 自定义权限处理器
 
-如果不想使用默认数据权限处理器，但仍想基于 MyBatis Plus 数据权限插件实现数据权限处理，可自行实现 `com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler` 并将 Bean 注入 Spring 容器，组件会自动识别加载（自动配置上的 `@ConditionalOnMissingBean` 保证自定义 Bean 优先，见 `DataPermissionAutoConfiguration.java:66-70`）。
+如果不想使用默认数据权限处理器，但仍想基于 MyBatis Plus 数据权限插件实现数据权限处理，可自行实现 `com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler` 并将 Bean 注入 Spring 容器，组件会自动识别加载（自动配置上的 `@ConditionalOnMissingBean` 保证自定义 Bean 优先，见 `DataPermissionAutoConfiguration.java`）。
 
 ```java
 import com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler;
