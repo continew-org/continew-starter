@@ -122,12 +122,14 @@ public interface DataPermissionMapper<T> extends BaseMapper<T> {
      */
     @DataPermission
     @Override
-    int deleteById(@Param("id") Serializable id);
+    int deleteById(Serializable id);
 }
 ```
 
 <Callout type="info">
 为什么没有重写 `selectOne`、`selectPage` 方法？因为它们都依赖 `selectList` 实现，只需重写 `selectList` 即可。
+
+`deleteById` 的重写签名需与 `BaseMapper#deleteById(Serializable id)` 保持一致，不要添加 `@Param("id")`：逻辑删除配合删除自动填充（如填充 `updateUser`）时，MyBatis Plus 生成的删除语句会按实体参数检查并绑定填充字段，`@Param` 会把参数包装为 Map 而被识别为实体参数，导致填充字段找不到、参数绑定失败。
 </Callout>
 
 `@DataPermission` 注解支持按表结构调整字段映射（见 `DataPermission.java`）：
