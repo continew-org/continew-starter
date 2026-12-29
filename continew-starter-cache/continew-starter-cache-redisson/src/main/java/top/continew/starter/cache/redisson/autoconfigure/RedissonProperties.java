@@ -43,9 +43,9 @@ public class RedissonProperties {
     private String keyPrefix;
 
     /**
-     * Redis 模式
+     * Redis 模式，未配置时沿用 Redisson 自动配置推断出的模式，无既有模式则为单机
      */
-    private Mode mode = Mode.SINGLE;
+    private Mode mode;
 
     /**
      * 单机服务配置

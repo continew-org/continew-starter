@@ -25,25 +25,59 @@ spring:
     redisson:
       # 是否启用（默认 true）
       enabled: true
-      # Redis 部署模式：SINGLE（单机，默认）/ CLUSTER（集群）/ SENTINEL（哨兵）
-      mode: SINGLE
-      # 缓存键统一前缀（可选）
+      # Redis 部署模式：SINGLE（单机）/ CLUSTER（集群）/ SENTINEL（哨兵）
+      # 不配置时沿用 Redisson 自动配置已初始化的模式；无既有模式时按 SINGLE 处理
+      # mode: SINGLE
+      # 缓存键统一前缀（可选，非空白时生效）
       key-prefix: myapp
 ```
 
 | 配置项 | 说明 | 默认值 |
 |:-------|:-----|:-------|
 | `spring.data.redisson.enabled` | 是否启用 Redisson 自动配置（不配即启用） | `true` |
-| `spring.data.redisson.mode` | 部署模式：`SINGLE` / `CLUSTER` / `SENTINEL` | `SINGLE` |
+| `spring.data.redisson.mode` | 部署模式：`SINGLE` / `CLUSTER` / `SENTINEL` | 无（沿用 Redisson 自动配置模式，无既有模式时为 `SINGLE`） |
 | `spring.data.redisson.key-prefix` | 缓存键统一前缀，通过 `NameMapper` 实现 | 无 |
 | `spring.data.redisson.single-server-config` | Redisson 原生单机配置（`SingleServerConfig`） | 无 |
 | `spring.data.redisson.cluster-servers-config` | Redisson 原生集群配置（`ClusterServersConfig`） | 无 |
 | `spring.data.redisson.sentinel-servers-config` | Redisson 原生哨兵配置（`SentinelServersConfig`） | 无 |
 
-连接参数（地址、密码、database 等）默认复用 `spring.data.redis.*` 的配置；`xxx-server-config` 中显式设置的值优先。集群与哨兵模式下节点地址的取值顺序为：
+`key-prefix` 非空白时通过 `NameMapper` 为缓存键统一加前缀，空白时不启用（不会替换已有的名称映射）。
 
-1. `spring.data.redisson.cluster-servers-config.node-addresses` / `sentinel-servers-config.sentinel-addresses`；
-2. 否则回退到 `spring.data.redis.cluster.nodes` / `spring.data.redis.sentinel.nodes`。
+### 模式解析
+
+Redisson 官方自动配置会先根据 `spring.data.redis.*` 声明的拓扑（`cluster.nodes` / `sentinel.*`，均未声明时为单机）初始化 `Config`，本模块的配置定制器在其后执行：
+
+- 未配置 `spring.data.redisson.mode`（默认未设置）时沿用已初始化的模式；
+- 显式配置的 `mode` 与已初始化模式不一致时（包括显式 `SINGLE` 与已初始化的 `CLUSTER` / `SENTINEL`），启动阶段抛出 `IllegalStateException`，避免连接拓扑与声明不一致；
+- 不存在既有模式时（如单独使用配置定制器的场景），未配置 `mode` 按 `SINGLE` 处理。
+
+<Callout type="warn">
+使用集群或哨兵时，需要在 `spring.data.redis.cluster.nodes` 或 `spring.data.redis.sentinel.*` 中声明对应拓扑，使 Redisson 官方自动配置以对应模式初始化 `Config`。官方自动配置按单机初始化时（如仅配置 `spring.data.redisson.cluster-servers-config` 而缺少 `spring.data.redis.cluster.nodes`），若同时显式配置了 `mode=CLUSTER` / `mode=SENTINEL` 会因模式冲突启动失败；未配置 `mode` 则沿用单机模式，`xxx-server-config` 中的集群/哨兵节点不会生效。
+</Callout>
+
+### 连接参数回退
+
+连接参数（地址、凭据、库号等）优先使用 `xxx-server-config` 中的显式配置，其余按以下顺序回退，已有非空值不会被基础配置覆盖：
+
+- 单机地址：`spring.data.redisson.single-server-config.address` > 已初始化的 Redisson 地址 > `spring.data.redis.url` > `spring.data.redis.host` + `port`（`spring.data.redis.ssl.enabled=true` 时使用 `rediss://`）；
+- 集群/哨兵节点：`spring.data.redisson.cluster-servers-config.node-addresses` / `sentinel-servers-config.sentinel-addresses` > `spring.data.redis.cluster.nodes` / `spring.data.redis.sentinel.nodes`；均为空时抛出 `IllegalStateException` 并提示对应配置键；
+- 哨兵 master 名称：`spring.data.redisson.sentinel-servers-config.master-name` > 已初始化的 master 名称 > `spring.data.redis.sentinel.master`；均为空时抛出 `IllegalStateException`；
+- 凭据：`xxx-server-config.username` / `password` > 已初始化的 Redisson 凭据 > `spring.data.redis.username` / `password`，写入 Redisson `Config` 根层（根层凭据优先于服务配置层）；
+- 单机/哨兵库号：`xxx-server-config.database`（非 0）> 已初始化的非 0 库号 > `spring.data.redis.database`；显式 `database=0` 视为未设置，不会覆盖已初始化的非 0 库号；
+- 集群库号：Redis Cluster 只支持 DB 0，不参与 `spring.data.redis.database` 回退，保持已初始化的库号（通常为 0），仅采用 `cluster-servers-config.database` 中显式配置的非 0 值。
+
+地址与节点会去除首尾空白、忽略空白节点，缺少协议前缀时按 `redis://` / `rediss://` 补齐；已有协议前缀统一归一为小写（如 `REDIS://Host:6379` 归一为 `redis://Host:6379`），主机与路径大小写保持不变，且前缀判断不受系统 Locale 影响。
+
+合并 `xxx-server-config` 时按环境实际绑定的顶层配置键识别显式配置：键名去除 `-` / `_` 并转小写后与属性名比较，因此 kebab-case（如 `connection-pool-size`）、snake_case（如 `connection_pool_size`）与 camelCase / 混合大小写（如 `connectionPoolSize`、`ClientName`）均可识别，并支持嵌套绑定。显式配置的值即使等于 Redisson 默认值（如 `timeout=3000`、`retry-attempts=4`、`connection-pool-size=64`）也会写入并覆盖 Redisson 自动配置已初始化的参数；未配置的字段保留已初始化值。未被环境绑定为显式配置的非标量对象字段按内容比较，内容与默认值不同才覆盖；内容比较通过 `BeanUtil.beanToMap` 比较顶层属性，嵌套对象按 `equals` 比较，不做深度递归。节点地址列表可被后续 `RedissonAutoConfigurationCustomizer` 继续追加。
+
+<Callout type="warn">
+从 3.1.0 之前的版本升级时，以下行为变化可能影响既有配置：
+
+- 显式配置优先：`xxx-server-config` 中显式配置的值（即使等于 Redisson 默认值，如 `timeout=3000`）会覆盖 Redisson 自动配置已初始化的参数；此前依赖“等于默认值被忽略”来沿用 `spring.data.redis.*` 初始化值的配置，需要移除对应的显式配置。
+- 模式冲突：显式配置 `spring.data.redisson.mode` 且与 Redisson 自动配置已初始化的模式不一致时启动失败，需调整 `mode` 或移除冲突的 `spring.data.redis.*` 拓扑配置。
+- 集群库号：Redis Cluster 只支持 DB 0，`cluster-servers-config.database` 不再继承 `spring.data.redis.database`，仅采用 `cluster-servers-config.database` 中显式配置的非 0 值。
+- 节点协议大小写：节点地址已有协议前缀会统一归一为小写（如 `REDIS://Host:6379` 归一为 `redis://Host:6379`），主机与路径大小写保持不变。
+</Callout>
 
 ## 使用 RedisUtils
 
@@ -76,6 +110,8 @@ public class Demo {
 - 集合：List（`setList` / `getList`）、Hash（`hSet` / `hGet` / `hGetAll` 等）、ZSet（`zAdd` / `zRangeByScore` 等）；
 - 限流：`rateLimit`（基于 `RRateLimiter`）；
 - 消息发布订阅：`publish` / `subscribe`。
+
+`RedisUtils` 与 `RedisLockUtils` 首次使用时从 Spring 容器惰性获取 `RedissonClient`，客户端已关闭或正在关闭时会重新获取；容器中缺少 `RedissonClient` 时抛出 `IllegalStateException`。
 
 ## 使用 RedisLockUtils
 

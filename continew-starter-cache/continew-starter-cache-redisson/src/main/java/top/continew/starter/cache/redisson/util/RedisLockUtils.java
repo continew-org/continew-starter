@@ -47,7 +47,7 @@ public class RedisLockUtils implements AutoCloseable {
     /**
      * Redisson 客户端
      */
-    // 双重检查锁定的单例引用，volatile 保证可见性与有序性；RedissonClient 自身线程安全（S3077 保守误报）
+    // 双重检查锁定的客户端引用，volatile 保证可见性与有序性；RedissonClient 自身线程安全
     @SuppressWarnings("java:S3077")
     private static volatile RedissonClient client;
 
@@ -67,14 +67,20 @@ public class RedisLockUtils implements AutoCloseable {
      * @return RedissonClient实例
      */
     private static RedissonClient getClient() {
-        if (client == null) {
+        RedissonClient current = client;
+        if (current == null || current.isShutdown() || current.isShuttingDown()) {
             synchronized (RedisLockUtils.class) {
-                if (client == null) {
-                    client = SpringUtils.getBean(RedissonClient.class, false);
+                current = client;
+                if (current == null || current.isShutdown() || current.isShuttingDown()) {
+                    current = SpringUtils.getBean(RedissonClient.class, true);
+                    if (current == null) {
+                        throw new IllegalStateException("RedissonClient bean is not available");
+                    }
+                    client = current;
                 }
             }
         }
-        return client;
+        return current;
     }
 
     /**
@@ -85,7 +91,7 @@ public class RedisLockUtils implements AutoCloseable {
      * @param timeout    获取锁超时时间
      * @param unit       时间单位
      */
-    // 锁的释放由 close()/unlock() 在锁确实持有时负责；获取失败或中断时本就未加锁，不应在构造函数内释放（S2222 误报）
+    // 获取失败或中断时未实际持有锁，锁的释放由 close() 在持有锁时负责
     @SuppressWarnings("java:S2222")
     private RedisLockUtils(RLock lock, long expireTime, long timeout, TimeUnit unit) {
         this.lock = lock;
