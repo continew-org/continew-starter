@@ -130,7 +130,7 @@ public class MultiLevelCacheProperties {
     public static class Local {
 
         /**
-         * 写入后过期时长（null 表示永不过期）
+         * 写入后过期时长（null 或非正值表示不限制本地过期）
          */
         private Duration expireAfterWrite = Duration.ofHours(2);
 
@@ -139,12 +139,23 @@ public class MultiLevelCacheProperties {
          */
         private long limit = 1000;
 
+        /**
+         * 是否显式配置了写入后过期时长（区分未配置与显式覆盖，供单 cache spec 合并全局配置）
+         */
+        private boolean expireAfterWriteConfigured;
+
+        /**
+         * 是否显式配置了最大缓存元素数（区分未配置与显式覆盖，供单 cache spec 合并全局配置）
+         */
+        private boolean limitConfigured;
+
         public Duration getExpireAfterWrite() {
             return expireAfterWrite;
         }
 
         public void setExpireAfterWrite(Duration expireAfterWrite) {
             this.expireAfterWrite = expireAfterWrite;
+            this.expireAfterWriteConfigured = true;
         }
 
         public long getLimit() {
@@ -153,6 +164,27 @@ public class MultiLevelCacheProperties {
 
         public void setLimit(long limit) {
             this.limit = limit;
+            this.limitConfigured = true;
+        }
+
+        /**
+         * 是否显式配置了写入后过期时长
+         *
+         * @return 是否显式配置
+         * @since 3.1.0
+         */
+        public boolean resolveExpireAfterWriteConfigured() {
+            return expireAfterWriteConfigured;
+        }
+
+        /**
+         * 是否显式配置了最大缓存元素数
+         *
+         * @return 是否显式配置
+         * @since 3.1.0
+         */
+        public boolean resolveLimitConfigured() {
+            return limitConfigured;
         }
     }
 
@@ -162,15 +194,26 @@ public class MultiLevelCacheProperties {
     public static class Remote {
 
         /**
-         * 写入后过期时长（null 表示沿用 spring.cache.redis.time-to-live 的 Spring Cache 配置，
-         * 显式设置后覆盖该配置）
+         * 写入后过期时长（未显式配置或显式置空时沿用 spring.cache.redis.time-to-live 的
+         * Spring Cache 配置，显式设置后覆盖该配置）
          */
         private Duration expireAfterWrite;
 
         /**
-         * 是否缓存空值（缓存空值可防止缓存穿透）
+         * 是否缓存空值（未显式配置时沿用 spring.cache.redis.cache-null-values 的 Spring
+         * Cache 配置，显式设置后覆盖该配置）
          */
         private boolean cacheNullValues = true;
+
+        /**
+         * 是否显式配置了写入后过期时长（区分未配置与显式覆盖，供单 cache spec 合并全局配置）
+         */
+        private boolean expireAfterWriteConfigured;
+
+        /**
+         * 是否显式配置了空值缓存开关（区分未配置与显式覆盖，供单 cache spec 继承全局配置）
+         */
+        private boolean cacheNullValuesConfigured;
 
         public Duration getExpireAfterWrite() {
             return expireAfterWrite;
@@ -178,14 +221,43 @@ public class MultiLevelCacheProperties {
 
         public void setExpireAfterWrite(Duration expireAfterWrite) {
             this.expireAfterWrite = expireAfterWrite;
+            this.expireAfterWriteConfigured = true;
         }
 
+        /**
+         * 配置字段的空值缓存开关（实际生效策略需结合显式配置标记解析，见
+         * {@link #resolveCacheNullValues()}）
+         *
+         * @return 配置字段值
+         */
         public boolean isCacheNullValues() {
             return cacheNullValues;
         }
 
         public void setCacheNullValues(boolean cacheNullValues) {
             this.cacheNullValues = cacheNullValues;
+            this.cacheNullValuesConfigured = true;
+        }
+
+        /**
+         * 是否显式配置了写入后过期时长
+         *
+         * @return 是否显式配置
+         * @since 3.1.0
+         */
+        public boolean resolveExpireAfterWriteConfigured() {
+            return expireAfterWriteConfigured;
+        }
+
+        /**
+         * 返回显式配置的空值缓存开关，未显式配置时返回 {@code null}（spec 继承全局，全局沿用
+         * Spring Cache 配置）
+         *
+         * @return 显式配置值或 {@code null}
+         * @since 3.1.0
+         */
+        public Boolean resolveCacheNullValues() {
+            return cacheNullValuesConfigured ? cacheNullValues : null;
         }
     }
 

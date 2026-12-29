@@ -35,10 +35,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>
  * 读取：L1 命中直接返回；L1 未命中查询 L2，命中则回填 L1。
- * 写入：先写 L2 再写 L1（L1 过期时间不超过 L2），写成后广播 L1 失效消息。
- * 失效：清除 L1、L2 并向集群广播 L1 失效消息。
- * 降级：L2 故障时读、写、失效降级为仅本地缓存；但 putIfAbsent 的跨节点互斥无法在本地实现，
- * 降级期间一律抛出异常（见 {@link #putIfAbsent(Object, Object)}）。
+ * 写入：先写 L2 再写 L1（L1 过期时间不超过 L2），成功后广播 L1 失效消息。
+ * 失效：清除 L2 与 L1，成功后向集群广播 L1 失效消息。
+ * 降级：L2 故障时读、写、失效降级为仅本地缓存，L2 未变更时不广播 L1 失效消息；
+ * 但 putIfAbsent 的跨节点互斥无法在本地实现，降级期间一律抛出异常
+ * （见 {@link #putIfAbsent(Object, Object)}）。
  * </p>
  *
  * @author KAI
@@ -96,7 +97,7 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
     }
 
     /**
-     * 构建本地缓存（L1 过期时间取 local/remote 两者较小值，避免 L1 比 L2 活得久）
+     * 构建本地缓存（L1 过期时间取 local/remote 两者较小正值，避免 L1 比 L2 活得久）
      *
      * @param localConfig 本地缓存配置
      * @param redisCache  远程缓存（用于求取 L2 TTL）
@@ -110,7 +111,7 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
             .recordStats();
         Duration localTtl = localConfig.getExpireAfterWrite();
         Duration ttl = minTtl(localTtl, resolveRemoteTtl(redisCache));
-        if (ttl != null && !ttl.isNegative() && !ttl.isZero()) {
+        if (ttl != null) {
             builder.expireAfterWrite(ttl);
         }
         return builder.build();
@@ -143,14 +144,28 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
         return String.valueOf(key);
     }
 
+    /**
+     * 合并 L1 与 L2 的有效过期时长：非正时长与 null 一样视为未设置过期（与 Redis 契约一致，
+     * Caffeine 不设置 expireAfterWrite），仅一方为正值时沿用该值，均为正值时取较小值。
+     *
+     * @param localTtl  本地过期时长（null 或非正值表示不限制本地过期）
+     * @param remoteTtl 远程过期时长（null 或非正值表示不限制远程过期）
+     * @return 有效过期时长，无过期约束时返回 null
+     */
     private static Duration minTtl(Duration localTtl, Duration remoteTtl) {
-        if (localTtl == null) {
-            return remoteTtl;
+        Duration effectiveLocal = isPositive(localTtl) ? localTtl : null;
+        Duration effectiveRemote = isPositive(remoteTtl) ? remoteTtl : null;
+        if (effectiveLocal == null) {
+            return effectiveRemote;
         }
-        if (remoteTtl == null || remoteTtl.isNegative() || remoteTtl.isZero()) {
-            return localTtl;
+        if (effectiveRemote == null) {
+            return effectiveLocal;
         }
-        return localTtl.compareTo(remoteTtl) <= 0 ? localTtl : remoteTtl;
+        return effectiveLocal.compareTo(effectiveRemote) <= 0 ? effectiveLocal : effectiveRemote;
+    }
+
+    private static boolean isPositive(Duration duration) {
+        return duration != null && !duration.isZero() && !duration.isNegative();
     }
 
     @Override
@@ -248,24 +263,32 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
 
     @Override
     public void evict(Object key) {
+        boolean remoteEvicted = false;
         try {
             redisCache.evict(key);
+            remoteEvicted = true;
         } catch (RuntimeException e) {
             handleRemoteFailure("evict", key, e);
         }
         evictLocal(key);
-        publishInvalidation(key, false);
+        if (remoteEvicted) {
+            publishInvalidation(key, false);
+        }
     }
 
     @Override
     public void clear() {
+        boolean remoteCleared = false;
         try {
             redisCache.clear();
+            remoteCleared = true;
         } catch (RuntimeException e) {
             handleRemoteFailure("clear", null, e);
         }
         clearLocal();
-        publishInvalidation(null, true);
+        if (remoteCleared) {
+            publishInvalidation(null, true);
+        }
     }
 
     /**

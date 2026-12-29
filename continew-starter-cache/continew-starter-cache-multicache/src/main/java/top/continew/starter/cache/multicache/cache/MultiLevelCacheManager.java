@@ -26,9 +26,11 @@ import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.cache.RedisCacheWriter;
 import top.continew.starter.cache.multicache.autoconfigure.MultiLevelCacheProperties;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Objects;
 
 /**
  * 多级缓存管理器
@@ -66,11 +68,11 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
         this.dynamic = initialCacheNames == null;
         this.initialCacheNames = initialCacheNames == null
             ? Collections.emptyList()
-            : new ArrayList<>(initialCacheNames);
-        if (initialCacheNames != null) {
+            : initialCacheNames.stream().filter(Objects::nonNull).distinct().toList();
+        if (initialCacheNames != null && properties.getSpecs() != null) {
             // 校验 specs 中配置的 cacheName 是否已注册
             for (String specName : properties.getSpecs().keySet()) {
-                if (!initialCacheNames.contains(specName)) {
+                if (!this.initialCacheNames.contains(specName)) {
                     LOGGER.warn("[ContiNew Starter] - Cache spec '{}' is not in registered cache "
                         + "names, please check your configuration.", specName);
                 }
@@ -93,32 +95,107 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
     }
 
     private MultiLevelCache createMultiLevelCache(String cacheName) {
-        MultiLevelCacheProperties.CacheSpec spec = properties.getSpecs().get(cacheName);
-        MultiLevelCacheProperties.Local localConfig = spec != null && spec.getLocal() != null
-            ? spec.getLocal()
-            : properties.getLocal();
-        // 构建 L2（RedisCache）：先应用全局 remote 配置，再按 cacheName 覆盖
-        RedisCacheConfiguration redisConfig = redisCacheFactory.getDefaultCacheConfiguration();
-        MultiLevelCacheProperties.Remote globalRemote = properties.getRemote();
-        if (globalRemote.getExpireAfterWrite() != null) {
-            redisConfig = redisConfig.entryTtl(globalRemote.getExpireAfterWrite());
-        }
-        if (!globalRemote.isCacheNullValues()) {
-            redisConfig = redisConfig.disableCachingNullValues();
-        }
-        if (spec != null && spec.getRemote() != null) {
-            MultiLevelCacheProperties.Remote remote = spec.getRemote();
-            if (remote.getExpireAfterWrite() != null) {
-                redisConfig = redisConfig.entryTtl(remote.getExpireAfterWrite());
-            }
-            if (!remote.isCacheNullValues()) {
-                redisConfig = redisConfig.disableCachingNullValues();
-            }
-        }
+        MultiLevelCacheProperties.CacheSpec spec = properties.getSpecs() == null
+            ? null
+            : properties.getSpecs().get(cacheName);
+        MultiLevelCacheProperties.Local localConfig = resolveLocalConfig(spec);
+        RedisCacheConfiguration redisConfig = resolveRedisCacheConfiguration(spec);
         RedisCache redisCache = redisCacheFactory.createRedisCache(cacheName, redisConfig);
         LOGGER.debug("[ContiNew Starter] - Created multi-level cache '{}'.", cacheName);
         return new MultiLevelCache(cacheName, localConfig, redisCache, invalidationPublisher,
             properties.isDegradeOnRedisFailure());
+    }
+
+    /**
+     * 合并全局与单 cache 的本地配置：仅显式配置过的项覆盖全局，其余继承全局默认值
+     *
+     * @param spec 单 cache 覆盖配置（可为 null）
+     * @return 合并后的本地配置
+     */
+    private MultiLevelCacheProperties.Local resolveLocalConfig(
+        MultiLevelCacheProperties.CacheSpec spec) {
+        MultiLevelCacheProperties.Local globalLocal = properties.getLocal() != null
+            ? properties.getLocal()
+            : new MultiLevelCacheProperties.Local();
+        MultiLevelCacheProperties.Local specLocal = spec == null ? null : spec.getLocal();
+        MultiLevelCacheProperties.Local merged = new MultiLevelCacheProperties.Local();
+        merged.setExpireAfterWrite(specLocal != null && specLocal
+            .resolveExpireAfterWriteConfigured()
+                ? specLocal.getExpireAfterWrite()
+                : globalLocal.getExpireAfterWrite());
+        merged.setLimit(specLocal != null && specLocal.resolveLimitConfigured()
+            ? specLocal.getLimit()
+            : globalLocal.getLimit());
+        return merged;
+    }
+
+    /**
+     * 合并全局与单 cache 的远程配置：spec 显式设置的 TTL 与空值策略优先，否则继承全局显式
+     * 配置；全局与 spec 均未显式配置时沿用 Spring Cache 传入的 RedisCacheConfiguration
+     * （spring.cache.redis.time-to-live / cache-null-values）
+     *
+     * @param spec 单 cache 覆盖配置（可为 null）
+     * @return 合并后的 Redis 缓存配置
+     */
+    private RedisCacheConfiguration resolveRedisCacheConfiguration(
+        MultiLevelCacheProperties.CacheSpec spec) {
+        RedisCacheConfiguration config = redisCacheFactory.getDefaultCacheConfiguration();
+        MultiLevelCacheProperties.Remote globalRemote = properties.getRemote();
+        MultiLevelCacheProperties.Remote specRemote = spec == null ? null : spec.getRemote();
+        Duration remoteTtl = resolveRemoteTtl(globalRemote, specRemote);
+        if (remoteTtl != null) {
+            config = config.entryTtl(remoteTtl);
+        }
+        Boolean cacheNullValues = resolveCacheNullValues(globalRemote, specRemote);
+        if (cacheNullValues == null) {
+            return config;
+        }
+        if (!cacheNullValues) {
+            return config.getAllowCacheNullValues() ? config.disableCachingNullValues() : config;
+        }
+        return config.getAllowCacheNullValues() ? config : allowNullValues(config);
+    }
+
+    private static Duration resolveRemoteTtl(MultiLevelCacheProperties.Remote globalRemote,
+        MultiLevelCacheProperties.Remote specRemote) {
+        if (specRemote != null && specRemote.resolveExpireAfterWriteConfigured()) {
+            return specRemote.getExpireAfterWrite();
+        }
+        if (globalRemote != null && globalRemote.resolveExpireAfterWriteConfigured()) {
+            return globalRemote.getExpireAfterWrite();
+        }
+        return null;
+    }
+
+    private static Boolean resolveCacheNullValues(
+        MultiLevelCacheProperties.Remote globalRemote,
+        MultiLevelCacheProperties.Remote specRemote) {
+        if (specRemote != null) {
+            Boolean specValue = specRemote.resolveCacheNullValues();
+            if (specValue != null) {
+                return specValue;
+            }
+        }
+        return globalRemote == null ? null : globalRemote.resolveCacheNullValues();
+    }
+
+    /**
+     * RedisCacheConfiguration 不可变且没有开启空值缓存的入口，基于原配置重建并保留其余设置
+     *
+     * @param source 原配置
+     * @return 允许缓存空值的新配置
+     */
+    private static RedisCacheConfiguration allowNullValues(RedisCacheConfiguration source) {
+        RedisCacheConfiguration rebuilt = RedisCacheConfiguration.defaultCacheConfig()
+            .serializeKeysWith(source.getKeySerializationPair())
+            .serializeValuesWith(source.getValueSerializationPair())
+            .computePrefixWith(source.getKeyPrefix())
+            .entryTtl(source.getTtlFunction());
+        rebuilt = rebuilt.withConversionService(source.getConversionService());
+        if (source.isTimeToIdleEnabled()) {
+            rebuilt = rebuilt.enableTimeToIdle();
+        }
+        return source.usePrefix() ? rebuilt : rebuilt.disableKeyPrefix();
     }
 
     /**

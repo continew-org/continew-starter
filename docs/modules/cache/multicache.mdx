@@ -3,7 +3,7 @@ title: 多级缓存
 description: continew-starter-cache-multicache 提供多级缓存（Caffeine L1 + Redis L2）解决方案，原生 Spring Cache 注解，支持集群 L1 失效广播、防击穿、空值缓存与 Redis 故障降级，L2 复用 Spring Cache 序列化配置。
 ---
 
-`continew-starter-cache-multicache` 提供多级缓存（Caffeine L1 + Redis L2）解决方案。在 Spring Cache 标准注解（`@Cacheable` / `@CacheEvict` / `@CachePut`）之上叠加本地缓存层：读路径 L1 命中直接返回、未命中查 L2 后回填；写路径先写 L2 再写 L1（L1 TTL 不超过 L2），**写入成功后同样广播 L1 失效**；多节点部署时通过 Redis 广播 L1 失效消息保持各节点最终一致。引入依赖即自动装配。
+`continew-starter-cache-multicache` 提供多级缓存（Caffeine L1 + Redis L2）解决方案。在 Spring Cache 标准注解（`@Cacheable` / `@CacheEvict` / `@CachePut`）之上叠加本地缓存层：读路径 L1 命中直接返回、未命中查 L2 后回填；写路径先写 L2 再写 L1（L1 TTL 不超过 L2），**写入成功后同样广播 L1 失效**；多节点部署时通过 Redis 广播 L1 失效消息保持各节点最终一致，广播消息对 cacheName 中的 `%` 与 `|` 做转义、未知 cacheName 的消息直接忽略（不触发动态创建缓存）。引入依赖即自动装配。
 
 <Callout type="warning">
 从 2.x 的 JetCache 迁移到本模块时，升级前必须清空 Redis 中的存量缓存。2.x 的两级缓存默认以 JDK 序列化将缓存值写入 Redis（JetCache `ExternalCacheConfig` 默认 `JavaValueEncoder`），本模块以 Jackson 3 JSON 编码读取，两者互不兼容，旧值会读取失败。
@@ -49,14 +49,18 @@ continew-starter:
       remote:
         # 写入后过期时长（默认不设置，沿用 spring.cache.redis.time-to-live；显式设置后覆盖）
         # expire-after-write: 2h
-        # 是否缓存空值（缓存空值可防止缓存穿透，默认 true）
-        cache-null-values: true
-      # 按 cacheName 单独覆盖配置（示例）：
+        # 是否缓存空值（默认不设置，沿用 spring.cache.redis.cache-null-values；显式设置后覆盖）
+        # cache-null-values: false
+      # 按 cacheName 单独覆盖配置（未显式配置的项继承全局配置）
       # specs:
       #   "USER:":
       #     local: { expire-after-write: 30m, limit: 5000 }
       #     remote: { expire-after-write: 2h }
 ```
+
+`specs` 只覆盖显式配置的项，其余继承全局配置：例如单 cache 只配置 `local.limit` 时，`local.expire-after-write` 仍取全局值；只配置 `remote.expire-after-write` 时，`remote.cache-null-values` 仍取全局值。本地过期时长传入 `null` 或非正值视为不限制本地过期（与 Redis TTL 契约一致）；L1 实际过期时间取本地与远程正值 TTL 的较小值。
+
+远程 `expire-after-write` 与 `cache-null-values` 未显式配置时沿用 Spring Cache 的 `spring.cache.redis.time-to-live` / `spring.cache.redis.cache-null-values`（包括全局与 spec 均未显式配置），starter 显式配置才覆盖；spec 显式将 `remote.expire-after-write` 置空可回退到 Spring Cache 的 TTL 配置，而不是继承全局 TTL。
 
 ## 使用 Spring Cache 注解
 
@@ -82,10 +86,12 @@ public class DemoService {
 
 `@MultiCacheRefresh` 标注在 `@Cacheable` 方法上，方法首次正常调用后按设定周期在后台线程自动刷新缓存：刷新时先失效该键，再经 Spring 代理重放方法完成回源与写回（等效 JetCache 的 `@CacheRefresh`）。
 
-刷新任务按「方法 + 实参」注册：同一方法 + 同一参数组合只注册一个任务，**每个方法最多 64 个任务**、全局最多 1024 个。达到上限时淘汰该范围内最久未被调用的任务并输出 WARN，新任务照常注册，因此参数取值发散的方法不会挤占其他方法（含参数固定的方法）的名额。参数几乎每次都不同的方法不适合本注解，请改用定时任务主动调用 `CacheUtils.put`。
+刷新任务按「方法 + 实参值」注册：同一方法 + 同一参数组合只注册一个任务，数组与可变参数会在注册时递归拷贝快照，并在每次刷新重放前从快照重新复制实参；任务标识与日志只输出方法签名和参数摘要，不输出方法实参。刷新任务按注册时参数快照重放，被刷新方法不得依赖修改入参数组或可变对象（例如修改入参数组元素、可变集合内容）；调用方也应使用不可变实参，调用后继续修改可变实参对象会导致无法匹配原任务。自引用或嵌套过深的数组会以占位标记降级快照：`Object[]` 等元素类型可直接容纳标记的数组保留标记，`Object[][]` 等多维/类型化数组在元素类型无法容纳标记时降级为携带标记的兼容占位数组（无法承载标记的引用元素降级为 `null`），避免递归溢出且不影响业务方法本身执行。重放参数中的降级占位（含 `null`）可能导致刷新失败重试，被刷新方法需容忍占位值。**每个方法最多 64 个任务**、全局最多 1024 个。达到上限时淘汰该范围内最久未被调用的任务并输出 WARN，新任务照常注册，因此参数取值发散的方法不会挤占其他方法（含参数固定的方法）的名额。参数几乎每次都不同的方法不适合本注解，请改用定时任务主动调用 `CacheUtils.put`。
+
+同一方法签名仅注册一个刷新任务（按首个调用目标重放）；同一接口或类型存在多个 Bean 实例时，请避免共享同一方法签名或自行区分调用。
 
 ```java
-@Cacheable(cacheNames = "config", key = "'latest'")
+@Cacheable(cacheNames = "config")
 @MultiCacheRefresh(refresh = 5, timeUnit = TimeUnit.MINUTES, retryAfterFailure = 30)
 public ConfigVO getLatest() {
     return ...;
@@ -95,14 +101,14 @@ public ConfigVO getLatest() {
 <Callout type="warn">
 `@MultiCacheRefresh` 仅支持 `@Cacheable` 使用默认键生成器或显式 `keyGenerator` 的场景，不支持 SpEL `key`。使用 SpEL key 时任务不注册并输出 WARN（切面无法解析自定义键）。
 
-`@MultiCacheRefresh` 依赖 CGLIB 代理（Spring Boot 默认）。被代理的类实现了接口且强制使用 JDK 动态代理（`spring.aop.proxy-target-class: false` 或 `@EnableAspectJAutoProxy(proxyTargetClass = false)` + 接口）时，切面无法在代理类上定位目标方法，刷新任务不注册并输出 WARN。
+`@MultiCacheRefresh` 需声明在实现类方法上（Spring AOP 的方法注解切点不匹配仅声明在接口上的注解）；`@Cacheable` 与 `@CacheConfig` 可声明在接口或实现类上，切面按最具体方法与目标类解析 cacheNames、keyGenerator。CGLIB 代理与 JDK 动态代理（`spring.aop.proxy-target-class: false`）均可使用；无缓存名或刷新周期非正时任务不注册并输出 WARN。
 </Callout>
 
 ## 防击穿与降级
 
 - **防击穿**：`get(key, valueLoader)` 路径使用分段锁（32 段）+ 双重检查，同一键的并发回源只放行一个线程，其余等待后读缓存；
-- **空值缓存**：默认开启，空值包装为 `NullValue` 存入两级缓存，防止缓存穿透；
-- **Redis 故障降级**：`degrade-on-redis-failure: true`（默认）时，L2 读、写、失效失败仅记录 WARN 并降级为仅本地缓存，不中断业务；设为 `false` 时异常向上抛出。
+- **空值缓存**：空值包装为 `NullValue` 存入两级缓存，防止缓存穿透；未显式配置 `continew-starter.cache.multi.remote.cache-null-values` 时沿用 `spring.cache.redis.cache-null-values`（Spring 默认开启），starter 显式配置才覆盖；
+- **Redis 故障降级**：`degrade-on-redis-failure: true`（默认）时，L2 读、写、失效失败仅记录 WARN 并降级为仅本地缓存，不中断业务；设为 `false` 时异常向上抛出。L2 写入或失效失败时不广播 L1 失效消息，其他节点 L1 与未变更的 L2 保持最终一致。
 - **降级期间的 putIfAbsent**：`Cache.putIfAbsent` 的跨节点互斥依赖 L2 的原子 SETNX，降级为仅本地缓存后无法实现。因此降级期间 `putIfAbsent` **一律抛出 `IllegalStateException`**（不写本地、不返回「写入成功」），由调用方决定中止或改为其他策略；`degrade-on-redis-failure: false` 时透传 L2 原始异常。需要跨节点互斥的场景请直接用 `RedisLockUtils` 等分布式原语，不要依赖缓存写入语义。
 
 ## 核心依赖
