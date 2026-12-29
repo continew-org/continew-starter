@@ -16,6 +16,7 @@
 
 package top.continew.starter.data.mf.it.service;
 
+import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
 import top.continew.starter.data.datapermission.DataPermission;
 import top.continew.starter.data.mf.it.entity.ItUser;
@@ -44,5 +45,19 @@ public class ItUserService extends ServiceImpl<ItUserMapper, ItUser> {
     @DataPermission(deptTableAlias = "mf_it_dept", roleDeptTableAlias = "mf_it_role_dept")
     public List<ItUser> listWithPermission(QueryWrapper wrapper) {
         return list(wrapper);
+    }
+
+    /**
+     * 按数据权限注解分页查询用户。
+     *
+     * <p>本方法触发真实 AOP 切面与方言改写链路，覆盖分页 count 与数据查询两条语句。</p>
+     *
+     * @param page    分页参数
+     * @param wrapper 查询条件
+     * @return 经数据权限改写后的真实用户分页
+     */
+    @DataPermission(deptTableAlias = "mf_it_dept", roleDeptTableAlias = "mf_it_role_dept")
+    public Page<ItUser> pageWithPermission(Page<ItUser> page, QueryWrapper wrapper) {
+        return page(page, wrapper);
     }
 }

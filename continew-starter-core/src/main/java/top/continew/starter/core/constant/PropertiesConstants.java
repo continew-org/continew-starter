@@ -216,6 +216,21 @@ public class PropertiesConstants {
      */
     public static final String OPENAPI = CONTINEW_STARTER + StringConstants.DOT + "openapi";
 
+    /**
+     * MyBatis Flex 扩展配置
+     *
+     * @since 3.1.0
+     */
+    public static final String MYBATIS_FLEX_EXTENSION = "mybatis-flex.extension";
+
+    /**
+     * MyBatis Flex 扩展-数据权限配置
+     *
+     * @since 3.1.0
+     */
+    public static final String MYBATIS_FLEX_EXTENSION_DATA_PERMISSION = MYBATIS_FLEX_EXTENSION
+        + StringConstants.DOT + "data-permission";
+
     private PropertiesConstants() {
     }
 }

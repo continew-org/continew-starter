@@ -64,5 +64,17 @@
             <artifactId>spring-boot-jdbc</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- PostgreSQL 驱动（Testcontainers 容器连接与 JDBC 探针，仅测试使用） -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- PostgreSQL Testcontainers 模块（真实 PostgreSQL 集成测试，仅测试使用） -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

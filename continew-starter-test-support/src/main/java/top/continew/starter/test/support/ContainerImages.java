@@ -37,6 +37,11 @@ public final class ContainerImages {
     public static final String MYSQL_IMAGE = "mysql:8.0";
 
     /**
+     * PostgreSQL 容器镜像（轻量 alpine 发行版）
+     */
+    public static final String POSTGRESQL_IMAGE = "postgres:17-alpine";
+
+    /**
      * MinIO 容器镜像（S3 协议兼容对象存储）：MinIO 官方 FOSS 镜像已停止匿名发布
      * （Docker Hub/quay.io 对既有 tag 返回 404/unauthorized），改用官方 Testcontainers
      * 模块兼容的 Pigsty silo（AGPL MinIO fork 持续跟进构建，latest 为其唯一滚动 tag）

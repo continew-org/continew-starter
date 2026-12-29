@@ -18,14 +18,15 @@ package top.continew.starter.data.autoconfigure;
 
 import com.mybatisflex.core.dialect.DbType;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import top.continew.starter.core.constant.PropertiesConstants;
 
 /**
- * MyBatis Plus 扩展配置属性
+ * MyBatis Flex 扩展配置属性
  *
  * @author Charles7c
  * @since 1.0.0
  */
-@ConfigurationProperties("mybatis-flex.extension")
+@ConfigurationProperties(PropertiesConstants.MYBATIS_FLEX_EXTENSION)
 public class MyBatisFlexExtensionProperties {
 
     /**
@@ -49,16 +50,36 @@ public class MyBatisFlexExtensionProperties {
     public static class DataPermissionProperties {
 
         /**
-         * 是否启用
+         * 是否启用（未显式配置时启用）
          */
-        private boolean enabled = false;
+        private Boolean enabled;
 
+        /**
+         * 判断数据权限是否启用：未显式配置时默认启用
+         *
+         * @return 未配置 {@code enabled=false} 时返回 {@code true}
+         */
         public boolean isEnabled() {
-            return enabled;
+            return !Boolean.FALSE.equals(enabled);
         }
 
+        /**
+         * 设置是否启用
+         *
+         * @param enabled 是否启用
+         */
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        /**
+         * 判断是否显式启用数据权限
+         *
+         * @return 仅显式配置 {@code enabled=true} 时返回 {@code true}
+         * @since 3.1.0
+         */
+        public boolean isExplicitlyEnabled() {
+            return Boolean.TRUE.equals(enabled);
         }
     }
 

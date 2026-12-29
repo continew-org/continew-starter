@@ -16,22 +16,18 @@
 
 package top.continew.starter.data.autoconfigure;
 
-import com.mybatisflex.core.dialect.DbType;
-import com.mybatisflex.core.dialect.DialectFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.PropertySource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import top.continew.starter.core.constant.PropertiesConstants;
 import top.continew.starter.core.util.GeneralPropertySourceFactory;
-import top.continew.starter.data.datapermission.DataPermissionDialect;
-import top.continew.starter.data.datapermission.DataPermissionFilter;
 
 import jakarta.annotation.PostConstruct;
-import jakarta.annotation.Resource;
 
 /**
  * MyBatis Flex 自动配置
@@ -42,8 +38,8 @@ import jakarta.annotation.Resource;
 @AutoConfiguration
 @EnableTransactionManagement(proxyTargetClass = true)
 @EnableConfigurationProperties(MyBatisFlexExtensionProperties.class)
-@ConditionalOnProperty(prefix = "mybatis-flex.extension", name = PropertiesConstants.ENABLED,
-    havingValue = "true")
+@ConditionalOnProperty(prefix = PropertiesConstants.MYBATIS_FLEX_EXTENSION,
+    name = PropertiesConstants.ENABLED, havingValue = "true")
 @PropertySource(value = "classpath:default-data-mybatis-flex.yml",
     factory = GeneralPropertySourceFactory.class)
 public class MybatisFlexAutoConfiguration {
@@ -51,15 +47,21 @@ public class MybatisFlexAutoConfiguration {
     private static final Logger LOGGER =
         LoggerFactory.getLogger(MybatisFlexAutoConfiguration.class);
 
-    @Resource
-    private DataPermissionFilter dataPermissionFilter;
+    /**
+     * 数据权限装配注册器
+     *
+     * @return 数据权限装配注册器
+     * @since 3.1.0
+     */
+    @Bean
+    static DataPermissionRegistrar dataPermissionRegistrar() {
+        return new DataPermissionRegistrar();
+    }
 
     @PostConstruct
     public void postConstruct() {
         LOGGER.debug(
             "[ContiNew Starter] - Auto Configuration 'MyBatis Flex' completed initialization.");
-        DialectFactory.registerDialect(DbType.MYSQL,
-            new DataPermissionDialect(dataPermissionFilter));
     }
 
 }
