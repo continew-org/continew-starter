@@ -53,7 +53,7 @@ public class UserData {
      *
      * @param userId 用户 ID
      * @param deptId 部门 ID
-     * @param roles 角色数据集合
+     * @param roles  角色数据集合
      */
     public UserData(Long userId, Long deptId, Set<RoleData> roles) {
         this.userId = userId;

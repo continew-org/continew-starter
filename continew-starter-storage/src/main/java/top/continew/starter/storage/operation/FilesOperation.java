@@ -37,7 +37,7 @@ public class FilesOperation {
     private String platform;
 
     /**
-     * 创建多文件链式操作，并对路径列表做快照。
+     * 创建多文件链式操作，并对路径列表做快照
      *
      * @param storageService 文件存储服务
      * @param bucket         桶名

@@ -44,10 +44,10 @@ public class RequestBodyDecryptWrapper extends HttpServletRequestWrapper {
     /**
      * 使用原始请求、RSA 私钥和密钥请求头创建请求体解密包装器
      *
-     * @param request 原始 HTTP 请求
-     * @param privateKey RSA 私钥
+     * @param request         原始 HTTP 请求
+     * @param privateKey      RSA 私钥
      * @param secretKeyHeader 密钥请求头名称
-     * @throws IOException 读取请求体失败时抛出
+     * @throws IOException     读取请求体失败时抛出
      */
     public RequestBodyDecryptWrapper(HttpServletRequest request,
         String privateKey,

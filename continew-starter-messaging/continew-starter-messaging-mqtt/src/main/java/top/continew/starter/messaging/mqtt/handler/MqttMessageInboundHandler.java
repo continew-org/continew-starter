@@ -76,8 +76,8 @@ public class MqttMessageInboundHandler
      * 使用消息消费者列表、MQTT 配置项和环境配置创建消息入站处理器
      *
      * @param mqttMessageConsumerList 消息消费者列表
-     * @param mqttOptions MQTT 配置项
-     * @param environment Spring 环境配置
+     * @param mqttOptions             MQTT 配置项
+     * @param environment             Spring 环境配置
      */
     public MqttMessageInboundHandler(List<MqttMessageConsumer> mqttMessageConsumerList,
         MqttOptions mqttOptions,

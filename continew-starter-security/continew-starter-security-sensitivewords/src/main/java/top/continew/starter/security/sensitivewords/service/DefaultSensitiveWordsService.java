@@ -80,9 +80,9 @@ public class DefaultSensitiveWordsService implements SensitiveWordsService {
     /**
      * 使用检索引擎、词库注册表和运行时词库创建敏感词服务
      *
-     * @param wordBs 敏感词检索引擎
-     * @param dictionary 词库注册表
-     * @param runtimeWordDeny 运行时黑名单词库
+     * @param wordBs           敏感词检索引擎
+     * @param dictionary       词库注册表
+     * @param runtimeWordDeny  运行时黑名单词库
      * @param runtimeWordAllow 运行时白名单词库
      */
     public DefaultSensitiveWordsService(SensitiveWordBs wordBs,

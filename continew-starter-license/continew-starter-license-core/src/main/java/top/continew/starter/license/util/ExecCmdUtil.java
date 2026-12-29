@@ -263,8 +263,8 @@ public class ExecCmdUtil {
     /**
      * 将附加环境变量写入进程环境并校验变量名合法性
      *
-     * @param builder     进程构建器
-     * @param environment 附加环境变量，可为 {@code null}
+     * @param builder                  进程构建器
+     * @param environment              附加环境变量，可为 {@code null}
      * @throws IllegalArgumentException 环境变量名非法
      */
     private static void applyEnvironment(ProcessBuilder builder, Map<String, String> environment) {
@@ -308,7 +308,7 @@ public class ExecCmdUtil {
      * @param lineConcat    是否按行拼接输出
      * @param separateError 是否单独读取标准错误
      * @return 命令执行结果
-     * @throws IOException 启动失败、等待超时、被中断或读取输出失败
+     * @throws IOException   启动失败、等待超时、被中断或读取输出失败
      */
     private static CommandResult execute(ProcessBuilder builder,
         String summary,
@@ -382,9 +382,9 @@ public class ExecCmdUtil {
     /**
      * 限时等待异步输出读取完成
      *
-     * @param future  输出读取异步结果
-     * @param stream  输出流
-     * @param summary 脱敏后的命令摘要
+     * @param future      输出读取异步结果
+     * @param stream      输出流
+     * @param summary     脱敏后的命令摘要
      * @return 输出内容
      * @throws IOException 等待超时或被中断
      */

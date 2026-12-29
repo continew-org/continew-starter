@@ -84,7 +84,7 @@ public class LogRequest {
     /**
      * 根据请求信息和包含项创建请求信息实例
      *
-     * @param request 可记录的 HTTP 请求
+     * @param request  可记录的 HTTP 请求
      * @param includes 需收集的信息包含项
      */
     public LogRequest(RecordableHttpRequest request, Set<Include> includes) {

@@ -233,8 +233,8 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
     /**
      * 获取指定类型的唯一 Bean，存在多个时抛出异常
      *
-     * @param <T> Bean 类型
-     * @param beanType Bean 类型
+     * @param <T>                   Bean 类型
+     * @param beanType              Bean 类型
      * @return Bean 实例，不存在时返回 null
      * @throws IllegalStateException 存在多个同类型 Bean 时抛出
      */
@@ -328,9 +328,9 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
     /**
      * 将推断出的数据库类型回填到 FlexDataSource 的类型表
      *
-     * @param declaredDbTypes 类型表
-     * @param key 数据源键
-     * @param dbType 数据库类型
+     * @param declaredDbTypes       类型表
+     * @param key                   数据源键
+     * @param dbType                数据库类型
      * @throws IllegalStateException 类型表只读无法回填时抛出
      */
     private void backfillFlexDataSourceDbType(Map<String, DbType> declaredDbTypes, String key,
@@ -348,8 +348,8 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
     /**
      * 根据数据源推断其数据库类型
      *
-     * @param key 数据源键
-     * @param dataSource 数据源
+     * @param key                   数据源键
+     * @param dataSource            数据源
      * @return 数据库类型
      * @throws IllegalStateException 无法推断数据库类型时抛出
      */
@@ -377,8 +377,8 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
     /**
      * 校验数据权限方言是否支持指定数据源的数据库类型
      *
-     * @param key 数据源键
-     * @param dbType 数据库类型
+     * @param key                   数据源键
+     * @param dbType                数据库类型
      * @throws IllegalStateException 数据库类型不受支持时抛出
      */
     private void checkFlexDataSourceDbType(String key, DbType dbType) {

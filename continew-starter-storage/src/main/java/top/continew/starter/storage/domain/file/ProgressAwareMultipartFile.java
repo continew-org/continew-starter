@@ -52,7 +52,7 @@ public class ProgressAwareMultipartFile extends EnhancedMultipartFile {
     }
 
     /**
-     * 构造进度监听包装文件，读取到 100% 时自动判定完成。
+     * 构造进度监听包装文件，读取到 100% 时自动判定完成
      *
      * @param originalFile     原始文件
      * @param enableCache      是否缓存内容

@@ -143,7 +143,7 @@ public class UploadContext {
     }
 
     /**
-     * 是否生成缩略图。
+     * 是否生成缩略图
      *
      * @return 生成缩略图返回 {@code true}
      */

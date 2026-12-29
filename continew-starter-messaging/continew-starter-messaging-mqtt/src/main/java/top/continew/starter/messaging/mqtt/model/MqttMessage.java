@@ -84,7 +84,7 @@ public class MqttMessage implements Serializable {
      * 使用消息载荷和主题创建 MQTT 消息，默认 QoS 为 0 且非保留消息
      *
      * @param payload 消息载荷
-     * @param topic 消息主题
+     * @param topic   消息主题
      */
     public MqttMessage(Object payload, String topic) {
         this.payload = payload;
@@ -97,8 +97,8 @@ public class MqttMessage implements Serializable {
      * 使用消息载荷、主题和 QoS 创建 MQTT 消息，默认非保留消息
      *
      * @param payload 消息载荷
-     * @param topic 消息主题
-     * @param qos 服务质量等级
+     * @param topic   消息主题
+     * @param qos     服务质量等级
      */
     public MqttMessage(Object payload, String topic, Integer qos) {
         this.payload = payload;
@@ -110,9 +110,9 @@ public class MqttMessage implements Serializable {
     /**
      * 使用消息载荷、主题、QoS 和保留标志创建 MQTT 消息
      *
-     * @param payload 消息载荷
-     * @param topic 消息主题
-     * @param qos 服务质量等级
+     * @param payload  消息载荷
+     * @param topic    消息主题
+     * @param qos      服务质量等级
      * @param retained 是否保留消息
      */
     public MqttMessage(Object payload, String topic, Integer qos, Boolean retained) {
@@ -136,8 +136,8 @@ public class MqttMessage implements Serializable {
      * 使用消息载荷、主题和 QoS 创建 MQTT 消息
      *
      * @param payload 消息载荷
-     * @param topic 消息主题
-     * @param qos 服务质量等级
+     * @param topic   消息主题
+     * @param qos     服务质量等级
      * @return MQTT 消息
      */
     public static MqttMessage of(Object payload, String topic, Integer qos) {

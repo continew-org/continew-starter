@@ -50,6 +50,7 @@ ContiNew Starter 遵循阿里巴巴《Java 开发手册(黄山版)》，代码�
 | [`style/ocn-eclipse-formatter.xml`](style/ocn-eclipse-formatter.xml) | Eclipse Formatter 配置（Spotless 使用，代码格式的唯一事实源） |
 | [`style/ocn-idea-code-style.xml`](style/ocn-idea-code-style.xml) | IntelliJ IDEA 代码风格配置（近似映射，辅助阅读） |
 | [`style/ocn-checkstyle.xml`](style/ocn-checkstyle.xml) | Checkstyle 配置（可配合 Checkstyle-IDEA 插件实时检查） |
+| [`style/ocn-suppressions.xml`](style/ocn-suppressions.xml) | Checkstyle 抑制规则（仅对 `src/test` 豁免 `MissingJavadocMethod` 存在性检查） |
 | [`style/STYLE.md`](style/STYLE.md) | 代码风格说明（各配置文件的导入方式与规则摘要） |
 
 ## 报告 Issue

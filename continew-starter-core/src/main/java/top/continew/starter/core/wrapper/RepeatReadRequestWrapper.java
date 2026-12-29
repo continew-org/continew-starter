@@ -268,7 +268,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param policy                溢出策略
      * @param maxCacheBytes         缓存大小上限
      * @param maxFormParameterCount 表单参数最大个数
-     * @throws IOException 读取请求体失败
+     * @throws IOException           读取请求体失败
      */
     @SuppressWarnings("java:S2095")
     private RepeatReadRequestWrapper(HttpServletRequest request, OverflowPolicy policy,
@@ -301,7 +301,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param maxCacheBytes 缓存大小上限
      * @param policy        溢出策略
      * @return 请求体缓存结果
-     * @throws IOException 读取失败
+     * @throws IOException   读取失败
      */
     private CachedBody readBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache,
@@ -319,10 +319,10 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /**
-     * 无界缓存请求体，表单请求改为缓存序列化后的参数
+     * 无界缓存请求体，表单请求缓存序列化后的参数
      *
-     * @param request 请求对象
-     * @param cache   缓存目标
+     * @param request     请求对象
+     * @param cache       缓存目标
      * @return 请求体缓存结果
      * @throws IOException 读取失败
      */
@@ -339,11 +339,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 有界缓存请求体，按严格或软模式处理超限
      *
-     * @param request       请求对象
-     * @param cache         缓存目标
-     * @param contentLength 请求体长度
-     * @param maxCacheBytes 缓存大小上限
-     * @param policy        溢出策略
+     * @param request                          请求对象
+     * @param cache                            缓存目标
+     * @param contentLength                    请求体长度
+     * @param maxCacheBytes                    缓存大小上限
+     * @param policy                           溢出策略
      * @return 请求体缓存结果
      * @throws IOException                      读取失败
      * @throws RequestBodySizeExceededException 严格模式下请求体超过上限
@@ -371,8 +371,8 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 严格模式下缓存序列化后的表单参数，超过上限时抛出异常
      *
-     * @param cache         缓存目标
-     * @param maxCacheBytes 缓存大小上限
+     * @param cache                            缓存目标
+     * @param maxCacheBytes                    缓存大小上限
      * @return 请求体缓存结果
      * @throws IOException                      序列化或写入失败
      * @throws RequestBodySizeExceededException 表单参数超过上限
@@ -412,7 +412,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param cache         缓存目标
      * @param maxCacheBytes 缓存大小上限
      * @return 请求体缓存结果
-     * @throws IOException 读取失败
+     * @throws IOException   读取失败
      */
     private CachedBody cacheSoftBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache, long maxCacheBytes) throws IOException {
@@ -695,7 +695,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param firstSegment  是否为首个写入段
      * @param maxCacheBytes 缓存大小上限
      * @return 写入的段数，超过上限时返回 -1
-     * @throws IOException 编码或写入失败
+     * @throws IOException   编码或写入失败
      */
     private int writeFormEntry(FastByteArrayOutputStream cache, Map.Entry<String, String[]> entry,
         boolean firstSegment, long maxCacheBytes) throws IOException {
@@ -825,7 +825,7 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
      * @param firstSegment  是否为首个写入段
      * @param maxCacheBytes 缓存大小上限
      * @return 是否成功写入
-     * @throws IOException 编码或写入失败
+     * @throws IOException   编码或写入失败
      */
     private boolean writeFormSegment(FastByteArrayOutputStream cache, String name, String value,
         boolean firstSegment, long maxCacheBytes) throws IOException {

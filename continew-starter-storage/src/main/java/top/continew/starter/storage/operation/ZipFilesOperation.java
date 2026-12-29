@@ -39,7 +39,7 @@ public class ZipFilesOperation {
     private final List<String> paths;
 
     /**
-     * 创建多文件 ZIP 下载操作，并对路径列表做快照。
+     * 创建多文件 ZIP 下载操作，并对路径列表做快照
      *
      * @param storageService 文件存储服务
      * @param platform       存储平台，为空时使用默认存储平台

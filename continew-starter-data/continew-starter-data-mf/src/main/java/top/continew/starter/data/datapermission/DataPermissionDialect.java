@@ -136,9 +136,9 @@ public class DataPermissionDialect extends CommonsDialectImpl {
     /**
      * 将角色数据权限条件合并应用到查询条件
      *
-     * @param queryWrapper 查询条件封装对象
+     * @param queryWrapper   查询条件封装对象
      * @param dataPermission 数据权限注解
-     * @param currentUser 当前用户信息
+     * @param currentUser    当前用户信息
      */
     private void applyCondition(QueryWrapper queryWrapper, DataPermission dataPermission,
         DataPermissionCurrentUser currentUser) {
@@ -160,8 +160,8 @@ public class DataPermissionDialect extends CommonsDialectImpl {
      * 根据当前用户角色构建合并后的数据权限条件
      *
      * @param dataPermission 数据权限注解
-     * @param currentUser 当前用户信息
-     * @param roles 当前用户角色集合
+     * @param currentUser    当前用户信息
+     * @param roles          当前用户角色集合
      * @return 合并后的查询条件，无可用角色时返回 null
      */
     private QueryCondition buildCombinedCondition(DataPermission dataPermission,

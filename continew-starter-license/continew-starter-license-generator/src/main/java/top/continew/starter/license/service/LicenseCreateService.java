@@ -485,7 +485,7 @@ public class LicenseCreateService {
     /**
      * 创建证书保存根目录（含缺失的父目录），优先使用仅当前用户可访问的权限，创建后重新校验目录
      *
-     * @param baseDir 证书保存根目录
+     * @param baseDir          证书保存根目录
      * @throws IOException      目录创建失败时抛出
      * @throws LicenseException 创建后的目录未通过校验时抛出
      */
@@ -547,8 +547,8 @@ public class LicenseCreateService {
     /**
      * 校验证书输出目录：必须为存在且非符号链接的目录，其真实路径须严格位于真实根目录之下
      *
-     * @param customerDirPath 证书输出目录
-     * @param baseDirPath     证书保存根目录
+     * @param customerDirPath  证书输出目录
+     * @param baseDirPath      证书保存根目录
      * @throws IOException      读取真实路径失败时抛出
      * @throws LicenseException 目录异常或越出根目录时抛出
      */
@@ -640,11 +640,11 @@ public class LicenseCreateService {
      * 调用 keytool 生成私钥密钥库、导出证书并导入公钥密钥库，最后删除临时证书文件；
      * 密码经环境变量传递，每步执行前后校验输出目录并限制生成文件权限
      *
-     * @param customerDirPath 证书输出目录
-     * @param baseDirPath     证书保存根目录
-     * @param param           证书创建参数
-     * @param publicAlias     公钥别名
-     * @param validity        证书有效天数
+     * @param customerDirPath  证书输出目录
+     * @param baseDirPath      证书保存根目录
+     * @param param            证书创建参数
+     * @param publicAlias      公钥别名
+     * @param validity         证书有效天数
      * @throws IOException      查找 keytool、命令执行或文件操作失败时抛出
      * @throws LicenseException 输出目录校验失败时抛出
      */
@@ -732,10 +732,10 @@ public class LicenseCreateService {
      * 生成客户端配置文件 clientConfig.json 并打包为 clientLicense.zip（含公钥密钥库）；
      * 返回的压缩包仍打开，由调用方负责关闭，打包失败时关闭并重抛原异常
      *
-     * @param param           证书创建参数
-     * @param customerDirPath 证书输出目录
-     * @param baseDirPath     证书保存根目录
-     * @param publicAlias     公钥别名
+     * @param param            证书创建参数
+     * @param customerDirPath  证书输出目录
+     * @param baseDirPath      证书保存根目录
+     * @param publicAlias      公钥别名
      * @return 已打开的客户端配置压缩包
      * @throws IOException      配置文件生成或打包失败时抛出
      * @throws LicenseException 输出目录校验失败时抛出

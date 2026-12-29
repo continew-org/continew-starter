@@ -40,7 +40,7 @@ public class WebSocketInterceptor extends HttpSessionHandshakeInterceptor {
     /**
      * 使用 WebSocket 配置属性和客户端服务创建拦截器
      *
-     * @param webSocketProperties WebSocket 配置属性
+     * @param webSocketProperties    WebSocket 配置属性
      * @param webSocketClientService WebSocket 客户端服务
      */
     public WebSocketInterceptor(WebSocketProperties webSocketProperties,

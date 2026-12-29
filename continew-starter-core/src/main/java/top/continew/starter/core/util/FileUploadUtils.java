@@ -119,7 +119,7 @@ public class FileUploadUtils {
      * @param multipartFile 上传文件
      * @param basePath      目标目录
      * @param destPath      目标文件路径
-     * @throws IOException 创建临时文件、复制内容或替换目标失败
+     * @throws IOException   创建临时文件、复制内容或替换目标失败
      */
     private static void writeFile(MultipartFile multipartFile, Path basePath,
         Path destPath) throws IOException {
@@ -142,7 +142,7 @@ public class FileUploadUtils {
      *
      * @param multipartFile 上传文件
      * @param tempPath      临时文件路径
-     * @throws IOException 读取上传内容或写入临时文件失败
+     * @throws IOException   读取上传内容或写入临时文件失败
      */
     private static void copyToTempFile(MultipartFile multipartFile,
         Path tempPath) throws IOException {

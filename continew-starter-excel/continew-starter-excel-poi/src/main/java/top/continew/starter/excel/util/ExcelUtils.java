@@ -126,11 +126,11 @@ public class ExcelUtils {
     /**
      * 读取 Excel 文件第一个 sheet 并转换为指定类型对象列表
      *
-     * @param file  Excel 文件
-     * @param clazz 目标对象类型
-     * @param <T>   目标对象类型
+     * @param file                         Excel 文件
+     * @param clazz                        目标对象类型
+     * @param <T>                          目标对象类型
      * @return 对象列表
-     * @throws IOException                读取文件失败
+     * @throws IOException                  读取文件失败
      * @throws ReflectiveOperationException 实例化或设置属性失败
      */
     public static <T> List<T> readFile(File file, Class<T> clazz)
@@ -153,11 +153,11 @@ public class ExcelUtils {
     /**
      * 读取上传的 Excel 文件第一个 sheet 并转换为指定类型对象列表
      *
-     * @param mFile 上传文件
-     * @param clazz 目标对象类型
-     * @param <T>   目标对象类型
+     * @param mFile                        上传文件
+     * @param clazz                        目标对象类型
+     * @param <T>                          目标对象类型
      * @return 对象列表
-     * @throws IOException                读取文件失败
+     * @throws IOException                  读取文件失败
      * @throws ReflectiveOperationException 实例化或设置属性失败
      */
     public static <T> List<T> readMultipartFile(MultipartFile mFile, Class<T> clazz)
@@ -431,8 +431,8 @@ public class ExcelUtils {
     /**
      * 读取 Excel 全部 sheet 的数据
      *
-     * @param mFile 上传文件
-     * @param file  磁盘文件
+     * @param mFile       上传文件
+     * @param file        磁盘文件
      * @return sheet 名称与行数据数组的映射
      * @throws IOException 读取文件失败
      */
@@ -455,8 +455,8 @@ public class ExcelUtils {
     /**
      * 读取 Excel 第一个 sheet 的数据
      *
-     * @param mFile 上传文件
-     * @param file  磁盘文件
+     * @param mFile       上传文件
+     * @param file        磁盘文件
      * @return 以表头为键的行数据数组
      * @throws IOException 读取文件失败
      */
@@ -1301,9 +1301,9 @@ public class ExcelUtils {
     /**
      * 将工作簿以附件形式写入 HTTP 响应
      *
-     * @param response HTTP 响应
-     * @param book     工作簿
-     * @param fileName 文件名
+     * @param response    HTTP 响应
+     * @param book        工作簿
+     * @param fileName    文件名
      * @throws IOException 写出响应失败
      */
     private static void write(HttpServletResponse response, SXSSFWorkbook book, String fileName)

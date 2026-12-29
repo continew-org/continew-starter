@@ -49,7 +49,7 @@ public class StrategyStatusResp {
     private String description;
 
     /**
-     * 创建存储策略状态。
+     * 创建存储策略状态
      *
      * @param platform    平台
      * @param hasConfig   是否有配置文件策略
@@ -78,7 +78,7 @@ public class StrategyStatusResp {
     }
 
     /**
-     * 是否有配置文件策略。
+     * 是否有配置文件策略
      *
      * @return 存在配置文件策略返回 {@code true}
      */
@@ -91,7 +91,7 @@ public class StrategyStatusResp {
     }
 
     /**
-     * 是否有动态策略。
+     * 是否有动态策略
      *
      * @return 存在动态策略返回 {@code true}
      */

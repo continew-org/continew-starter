@@ -63,7 +63,7 @@ public class LabelValueResp<T> implements Serializable {
     private Object extra;
 
     /**
-     * 构造方法
+     * 创建标签、值、禁用状态与额外数据均未设置的键值对响应参数
      *
      * <p>
      * 标签、值、禁用状态与额外数据保持未设置，供反序列化等场景使用。
@@ -73,7 +73,7 @@ public class LabelValueResp<T> implements Serializable {
     }
 
     /**
-     * 构造方法
+     * 使用指定标签与值创建键值对响应参数
      *
      * @param label 标签
      * @param value 值
@@ -84,7 +84,7 @@ public class LabelValueResp<T> implements Serializable {
     }
 
     /**
-     * 构造方法
+     * 使用指定标签、值与额外数据创建键值对响应参数
      *
      * @param label 标签
      * @param value 值
@@ -97,7 +97,7 @@ public class LabelValueResp<T> implements Serializable {
     }
 
     /**
-     * 构造方法
+     * 使用指定标签、值与禁用状态创建键值对响应参数
      *
      * @param label    标签
      * @param value    值

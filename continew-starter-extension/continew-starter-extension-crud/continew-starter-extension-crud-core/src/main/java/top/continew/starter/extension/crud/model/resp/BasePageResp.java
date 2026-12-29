@@ -50,7 +50,7 @@ public class BasePageResp<T> implements Serializable {
     private long total;
 
     /**
-     * 构造方法
+     * 创建列表数据与总记录数均未设置的分页响应参数
      *
      * <p>
      * 列表数据与总记录数保持默认初始值，供反序列化等场景使用。
@@ -60,7 +60,7 @@ public class BasePageResp<T> implements Serializable {
     }
 
     /**
-     * 构造方法
+     * 使用指定列表数据与总记录数创建分页响应参数
      *
      * @param list  列表数据
      * @param total 总记录数

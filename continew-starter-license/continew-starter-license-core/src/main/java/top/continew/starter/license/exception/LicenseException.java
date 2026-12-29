@@ -60,7 +60,7 @@ public class LicenseException extends BaseException {
      * 使用异常消息和异常原因创建证书认证异常实例
      *
      * @param message 异常消息
-     * @param cause 异常原因
+     * @param cause   异常原因
      */
     public LicenseException(String message, Throwable cause) {
         super(message, cause);

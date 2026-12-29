@@ -69,7 +69,7 @@ public class CustomLicenseManager extends LicenseManager {
     /**
      * 使用证书校验配置创建客户端证书管理类
      *
-     * @param properties 证书校验配置
+     * @param properties               证书校验配置
      * @throws IllegalArgumentException 证书校验配置为空时抛出
      * @throws LicenseException         客户端证书配置缺失或无效、解压失败时抛出
      */

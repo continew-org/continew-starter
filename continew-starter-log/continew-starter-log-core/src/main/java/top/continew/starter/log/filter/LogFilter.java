@@ -52,7 +52,7 @@ public class LogFilter extends OncePerRequestFilter {
      * 使用日志配置属性和环境配置创建日志过滤器
      *
      * @param logProperties 日志配置属性
-     * @param environment Spring 环境配置
+     * @param environment   Spring 环境配置
      */
     public LogFilter(LogProperties logProperties, Environment environment) {
         this.logProperties = logProperties;

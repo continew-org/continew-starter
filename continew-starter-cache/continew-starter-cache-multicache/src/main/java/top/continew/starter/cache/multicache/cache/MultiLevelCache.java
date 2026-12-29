@@ -399,9 +399,9 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
     /**
      * 处理 Redis 访问失败，按配置降级或重新抛出异常
      *
-     * @param operation 操作名称
-     * @param key       缓存键
-     * @param e         原始异常
+     * @param operation        操作名称
+     * @param key              缓存键
+     * @param e                原始异常
      * @throws RuntimeException 未启用降级时重新抛出原异常
      */
     private void handleRemoteFailure(String operation, Object key, RuntimeException e) {

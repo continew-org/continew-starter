@@ -102,7 +102,7 @@ public class FileStorageService {
     private final ThreadLocal<UploadProgressListener> progressListener = new ThreadLocal<>();
 
     /**
-     * 创建文件存储服务并使用默认存储配置。
+     * 创建文件存储服务并使用默认存储配置
      *
      * @param router            存储策略路由器
      * @param processorRegistry 处理器注册表
@@ -115,7 +115,7 @@ public class FileStorageService {
     }
 
     /**
-     * 创建文件存储服务。
+     * 创建文件存储服务
      *
      * @param router            存储策略路由器
      * @param processorRegistry 处理器注册表
@@ -1598,7 +1598,7 @@ public class FileStorageService {
     private record ZipEntryCheck(String name, String skipReason) {
 
         /**
-         * 条目是否可导入。
+         * 条目是否可导入
          *
          * @return 可导入返回 {@code true}
          */
@@ -1999,7 +1999,7 @@ public class FileStorageService {
     }
 
     /**
-     * 清理分片上传会话记录、分片记录，并条件删除会话复用键映射。
+     * 清理分片上传会话记录、分片记录，并条件删除会话复用键映射
      *
      * @param uploadId 上传 ID
      * @param session  分片初始化会话，可为 {@code null}
@@ -2094,7 +2094,7 @@ public class FileStorageService {
     }
 
     /**
-     * 规范化分片上传父路径为以单个斜杠开头，空白或根路径统一返回 {@code /}。
+     * 规范化分片上传父路径为以单个斜杠开头，空白或根路径统一返回 {@code /}
      *
      * @param parentPath 原始父路径
      * @return 规范化后的父路径
@@ -2110,7 +2110,7 @@ public class FileStorageService {
     }
 
     /**
-     * 拼接分片上传目标路径，父路径为根时直接返回去掉前导斜杠的文件名。
+     * 拼接分片上传目标路径，父路径为根时直接返回去掉前导斜杠的文件名
      *
      * @param parentPath 规范化父路径
      * @param fileName   文件名

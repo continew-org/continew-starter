@@ -101,7 +101,7 @@ public class OssStorageStrategy implements StorageStrategy {
     private final long uploadPartInMemoryThreshold;
 
     /**
-     * 创建 OSS 存储策略并按配置创建 S3 客户端与预签名器。
+     * 创建 OSS 存储策略并按配置创建 S3 客户端与预签名器
      *
      * @param config OSS 存储配置
      */
@@ -1030,7 +1030,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 规范化对象键，统一为正斜杠并去掉前导斜杠。
+     * 规范化对象键，统一为正斜杠并去掉前导斜杠
      *
      * @param rawKey 原始对象键
      * @return 规范化后的对象键
@@ -1048,7 +1048,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 解析分片上传阈值，未配置或非正数时使用默认值。
+     * 解析分片上传阈值，未配置或非正数时使用默认值
      *
      * @param ossStorageConfig OSS 存储配置
      * @return 分片阈值（字节）
@@ -1062,7 +1062,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 解析分片大小，未配置或非正数时使用默认值。
+     * 解析分片大小，未配置或非正数时使用默认值
      *
      * @param ossStorageConfig OSS 存储配置
      * @return 分片大小（字节）
@@ -1076,7 +1076,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 计算分片缓冲在内存中的大小上限，取分片阈值与分片大小的较小值。
+     * 计算分片缓冲在内存中的大小上限，取分片阈值与分片大小的较小值
      *
      * @return 内存缓冲阈值（字节）
      */
@@ -1087,7 +1087,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 解析分片落盘临时目录，未配置时使用默认目录。
+     * 解析分片落盘临时目录，未配置时使用默认目录
      *
      * @param ossStorageConfig OSS 存储配置
      * @return 临时目录
@@ -1100,7 +1100,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 按配置构建 S3 客户端配置，包含路径样式访问与传输加速开关。
+     * 按配置构建 S3 客户端配置，包含路径样式访问与传输加速开关
      *
      * @param ossStorageConfig OSS 存储配置
      * @return S3 客户端配置
@@ -1113,7 +1113,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 构建客户端超时配置，单次尝试超时为配置值，整体调用超时为其两倍。
+     * 构建客户端超时配置，单次尝试超时为配置值，整体调用超时为其两倍
      *
      * @param ossStorageConfig OSS 存储配置
      * @return 客户端覆盖配置
@@ -1128,7 +1128,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 读取分片数据，超过内存阈值后切换到临时文件存储。
+     * 读取分片数据，超过内存阈值后切换到临时文件存储
      *
      * @param data 分片数据输入流
      * @return 分片数据载体
@@ -1170,7 +1170,7 @@ public class OssStorageStrategy implements StorageStrategy {
     }
 
     /**
-     * 在临时目录中创建分片临时文件。
+     * 在临时目录中创建分片临时文件
      *
      * @return 临时文件路径
      * @throws IOException 创建临时目录或文件失败

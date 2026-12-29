@@ -110,7 +110,7 @@ public class ZipImportResp {
         private final String error;
 
         /**
-         * 创建单条 ZIP 导入明细。
+         * 创建单条 ZIP 导入明细
          *
          * @param name    原始条目名
          * @param success 是否导入成功
@@ -129,7 +129,7 @@ public class ZipImportResp {
         }
 
         /**
-         * 是否导入成功。
+         * 是否导入成功
          *
          * @return 成功返回 {@code true}
          */

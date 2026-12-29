@@ -44,7 +44,7 @@ public class StorageDecoratorManager {
     private volatile boolean initialized = false;
 
     /**
-     * 创建存储装饰器管理器。
+     * 创建存储装饰器管理器
      *
      * @param applicationContext 应用上下文
      */
@@ -181,7 +181,7 @@ public class StorageDecoratorManager {
         private final Class<?> targetClass;
 
         /**
-         * 创建装饰器注册事件。
+         * 创建装饰器注册事件
          *
          * @param source      事件源
          * @param targetClass 目标策略类型
@@ -204,7 +204,7 @@ public class StorageDecoratorManager {
         private final Class<?> targetClass;
 
         /**
-         * 创建装饰器注销事件。
+         * 创建装饰器注销事件
          *
          * @param source      事件源
          * @param targetClass 目标策略类型

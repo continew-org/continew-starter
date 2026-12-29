@@ -38,7 +38,7 @@ public class MqttShutdownHandler
     /**
      * 使用 MQTT 入站适配器和出站处理器创建关闭处理程序
      *
-     * @param inboundAdapter MQTT 入站消息适配器
+     * @param inboundAdapter  MQTT 入站消息适配器
      * @param outboundHandler MQTT 出站消息处理器
      */
     public MqttShutdownHandler(MqttPahoMessageDrivenChannelAdapter inboundAdapter,

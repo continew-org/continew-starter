@@ -112,7 +112,7 @@ public class MybatisPlusAutoConfiguration {
      * 判断拦截器列表中是否已存在指定类型的拦截器
      *
      * @param interceptors 拦截器列表
-     * @param targetType 目标拦截器类型
+     * @param targetType   目标拦截器类型
      * @return 是否已存在
      */
     private boolean containsInterceptor(List<InnerInterceptor> interceptors,

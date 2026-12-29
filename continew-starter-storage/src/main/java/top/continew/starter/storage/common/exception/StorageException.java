@@ -32,13 +32,13 @@ public class StorageException extends BaseException {
     private static final long serialVersionUID = 1L;
 
     /**
-     * 创建存储异常。
+     * 创建存储异常
      */
     public StorageException() {
     }
 
     /**
-     * 创建带异常信息的存储异常。
+     * 创建带异常信息的存储异常
      *
      * @param message 异常信息
      */
@@ -47,7 +47,7 @@ public class StorageException extends BaseException {
     }
 
     /**
-     * 创建带异常原因的存储异常。
+     * 创建带异常原因的存储异常
      *
      * @param cause 异常原因
      */
@@ -56,7 +56,7 @@ public class StorageException extends BaseException {
     }
 
     /**
-     * 创建带异常信息和原因的存储异常。
+     * 创建带异常信息和原因的存储异常
      *
      * @param message 异常信息
      * @param cause   异常原因

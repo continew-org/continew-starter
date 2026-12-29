@@ -31,7 +31,7 @@ public class ProgressInputStream extends FilterInputStream {
     private final ProgressTracker tracker;
 
     /**
-     * 包装输入流并启动进度跟踪。
+     * 包装输入流并启动进度跟踪
      *
      * @param in      原始输入流
      * @param tracker 进度跟踪器

@@ -60,11 +60,11 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
     /**
      * 使用 Redis 缓存写入器、默认配置、多级缓存属性与失效发布器创建管理器
      *
-     * @param cacheWriter                      Redis 缓存写入器
-     * @param defaultRedisCacheConfiguration  默认 Redis 缓存配置
-     * @param properties                      多级缓存属性
-     * @param invalidationPublisher           失效广播发布器
-     * @param initialCacheNames               初始缓存名称，为 {@code null} 时按需动态创建
+     * @param cacheWriter                    Redis 缓存写入器
+     * @param defaultRedisCacheConfiguration 默认 Redis 缓存配置
+     * @param properties                     多级缓存属性
+     * @param invalidationPublisher          失效广播发布器
+     * @param initialCacheNames              初始缓存名称，为 {@code null} 时按需动态创建
      */
     public MultiLevelCacheManager(RedisCacheWriter cacheWriter,
         RedisCacheConfiguration defaultRedisCacheConfiguration,
@@ -242,7 +242,7 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
         /**
          * 使用 Redis 缓存写入器与默认配置创建缓存工厂
          *
-         * @param cacheWriter              Redis 缓存写入器
+         * @param cacheWriter               Redis 缓存写入器
          * @param defaultCacheConfiguration 默认缓存配置
          */
         RedisCacheFactory(RedisCacheWriter cacheWriter,

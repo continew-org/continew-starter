@@ -102,7 +102,7 @@ public class OssStorageConfig {
     private boolean pathStyleAccessEnabled = false;
 
     /**
-     * 是否启用该 OSS 存储配置。
+     * 是否启用该 OSS 存储配置
      *
      * @return 启用返回 {@code true}
      */
@@ -171,7 +171,7 @@ public class OssStorageConfig {
     }
 
     /**
-     * 是否启用传输加速。
+     * 是否启用传输加速
      *
      * @return 启用返回 {@code true}
      */
@@ -224,7 +224,7 @@ public class OssStorageConfig {
     }
 
     /**
-     * 是否启用路径样式访问。
+     * 是否启用路径样式访问
      *
      * @return 启用返回 {@code true}
      */

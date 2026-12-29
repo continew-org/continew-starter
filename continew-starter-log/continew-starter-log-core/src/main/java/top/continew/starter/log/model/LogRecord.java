@@ -74,8 +74,8 @@ public class LogRecord {
      * 使用时间戳、请求信息、响应信息和耗时创建日志信息实例
      *
      * @param timestamp 时间戳
-     * @param request 请求信息
-     * @param response 响应信息
+     * @param request   请求信息
+     * @param response  响应信息
      * @param timeTaken 耗时
      */
     public LogRecord(Instant timestamp, LogRequest request, LogResponse response,
@@ -120,7 +120,7 @@ public class LogRecord {
          * 使用开始时间和请求信息创建日志记录器
          *
          * @param timestamp 开始时间
-         * @param request 可记录的 HTTP 请求
+         * @param request   可记录的 HTTP 请求
          */
         private Started(Instant timestamp, RecordableHttpRequest request) {
             this.timestamp = timestamp;

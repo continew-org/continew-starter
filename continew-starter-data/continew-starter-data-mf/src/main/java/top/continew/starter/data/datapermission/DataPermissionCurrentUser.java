@@ -65,7 +65,7 @@ public class DataPermissionCurrentUser {
         /**
          * 使用角色 ID 和数据权限范围创建实例
          *
-         * @param roleId 角色 ID
+         * @param roleId    角色 ID
          * @param dataScope 数据权限范围
          */
         public CurrentUserRole(String roleId, DataScope dataScope) {

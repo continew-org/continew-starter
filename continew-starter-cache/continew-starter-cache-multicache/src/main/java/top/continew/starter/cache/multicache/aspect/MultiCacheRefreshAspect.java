@@ -886,13 +886,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         /**
          * 使用刷新任务配置创建任务实例
          *
-         * @param methodKey   方法签名
-         * @param taskKey     任务键
+         * @param methodKey    方法签名
+         * @param taskKey      任务键
          * @param replayTarget 重放目标
-         * @param cacheNames  缓存名称
-         * @param cacheKey    缓存键
-         * @param period      刷新周期（毫秒）
-         * @param retryDelay  失败重试间隔（毫秒）
+         * @param cacheNames   缓存名称
+         * @param cacheKey     缓存键
+         * @param period       刷新周期（毫秒）
+         * @param retryDelay   失败重试间隔（毫秒）
          */
         RefreshTask(String methodKey,
             TaskKey taskKey,

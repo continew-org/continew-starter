@@ -268,7 +268,7 @@ public interface StorageStrategy {
 
     // 保留原方法作为默认实现
     /**
-     * 完成分片上传，并默认验证分片。
+     * 完成分片上传，并默认验证分片
      *
      * @param bucket   存储桶
      * @param path     文件路径

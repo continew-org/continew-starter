@@ -64,11 +64,11 @@ public class CustomKeyStoreParam extends AbstractKeyStoreParam {
     /**
      * 使用密钥资源与密码配置创建密钥存储参数实例
      *
-     * @param clazz    密钥资源所在类
-     * @param resource 密钥资源路径
-     * @param alias    公钥或私钥的别名
+     * @param clazz     密钥资源所在类
+     * @param resource  密钥资源路径
+     * @param alias     公钥或私钥的别名
      * @param storePass 密钥库访问密码
-     * @param keyPass  公钥或私钥的密码
+     * @param keyPass   公钥或私钥的密码
      */
     public CustomKeyStoreParam(Class clazz, String resource, String alias, String storePass,
         String keyPass) {

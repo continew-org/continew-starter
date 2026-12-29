@@ -57,7 +57,7 @@ public class BaseException extends RuntimeException {
      * 使用异常消息和异常原因创建异常实例
      *
      * @param message 异常消息
-     * @param cause 异常原因
+     * @param cause   异常原因
      */
     public BaseException(String message, Throwable cause) {
         super(message, cause);

@@ -56,9 +56,9 @@ public class XssServletRequestWrapper extends HttpServletRequestWrapper {
     /**
      * 使用原始请求和 XSS 配置属性创建包装实例
      *
-     * @param request 原始 HTTP 请求
+     * @param request       原始 HTTP 请求
      * @param xssProperties XSS 过滤配置属性
-     * @throws IOException 读取请求体失败时抛出
+     * @throws IOException   读取请求体失败时抛出
      */
     public XssServletRequestWrapper(HttpServletRequest request, XssProperties xssProperties)
         throws IOException {

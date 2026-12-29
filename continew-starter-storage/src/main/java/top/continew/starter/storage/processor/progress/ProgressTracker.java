@@ -43,7 +43,7 @@ public class ProgressTracker {
     private static final long BYTES_THRESHOLD = 1024L * 1024L;
 
     /**
-     * 创建进度跟踪器，达到 100% 时自动判定完成。
+     * 创建进度跟踪器，达到 100% 时自动判定完成
      *
      * @param totalBytes 上传总字节数（未知传 0 或负值）
      * @param listener   进度监听器

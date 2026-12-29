@@ -57,7 +57,7 @@ public class BadRequestException extends BaseException {
      * 使用异常消息和异常原因创建错误请求实例
      *
      * @param message 异常消息
-     * @param cause 异常原因
+     * @param cause   异常原因
      */
     public BadRequestException(String message, Throwable cause) {
         super(message, cause);

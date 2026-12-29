@@ -50,7 +50,7 @@ public class FileWrapper {
     private long size;
 
     /**
-     * 创建空文件包装器，由静态工厂按输入来源填充字段。
+     * 创建空文件包装器，由静态工厂按输入来源填充字段
      */
     private FileWrapper() {
     }
@@ -272,7 +272,7 @@ public class FileWrapper {
     }
 
     /**
-     * 将对象序列化为 JSON 字符串，序列化失败时抛出存储异常。
+     * 将对象序列化为 JSON 字符串，序列化失败时抛出存储异常
      *
      * @param obj 待序列化对象
      * @return JSON 字符串

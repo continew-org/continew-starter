@@ -36,7 +36,7 @@ public class FileOperation {
     private String platform;
 
     /**
-     * 创建单文件链式操作。
+     * 创建单文件链式操作
      *
      * @param storageService 文件存储服务
      * @param bucket         桶名

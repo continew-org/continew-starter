@@ -38,7 +38,7 @@ public class FileRangeOperation {
     private final long end;
 
     /**
-     * 创建文件范围下载操作。
+     * 创建文件范围下载操作
      *
      * @param storageService 文件存储服务
      * @param platform       存储平台，为空时使用默认存储平台

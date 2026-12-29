@@ -38,7 +38,7 @@ public class OssStorageAutoConfiguration implements StorageStrategyRegistrar {
     private final StorageProperties properties;
 
     /**
-     * 创建 OSS 存储自动配置。
+     * 创建 OSS 存储自动配置
      *
      * @param properties 存储配置
      */

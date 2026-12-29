@@ -51,6 +51,8 @@ Settings/Preferences → Editor → Code Style → 齿轮图标 → Import Schem
 3. 扫描范围勾选 `Include test sources`
 4. 添加规则文件 `style/ocn-checkstyle.xml` 并设为 Active
 
+规则通过 `${config_loc}/ocn-suppressions.xml` 引用抑制文件。若插件未自动注入该属性，需在 Checkstyle-IDEA 的规则文件属性中配置 `config_loc` 指向 `style` 目录，否则实时检查会因找不到抑制文件而失败。
+
 #### SpotBugs
 
 [SpotBugs-IDEA](https://plugins.jetbrains.com/plugin/14014-spotbugs)
