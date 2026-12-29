@@ -28,6 +28,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -117,5 +119,82 @@ class ServletUtilsTest {
         assertThat(ServletUtils.getHeaderMap(response))
             .containsEntry("Content-Type", "application/json")
             .containsEntry("X-Trace", "trace-1");
+    }
+
+    @Test
+    @DisplayName("isForm 精确匹配表单 media type，忽略大小写与参数")
+    void isFormShouldMatchExactMediaTypeIgnoringCaseAndParameters() {
+        assertThat(ServletUtils.isForm(contentTypeRequest("application/x-www-form-urlencoded")))
+            .isTrue();
+        assertThat(ServletUtils.isForm(
+            contentTypeRequest("Application/X-WWW-Form-Urlencoded"))).isTrue();
+        assertThat(ServletUtils.isForm(
+            contentTypeRequest("application/x-www-form-urlencoded; charset=UTF-8"))).isTrue();
+        assertThat(ServletUtils.isForm(
+            contentTypeRequest(" application/x-www-form-urlencoded ; charset=UTF-8")))
+            .isTrue();
+    }
+
+    @Test
+    @DisplayName("isForm 不把 JSON profile 或相似前缀误判为表单")
+    void isFormShouldRejectJsonProfileAndSimilarMediaTypes() {
+        assertThat(ServletUtils.isForm(contentTypeRequest(
+            "application/json; profile=\"application/x-www-form-urlencoded\""))).isFalse();
+        assertThat(ServletUtils.isForm(contentTypeRequest(
+            "application/x-www-form-urlencodedx"))).isFalse();
+        assertThat(ServletUtils.isForm(contentTypeRequest(
+            "multipart/form-data; boundary=----boundary"))).isFalse();
+        assertThat(ServletUtils.isForm(contentTypeRequest(null))).isFalse();
+        assertThat(ServletUtils.isForm(null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("isMultipart 识别 multipart 请求并忽略大小写")
+    void isMultipartShouldMatchMultipartIgnoringCase() {
+        assertThat(ServletUtils.isMultipart(contentTypeRequest("multipart/form-data")))
+            .isTrue();
+        assertThat(ServletUtils.isMultipart(
+            contentTypeRequest("Multipart/Form-Data; boundary=----boundary"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("isMultipart 对空请求、无 content-type 与非 multipart 请求返回 false")
+    void isMultipartShouldReturnFalseForNullRequestOrNonMultipartRequest() {
+        assertThat(ServletUtils.isMultipart(null)).isFalse();
+        assertThat(ServletUtils.isMultipart(contentTypeRequest(null))).isFalse();
+        assertThat(ServletUtils.isMultipart(contentTypeRequest("application/json"))).isFalse();
+    }
+
+    @Test
+    @DisplayName("isStream 识别事件流响应，忽略大小写并允许带参数")
+    void isStreamShouldMatchEventStreamIgnoringCaseAndParameters() {
+        assertThat(ServletUtils.isStream(contentTypeResponse("text/event-stream"))).isTrue();
+        assertThat(ServletUtils.isStream(contentTypeResponse("Text/Event-Stream"))).isTrue();
+        assertThat(ServletUtils.isStream(contentTypeResponse("text/event-stream;charset=UTF-8")))
+            .isTrue();
+    }
+
+    @Test
+    @DisplayName("isStream 对空响应、无 content-type 与非事件流响应返回 false")
+    void isStreamShouldReturnFalseForNullResponseOrNonEventStreamResponse() {
+        assertThat(ServletUtils.isStream(null)).isFalse();
+        assertThat(ServletUtils.isStream(contentTypeResponse(null))).isFalse();
+        assertThat(ServletUtils.isStream(contentTypeResponse("application/json"))).isFalse();
+    }
+
+    private static MockHttpServletRequest contentTypeRequest(String contentType) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/test");
+        if (contentType != null) {
+            request.setContentType(contentType);
+        }
+        return request;
+    }
+
+    private static MockHttpServletResponse contentTypeResponse(String contentType) {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        if (contentType != null) {
+            response.setContentType(contentType);
+        }
+        return response;
     }
 }

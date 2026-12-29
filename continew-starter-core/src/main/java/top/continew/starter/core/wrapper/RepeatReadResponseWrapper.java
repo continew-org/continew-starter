@@ -16,9 +16,9 @@
 
 package top.continew.starter.core.wrapper;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
-import top.continew.starter.core.util.ServletUtils;
 
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
@@ -31,13 +31,21 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 可重复读取响应内容的包装器
  * <p>
- * 写入时会同时镜像到缓存和原始响应流：缓存用于日志记录等后续读取，原始流保证数据实时推送给客户端，
- * 避免网关（如 Spring Cloud Gateway 代理 Servlet 服务）在响应体较大时因通道提前关闭而截断响应。
- * 流式响应（SSE）不做缓存处理。
+ * 写入时会先写出到原始响应流，再按需镜像到有界内存缓存：原始流保证数据实时推送给客户端，
+ * 避免网关（如 Spring Cloud Gateway 代理 Servlet 服务）在响应体较大时因通道提前关闭而截断响应；
+ * 流式响应（SSE）、二进制/附件下载响应及超过缓存上限的大响应不做缓存处理。
+ * SSE 等跳过缓存的响应须在获取输出流或 Writer 之前设置 Content-Type；获取写入流后再切换类型
+ * 仅丢弃缓存，已创建的写入流继续向原始响应输出。
  *
  * @author echo
  * @author Charles7c
@@ -45,138 +53,270 @@ import java.nio.charset.StandardCharsets;
  */
 public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
+    /**
+     * 默认最大响应体缓存字节数（1 MB）
+     *
+     * @since 3.1.0
+     */
+    public static final int DEFAULT_MAX_CACHE_BYTES = 1024 * 1024;
+
     private static final MediaType APPLICATION_PLUS_JSON = new MediaType("application", "*+json");
 
-    private final ByteArrayOutputStream cachedOutputStream = new ByteArrayOutputStream();
+    private static final Set<String> BINARY_MEDIA_TYPES = Set.of(
+        MediaType.APPLICATION_OCTET_STREAM_VALUE,
+        MediaType.APPLICATION_PDF_VALUE,
+        "application/zip",
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-tar",
+        "application/x-rar-compressed",
+        "application/x-7z-compressed",
+        "application/x-bzip2",
+        "application/java-archive",
+        "application/vnd.ms-excel",
+        "application/msword",
+        "application/vnd.ms-powerpoint",
+        "application/wasm");
+
+    private final int maxCacheBytes;
+
+    private ByteArrayOutputStream cachedOutputStream;
+
     /**
      * 原始响应输出流（记忆化，避免重复调用 {@code super.getOutputStream()} 触发 IllegalStateException）
      */
     private ServletOutputStream originalOutputStream;
+
     /**
      * 同时写入缓存与原始响应流的输出流（记忆化）
      */
     private ServletOutputStream cachingOutputStream;
+
     /**
      * 同时写入缓存与原始响应流的字符写入器（记忆化）
      */
     private PrintWriter cachedWriter;
+
+    /**
+     * 流式响应直接委托给底层响应的写入器（记忆化）
+     */
+    private PrintWriter delegatedWriter;
+
+    /**
+     * 创建 {@link #cachedWriter} 时锁定的字符集，确保解码与编码字符集一致
+     */
+    private Charset writerCharset;
+
     /**
      * 是否为流式响应
      */
-    private boolean isStreamingResponse = false;
+    private boolean isStreamingResponse;
 
+    /**
+     * 是否为二进制媒体类型响应
+     */
+    private boolean binaryContentType;
+
+    /**
+     * 是否为附件下载响应
+     */
+    private boolean attachmentDisposition;
+
+    /**
+     * 本次响应缓存是否已失效（超限、跳过写入或响应头切换为不缓存）
+     */
+    private boolean cacheDropped;
+
+    private boolean outputStreamObtained;
+
+    private boolean writerObtained;
+
+    /**
+     * 输出流代际：reset/resetBuffer 后旧输出流写入被忽略
+     */
+    private int streamGeneration;
+
+    /**
+     * 构造无界缓存的响应包装器
+     *
+     * @param response 原始响应对象
+     */
     public RepeatReadResponseWrapper(HttpServletResponse response) {
-        super(response);
-        isStreamingResponse = ServletUtils.isStream(response);
+        this(response, -1, false);
+    }
+
+    /**
+     * 构造指定最大缓存字节数的响应包装器
+     *
+     * @param response      原始响应对象
+     * @param maxCacheBytes 最大缓存字节数，{@code 0} 表示禁用缓存
+     * @throws IllegalArgumentException 最大缓存字节数为负
+     * @since 3.1.0
+     */
+    public RepeatReadResponseWrapper(HttpServletResponse response, int maxCacheBytes) {
+        this(response, maxCacheBytes, true);
+    }
+
+    private static HttpServletResponse requireResponse(HttpServletResponse response) {
+        if (response == null) {
+            throw new IllegalArgumentException("response must not be null");
+        }
+        return response;
+    }
+
+    private RepeatReadResponseWrapper(HttpServletResponse response, int maxCacheBytes,
+        boolean validateNonNegative) {
+        super(requireResponse(response));
+        if (validateNonNegative && maxCacheBytes < 0) {
+            throw new IllegalArgumentException("maxCacheBytes must not be negative: "
+                + maxCacheBytes);
+        }
+        this.maxCacheBytes = maxCacheBytes;
+        this.updateContentTypeFlags(response.getContentType());
+        this.updateAttachmentDispositionFromResponse();
+    }
+
+    @Override
+    public void setContentType(String type) {
+        super.setContentType(type);
+        if (!this.isCommitted()) {
+            this.updateContentTypeFlags(type);
+        }
+    }
+
+    @Override
+    public void setHeader(String name, String value) {
+        super.setHeader(name, value);
+        if (!this.isCommitted()) {
+            this.updateHeaderFlags(name, value, false);
+        }
+    }
+
+    @Override
+    public void addHeader(String name, String value) {
+        super.addHeader(name, value);
+        if (!this.isCommitted()) {
+            this.updateHeaderFlags(name, value, true);
+        }
     }
 
     @Override
     public ServletOutputStream getOutputStream() throws IOException {
-        // 对于 SSE 流式响应，直接返回原始响应流，不做额外处理
-        if (isStreamingResponse) {
-            return super.getOutputStream();
+        if (this.writerObtained) {
+            throw new IllegalStateException(
+                "getWriter() has already been called for this response");
         }
-        if (cachingOutputStream == null) {
-            final ServletOutputStream original = this.getOriginalOutputStream();
-            cachingOutputStream = new ServletOutputStream() {
-
-                @Override
-                public boolean isReady() {
-                    return original.isReady();
-                }
-
-                @Override
-                public void setWriteListener(WriteListener writeListener) {
-                    original.setWriteListener(writeListener);
-                }
-
-                @Override
-                public void write(int b) throws IOException {
-                    cachedOutputStream.write(b);
-                    original.write(b);
-                }
-
-                @Override
-                public void write(byte[] b) throws IOException {
-                    cachedOutputStream.write(b);
-                    original.write(b);
-                }
-
-                @Override
-                public void write(byte[] b, int off, int len) throws IOException {
-                    cachedOutputStream.write(b, off, len);
-                    original.write(b, off, len);
-                }
-
-                @Override
-                public void flush() throws IOException {
-                    original.flush();
-                }
-            };
+        this.outputStreamObtained = true;
+        if (this.cachingOutputStream != null) {
+            return this.cachingOutputStream;
         }
-        return cachingOutputStream;
+        if (this.isCacheDisabled() || this.cacheDropped) {
+            this.cacheDropped = true;
+            return this.getOriginalOutputStream();
+        }
+        final ServletOutputStream original = this.getOriginalOutputStream();
+        this.cachingOutputStream = new TeeServletOutputStream(original);
+        return this.cachingOutputStream;
     }
 
     @Override
     public PrintWriter getWriter() throws IOException {
-        if (isStreamingResponse) {
-            // 对于 SSE 流式响应，直接返回原始响应写入器，不做额外处理
-            return super.getWriter();
+        if (this.outputStreamObtained) {
+            throw new IllegalStateException(
+                "getOutputStream() has already been called for this response");
         }
-        if (cachedWriter == null) {
-            final ServletOutputStream original = this.getOriginalOutputStream();
-            // 字符按响应编码编码为字节后，直接写入原始字节流，避免 byte -> String -> byte 往返导致的乱码
-            OutputStream teeOutputStream = new OutputStream() {
-
-                @Override
-                public void write(int b) throws IOException {
-                    cachedOutputStream.write(b);
-                    original.write(b);
-                }
-
-                @Override
-                public void write(byte[] b, int off, int len) throws IOException {
-                    cachedOutputStream.write(b, off, len);
-                    original.write(b, off, len);
-                }
-
-                @Override
-                public void flush() throws IOException {
-                    original.flush();
-                }
-            };
-            cachedWriter =
-                new PrintWriter(new OutputStreamWriter(teeOutputStream, this.getCharset()), true);
+        this.writerObtained = true;
+        if (this.cachedWriter != null) {
+            return this.cachedWriter;
         }
-        return cachedWriter;
+        if (this.delegatedWriter != null) {
+            return this.delegatedWriter;
+        }
+        if (this.isStreamingResponse) {
+            this.cacheDropped = true;
+            this.delegatedWriter = super.getWriter();
+            return this.delegatedWriter;
+        }
+        final ServletOutputStream original = this.getOriginalOutputStream();
+        // 字符按响应编码编码为字节后，直接写入原始字节流，避免 byte -> String -> byte 往返导致的乱码
+        OutputStream teeOutputStream = new TeeServletOutputStream(original);
+        this.writerCharset = this.getCharset();
+        this.cachedWriter =
+            new PrintWriter(new OutputStreamWriter(teeOutputStream, this.writerCharset), true);
+        return this.cachedWriter;
     }
 
     @Override
     public void flushBuffer() throws IOException {
-        if (cachedWriter != null) {
-            cachedWriter.flush();
+        if (this.cachedWriter != null) {
+            this.cachedWriter.flush();
+        } else if (this.delegatedWriter != null) {
+            this.delegatedWriter.flush();
         }
-        if (cachingOutputStream != null) {
-            cachingOutputStream.flush();
+        if (this.cachingOutputStream != null) {
+            this.cachingOutputStream.flush();
         }
         super.flushBuffer();
+    }
+
+    @Override
+    public void resetBuffer() {
+        boolean delegatedToRawWriter = this.delegatedWriter != null;
+        super.resetBuffer();
+        this.streamGeneration++;
+        this.cachedOutputStream = null;
+        this.cacheDropped = delegatedToRawWriter;
+        this.cachedWriter = null;
+        this.writerCharset = null;
+        this.cachingOutputStream = null;
+    }
+
+    @Override
+    public void reset() {
+        super.reset();
+        this.streamGeneration++;
+        this.cachedOutputStream = null;
+        this.cacheDropped = false;
+        this.cachedWriter = null;
+        this.delegatedWriter = null;
+        this.writerCharset = null;
+        this.cachingOutputStream = null;
+        this.originalOutputStream = null;
+        this.outputStreamObtained = false;
+        this.writerObtained = false;
+        this.updateContentTypeFlags(this.getContentType());
+        this.updateAttachmentDispositionFromResponse();
     }
 
     /**
      * 获取缓存的响应内容
      *
-     * @return 缓存的响应内容
+     * @return 缓存的响应内容；流式、二进制、附件、禁用缓存或超出缓存上限时返回 {@code null}
      */
     public String getResponseContent() {
-        if (!isStreamingResponse) {
-            if (cachedWriter != null) {
-                cachedWriter.flush();
-            } else if (cachingOutputStream != null && this.isJsonWithoutCharset()) {
-                return cachedOutputStream.toString(StandardCharsets.UTF_8);
-            }
-            return cachedOutputStream.toString(this.getCharset());
+        if (this.isCacheDisabled() || this.cacheDropped) {
+            return null;
         }
-        return null;
+        if (this.cachedWriter != null) {
+            this.cachedWriter.flush();
+        }
+        return this.readCachedContent();
+    }
+
+    private String readCachedContent() {
+        if (this.cacheDropped) {
+            return null;
+        }
+        if (this.cachedOutputStream == null) {
+            return "";
+        }
+        if (this.cachedWriter != null && this.writerCharset != null) {
+            return this.cachedOutputStream.toString(this.writerCharset);
+        }
+        if (this.cachingOutputStream != null && this.isJsonWithoutCharset()) {
+            return this.cachedOutputStream.toString(StandardCharsets.UTF_8);
+        }
+        return this.cachedOutputStream.toString(this.getCharset());
     }
 
     /**
@@ -185,7 +325,135 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
      * @return 是否为流式响应
      */
     public boolean isStreamingResponse() {
-        return isStreamingResponse;
+        return this.isStreamingResponse;
+    }
+
+    private boolean isCacheDisabled() {
+        return this.isStreamingResponse || this.binaryContentType || this.attachmentDisposition
+            || this.maxCacheBytes == 0;
+    }
+
+    private void dropCache() {
+        this.cachedOutputStream = null;
+        this.cacheDropped = true;
+    }
+
+    private void updateHeaderFlags(String name, String value, boolean append) {
+        if (name == null) {
+            return;
+        }
+        if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
+            this.updateContentTypeHeader(value, append);
+        } else if (HttpHeaders.CONTENT_DISPOSITION.equalsIgnoreCase(name)) {
+            this.updateContentDispositionHeader(value, append);
+        }
+    }
+
+    private void updateContentTypeHeader(String value, boolean append) {
+        if (!append) {
+            this.updateContentTypeFlags(value);
+            return;
+        }
+        for (String mediaType : extractMediaTypes(value)) {
+            if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(mediaType)) {
+                this.isStreamingResponse = true;
+            } else if (isBinaryMediaType(mediaType)) {
+                this.binaryContentType = true;
+            }
+        }
+        if (this.isStreamingResponse || this.binaryContentType) {
+            this.dropCache();
+        }
+    }
+
+    private void updateContentDispositionHeader(String value, boolean append) {
+        boolean attachment = isAttachmentDisposition(value);
+        if (append) {
+            if (attachment) {
+                this.attachmentDisposition = true;
+                this.dropCache();
+            }
+            return;
+        }
+        this.attachmentDisposition = attachment;
+        if (attachment) {
+            this.dropCache();
+        }
+    }
+
+    private void updateContentTypeFlags(String contentType) {
+        boolean streaming = false;
+        boolean binary = false;
+        for (String mediaType : extractMediaTypes(contentType)) {
+            if (MediaType.TEXT_EVENT_STREAM_VALUE.equals(mediaType)) {
+                streaming = true;
+            } else if (isBinaryMediaType(mediaType)) {
+                binary = true;
+            }
+        }
+        this.isStreamingResponse = streaming;
+        this.binaryContentType = binary;
+        if (streaming || binary) {
+            this.dropCache();
+        }
+    }
+
+    private void updateAttachmentDispositionFromResponse() {
+        Collection<String> headers = this.getHeaders(HttpHeaders.CONTENT_DISPOSITION);
+        boolean attachment = false;
+        if (headers != null) {
+            for (String value : headers) {
+                if (isAttachmentDisposition(value)) {
+                    attachment = true;
+                    break;
+                }
+            }
+        }
+        this.attachmentDisposition = attachment;
+        if (attachment) {
+            this.dropCache();
+        }
+    }
+
+    private static List<String> extractMediaTypes(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return Collections.emptyList();
+        }
+        List<String> mediaTypes = new ArrayList<>();
+        for (String value : contentType.split(",")) {
+            String mediaType = extractMediaType(value);
+            if (!mediaType.isEmpty()) {
+                mediaTypes.add(mediaType);
+            }
+        }
+        return mediaTypes;
+    }
+
+    private static String extractMediaType(String contentType) {
+        int semicolonIndex = contentType.indexOf(';');
+        String raw = semicolonIndex >= 0 ? contentType.substring(0, semicolonIndex)
+            : contentType;
+        return raw.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isBinaryMediaType(String mediaType) {
+        if (mediaType == null || mediaType.isEmpty()) {
+            return false;
+        }
+        return mediaType.startsWith("image/") || mediaType.startsWith("video/")
+            || mediaType.startsWith("audio/") || mediaType.startsWith("font/")
+            || mediaType.startsWith("application/vnd.openxmlformats-")
+            || BINARY_MEDIA_TYPES.contains(mediaType);
+    }
+
+    private static boolean isAttachmentDisposition(String headerValue) {
+        if (headerValue == null) {
+            return false;
+        }
+        int semicolonIndex = headerValue.indexOf(';');
+        String dispositionType = (semicolonIndex >= 0 ? headerValue.substring(0,
+            semicolonIndex) : headerValue).trim();
+        return "attachment".equalsIgnoreCase(dispositionType);
     }
 
     /**
@@ -195,10 +463,10 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
      * @throws IOException IO 异常
      */
     private ServletOutputStream getOriginalOutputStream() throws IOException {
-        if (originalOutputStream == null) {
-            originalOutputStream = super.getOutputStream();
+        if (this.originalOutputStream == null) {
+            this.originalOutputStream = super.getOutputStream();
         }
-        return originalOutputStream;
+        return this.originalOutputStream;
     }
 
     /**
@@ -214,21 +482,159 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         try {
             MediaType mediaType = MediaType.parseMediaType(contentType);
             return mediaType.isConcrete() && mediaType.getCharset() == null
-                && (MediaType.APPLICATION_JSON
-                    .includes(mediaType) || APPLICATION_PLUS_JSON.includes(mediaType));
+                && (MediaType.APPLICATION_JSON.includes(mediaType)
+                    || APPLICATION_PLUS_JSON.includes(mediaType));
         } catch (InvalidMediaTypeException ignored) {
             return false;
         }
     }
 
     /**
-     * 获取响应字符集（未指定时回退到 UTF-8）
+     * 同时写入原始响应流与有界缓存的输出流
+     */
+    private final class TeeServletOutputStream extends ServletOutputStream {
+
+        private final ServletOutputStream delegate;
+
+        private final int generation;
+
+        TeeServletOutputStream(ServletOutputStream delegate) {
+            this.delegate = delegate;
+            this.generation = streamGeneration;
+        }
+
+        @Override
+        public boolean isReady() {
+            return this.delegate.isReady();
+        }
+
+        @Override
+        public void setWriteListener(WriteListener writeListener) {
+            this.delegate.setWriteListener(writeListener);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            if (this.isStale()) {
+                return;
+            }
+            try {
+                this.delegate.write(b);
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+            this.mirrorToCache(b);
+        }
+
+        @Override
+        public void write(byte[] b) throws IOException {
+            this.write(b, 0, b.length);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            if (this.isStale()) {
+                return;
+            }
+            try {
+                this.delegate.write(b, off, len);
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+            this.mirrorToCache(b, off, len);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            if (this.isStale()) {
+                return;
+            }
+            try {
+                this.delegate.flush();
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (this.isStale()) {
+                return;
+            }
+            try {
+                this.delegate.close();
+            } catch (IOException | RuntimeException ex) {
+                dropCache();
+                throw ex;
+            }
+        }
+
+        private boolean isStale() {
+            return this.generation != streamGeneration;
+        }
+
+        private boolean shouldCache() {
+            return !cacheDropped && !isCacheDisabled();
+        }
+
+        private void mirrorToCache(int b) {
+            if (!this.shouldCache()) {
+                dropCache();
+                return;
+            }
+            if (maxCacheBytes > 0) {
+                int currentSize = cachedOutputStream != null ? cachedOutputStream.size() : 0;
+                if (currentSize + 1L > maxCacheBytes) {
+                    dropCache();
+                    return;
+                }
+            }
+            this.ensureCacheBuffer().write(b);
+        }
+
+        private void mirrorToCache(byte[] b, int off, int len) {
+            if (len <= 0) {
+                return;
+            }
+            if (!this.shouldCache()) {
+                dropCache();
+                return;
+            }
+            if (maxCacheBytes > 0) {
+                int currentSize = cachedOutputStream != null ? cachedOutputStream.size() : 0;
+                if ((long) currentSize + len > maxCacheBytes) {
+                    dropCache();
+                    return;
+                }
+            }
+            this.ensureCacheBuffer().write(b, off, len);
+        }
+
+        private ByteArrayOutputStream ensureCacheBuffer() {
+            if (cachedOutputStream == null) {
+                cachedOutputStream = new ByteArrayOutputStream();
+            }
+            return cachedOutputStream;
+        }
+    }
+
+    /**
+     * 获取响应字符集（未指定或非法时回退到 UTF-8）
      *
      * @return 字符集
      */
     private Charset getCharset() {
         String encoding = this.getCharacterEncoding();
-        return (encoding == null || encoding.isEmpty()) ? StandardCharsets.UTF_8
-            : Charset.forName(encoding);
+        if (encoding == null || encoding.isEmpty()) {
+            return StandardCharsets.UTF_8;
+        }
+        try {
+            return Charset.forName(encoding);
+        } catch (IllegalArgumentException ignored) {
+            return StandardCharsets.UTF_8;
+        }
     }
 }

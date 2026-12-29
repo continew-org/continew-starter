@@ -301,6 +301,180 @@ class OpenApiSignFilterTest {
     }
 
     /**
+     * 上游软跳过（已知长度超过日志缓存上限）的预包装请求必须按验签上限严格重新包装，
+     * 从透传流读取完整正文并通过合法摘要验签
+     */
+    @Test
+    void preWrappedSoftSkippedRequestWithValidDigestShouldBeRewrappedAndPass() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(original, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> requestInChain = new AtomicReference<>();
+        filter.doFilter(preWrapped, response, (req, res) -> requestInChain
+            .set((HttpServletRequest) req));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(requestInChain.get()).isNotSameAs(preWrapped);
+        RepeatReadRequestWrapper rewrapped = (RepeatReadRequestWrapper) requestInChain.get();
+        assertThat(rewrapped.isBodyCached()).isTrue();
+        assertThat(rewrapped.getCachedContent().toByteArray()).isEqualTo(body());
+        assertThat(StreamUtils.copyToString(rewrapped.getInputStream(), StandardCharsets.UTF_8))
+            .isEqualTo("{\"amount\":100,\"currency\":\"CNY\"}");
+    }
+
+    /**
+     * 上游未知长度（chunked）软溢出的预包装请求必须严格重新包装，
+     * 通过无损透传流读取完整正文并成功验签
+     */
+    @Test
+    void preWrappedSoftOverflowChunkedRequestWithValidDigestShouldBeRewrappedAndPass()
+        throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        HttpServletRequest chunked = new HttpServletRequestWrapper(original) {
+
+            @Override
+            public int getContentLength() {
+                return -1;
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return -1L;
+            }
+        };
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(chunked, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        assertThat(preWrapped.getContentAsString()).isNull();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> requestInChain = new AtomicReference<>();
+        filter.doFilter(preWrapped, response, (req, res) -> requestInChain
+            .set((HttpServletRequest) req));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(requestInChain.get()).isNotSameAs(preWrapped);
+        RepeatReadRequestWrapper rewrapped = (RepeatReadRequestWrapper) requestInChain.get();
+        assertThat(rewrapped.isBodyCached()).isTrue();
+        assertThat(rewrapped.getCachedContent().toByteArray()).isEqualTo(body());
+        assertThat(StreamUtils.copyToString(rewrapped.getInputStream(), StandardCharsets.UTF_8))
+            .isEqualTo("{\"amount\":100,\"currency\":\"CNY\"}");
+    }
+
+    /**
+     * 上游因 octet-stream 软跳过的预包装请求必须严格重新包装并成功验签
+     */
+    @Test
+    void preWrappedSoftSkippedOctetStreamRequestWithValidDigestShouldBeRewrappedAndPass()
+        throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        original.setContentType("application/octet-stream");
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(original, 1024L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<HttpServletRequest> requestInChain = new AtomicReference<>();
+        filter.doFilter(preWrapped, response, (req, res) -> requestInChain
+            .set((HttpServletRequest) req));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(requestInChain.get()).isNotSameAs(preWrapped);
+        RepeatReadRequestWrapper rewrapped = (RepeatReadRequestWrapper) requestInChain.get();
+        assertThat(rewrapped.isBodyCached()).isTrue();
+        assertThat(rewrapped.getCachedContent().toByteArray()).isEqualTo(body());
+    }
+
+    /**
+     * 软跳过的预包装请求携带空正文摘要与签名、实际正文非空时，严格重包装后按摘要不匹配拒绝，
+     * 不得复用空缓存导致空摘要绕过验签
+     */
+    @Test
+    void preWrappedSoftSkippedRequestWithEmptyDigestAttackShouldReject() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, new byte[0], null,
+            System.currentTimeMillis() / 1000, NONCE);
+        original.setContent(body());
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(original, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(preWrapped, response, recordingChain(chainInvoked));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(response.getContentAsString())
+            .contains(OpenApiSignErrorCodes.BODY_DIGEST_MISMATCH.getCode());
+        assertThat(chainInvoked).isFalse();
+    }
+
+    /**
+     * 软跳过的预包装请求携带非法摘要头时拒绝
+     */
+    @Test
+    void preWrappedSoftSkippedRequestWithInvalidDigestHeaderShouldReject() throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest original = signedRequest("POST", PATH, body(), null,
+            System.currentTimeMillis() / 1000, NONCE);
+        original.removeHeader(OpenApiSignProtocol.CONTENT_DIGEST_HEADER);
+        original.addHeader(OpenApiSignProtocol.CONTENT_DIGEST_HEADER,
+            OpenApiSignProtocol.DIGEST_ALGORITHM_PREFIX);
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(original, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(preWrapped, response, recordingChain(chainInvoked));
+
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentAsString())
+            .contains(OpenApiSignErrorCodes.SIGN_HEADER_INVALID.getCode());
+        assertThat(chainInvoked).isFalse();
+    }
+
+    /**
+     * 软跳过的未知长度预包装请求实际正文超过验签上限时，严格重包装按 E413 拒绝，
+     * 不得因复用空缓存而通过长度与摘要校验
+     */
+    @Test
+    void preWrappedSoftSkippedOversizedChunkedRequestShouldRejectWithTooLarge()
+        throws Exception {
+        OpenApiSignFilter filter = newFilter(credential(), true);
+        MockHttpServletRequest signed = signedRequest("POST", PATH, new byte[0], null,
+            System.currentTimeMillis() / 1000, NONCE);
+        signed.setContent(new byte[1048577]);
+        HttpServletRequest chunked = new HttpServletRequestWrapper(signed) {
+
+            @Override
+            public int getContentLength() {
+                return -1;
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return -1;
+            }
+        };
+        RepeatReadRequestWrapper preWrapped = new RepeatReadRequestWrapper(chunked, 10L,
+            RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH);
+        assertThat(preWrapped.isBodyCached()).isFalse();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean();
+        filter.doFilter(preWrapped, response, recordingChain(chainInvoked));
+
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getContentAsString())
+            .contains(OpenApiSignErrorCodes.BODY_TOO_LARGE.getCode());
+        assertThat(chainInvoked).isFalse();
+    }
+
+    /**
      * body 被篡改而摘要头未改，按 E403 BODY_DIGEST_MISMATCH 拒绝
      */
     @Test

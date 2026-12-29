@@ -278,7 +278,7 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
      * @return 包装后的请求对象
      */
     private RepeatReadRequestWrapper wrapRequest(HttpServletRequest request) throws IOException {
-        if (request instanceof RepeatReadRequestWrapper wrapped) {
+        if (request instanceof RepeatReadRequestWrapper wrapped && wrapped.isBodyCached()) {
             return wrapped;
         }
         try {

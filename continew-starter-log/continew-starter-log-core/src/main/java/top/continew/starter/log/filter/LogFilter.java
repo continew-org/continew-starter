@@ -64,15 +64,19 @@ public class LogFilter extends OncePerRequestFilter {
             return;
         }
 
-        // 包装可重复读取请求及响应
+        // 复用上游已包装实例，保留其缓存上限与策略，不重复包装
         RepeatReadRequestWrapper wrappedRequest =
             request instanceof RepeatReadRequestWrapper wrapped
                 ? wrapped
-                : new RepeatReadRequestWrapper(request);
+                : new RepeatReadRequestWrapper(request,
+                    logProperties.getMaxRequestBodyCacheBytes(),
+                    RepeatReadRequestWrapper.OverflowPolicy.PASSTHROUGH,
+                    logProperties.getMaxFormParameterCount());
         RepeatReadResponseWrapper wrappedResponse =
             response instanceof RepeatReadResponseWrapper wrapped
                 ? wrapped
-                : new RepeatReadResponseWrapper(response);
+                : new RepeatReadResponseWrapper(response,
+                    logProperties.getMaxResponseBodyCacheBytes());
         filterChain.doFilter(wrappedRequest, wrappedResponse);
 
         // 响应内容已在写入时同步推送到原始响应流，这里仅刷新缓冲确保数据（尤其 PrintWriter 缓冲）全部写出

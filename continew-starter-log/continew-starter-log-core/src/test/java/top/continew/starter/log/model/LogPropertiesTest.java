@@ -17,9 +17,12 @@
 package top.continew.starter.log.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import top.continew.starter.core.wrapper.RepeatReadRequestWrapper;
+import top.continew.starter.core.wrapper.RepeatReadResponseWrapper;
 import top.continew.starter.log.enums.Include;
 
 import java.util.List;
@@ -44,6 +47,42 @@ class LogPropertiesTest {
         assertThat(properties.getIncludes()).isEqualTo(Include.defaultIncludes());
         assertThat(properties.getExcludePatterns()).isEmpty();
         assertThat(properties.getAccessLog()).isNotNull();
+        assertThat(properties.getMaxRequestBodyCacheBytes())
+            .isEqualTo(RepeatReadRequestWrapper.DEFAULT_MAX_CACHE_BYTES);
+        assertThat(properties.getMaxResponseBodyCacheBytes())
+            .isEqualTo(RepeatReadResponseWrapper.DEFAULT_MAX_CACHE_BYTES);
+        assertThat(properties.getMaxFormParameterCount())
+            .isEqualTo(RepeatReadRequestWrapper.DEFAULT_MAX_FORM_PARAMETER_COUNT);
+    }
+
+    /**
+     * 缓存上限为负数时立即拒绝，避免延迟到请求期才失败
+     */
+    @Test
+    @DisplayName("缓存上限为负数时立即拒绝")
+    void negativeCacheLimitShouldBeRejected() {
+        LogProperties properties = new LogProperties();
+        assertThatThrownBy(() -> properties.setMaxRequestBodyCacheBytes(-1))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> properties.setMaxResponseBodyCacheBytes(-1))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> properties.setMaxFormParameterCount(0))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * 缓存上限支持设置为 0（禁用缓存）与正整数
+     */
+    @Test
+    @DisplayName("缓存上限支持设置为 0 与正整数")
+    void cacheLimitsShouldBeSettable() {
+        LogProperties properties = new LogProperties();
+        properties.setMaxRequestBodyCacheBytes(0);
+        properties.setMaxResponseBodyCacheBytes(4096);
+        properties.setMaxFormParameterCount(2048);
+        assertThat(properties.getMaxRequestBodyCacheBytes()).isZero();
+        assertThat(properties.getMaxResponseBodyCacheBytes()).isEqualTo(4096);
+        assertThat(properties.getMaxFormParameterCount()).isEqualTo(2048);
     }
 
     /**
