@@ -34,6 +34,11 @@ import java.util.Date;
  */
 public class ServerLicenseManager extends LicenseManager {
 
+    /**
+     * 使用证书参数创建服务端证书管理类
+     *
+     * @param param 证书参数
+     */
     public ServerLicenseManager(LicenseParam param) {
         super(param);
     }

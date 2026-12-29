@@ -7,6 +7,7 @@ OCN-CodeStyle（OCN 即 OpenContiNew 缩写）基于 Apache Nacos 社区代码�
 | `ocn-eclipse-formatter.xml` | Eclipse Formatter Profile，供 Spotless 与 Eclipse 使用 |
 | `ocn-idea-code-style.xml` | IntelliJ IDEA Code Style Scheme（与 Eclipse Formatter 同源映射，仅覆盖 Java/XML） |
 | `ocn-checkstyle.xml` | Checkstyle 规则（Maven `validate` 阶段门禁） |
+| `ocn-suppressions.xml` | Checkstyle 抑制规则（仅对 `src/test` 豁免 `MissingJavadocMethod`） |
 | `ocn-spotbugs-exclude.xml` | SpotBugs 排除清单（豁免需留痕） |
 | `license-header` | License Header 模板（Spotless 校验与补全） |
 
@@ -50,6 +51,8 @@ Settings/Preferences → Editor → Code Style → 齿轮图标 → Import Schem
 3. 扫描范围勾选 `Include test sources`
 4. 添加规则文件 `style/ocn-checkstyle.xml` 并设为 Active
 
+规则通过 `${config_loc}/ocn-suppressions.xml` 引用抑制文件。若插件未自动注入该属性，需在 Checkstyle-IDEA 的规则文件属性中配置 `config_loc` 指向 `style` 目录，否则实时检查会因找不到抑制文件而失败。
+
 #### SpotBugs
 
 [SpotBugs-IDEA](https://plugins.jetbrains.com/plugin/14014-spotbugs)
@@ -82,6 +85,17 @@ Spotless 使用 Eclipse JDT 格式化引擎执行 `ocn-eclipse-formatter.xml`，
 | Import | 自动清理无用 import |
 | License Header | `validate` 阶段校验，缺失或不符合自动补全 |
 | 区间跳过 | `// @formatter:off` 与 `// @formatter:on` 之间的代码不参与格式化 |
+
+### Javadoc 规则
+
+| 规则 | 值 |
+|:--|:--|
+| 适用范围 | 生产代码（`src/main`）所有可见性的方法与构造方法（含 `private`、`CTOR_DEF` 与紧凑构造方法 `COMPACT_CTOR_DEF`）及注解字段（`ANNOTATION_FIELD_DEF`）必须有 Javadoc；`minLineCount` 关闭，单行方法与构造方法不豁免 |
+| 写法 | 多行中文 Javadoc，禁止单行；描述基于实际代码，写全 `@param`（含泛型参数）、非 `void` 的 `@return` 与必要的 `@throws` |
+| 存在性检查豁免 | 标注 `@Override`、`@Test`、`@Before`、`@After`、`@BeforeClass`、`@AfterClass`、`@Parameterized`、`@Parameters`、`@Bean`、`@PostConstruct` 的方法，以及匹配 `^set[A-Z].*\|^get[A-Z].*\|^main$` 的方法名（仅大写驼峰 getter/setter 与精确 `main`） |
+| 测试源码 | `src/test` 通过 `ocn-suppressions.xml` 豁免 `MissingJavadocMethod` 存在性检查，其他 Checkstyle 规则与既有 Javadoc 的标签、格式校验保持启用 |
+| 抑制文件注入 | `ocn-checkstyle.xml` 通过 `${config_loc}/ocn-suppressions.xml` 引用抑制规则，由 Maven Checkstyle 插件注入：starter 在 `continew-starter-dependencies/pom.xml` 的 `propertyExpansion` 中提供 `config_loc=${maven.multiModuleProjectDirectory}/style`。独立使用 `ocn-checkstyle.xml` 时须保证 `config_loc` 指向 `style` 目录，或提供等效抑制文件 |
+| `@since` | `private` 方法不标，存量方法与构造方法不补；仅发布后新增的 public/protected 方法补方法级 `@since`（当前版本 `3.1.0`） |
 
 ### 与 IDE 格式化的关系
 

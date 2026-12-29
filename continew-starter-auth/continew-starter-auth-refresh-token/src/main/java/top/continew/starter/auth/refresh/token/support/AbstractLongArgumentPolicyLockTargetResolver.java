@@ -38,6 +38,12 @@ abstract class AbstractLongArgumentPolicyLockTargetResolver
     private final Function<Long, AuthPolicyLockTarget> targetFactory;
     private final String errorMessage;
 
+    /**
+     * 创建 Long 维度策略锁目标解析器。
+     *
+     * @param targetFactory 维度 ID 到策略锁目标的工厂
+     * @param errorMessage  未找到维度参数时的异常信息
+     */
     AbstractLongArgumentPolicyLockTargetResolver(Function<Long, AuthPolicyLockTarget> targetFactory,
         String errorMessage) {
         this.targetFactory = targetFactory;

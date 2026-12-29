@@ -54,6 +54,13 @@ public class LogAspect {
     private final LogHandler logHandler;
     private final LogDao logDao;
 
+    /**
+     * 使用日志配置、日志处理器与日志持久化对象创建切面
+     *
+     * @param logProperties 日志配置
+     * @param logHandler    日志处理器
+     * @param logDao        日志持久化对象
+     */
     public LogAspect(LogProperties logProperties, LogHandler logHandler, LogDao logDao) {
         this.logProperties = logProperties;
         this.logHandler = logHandler;

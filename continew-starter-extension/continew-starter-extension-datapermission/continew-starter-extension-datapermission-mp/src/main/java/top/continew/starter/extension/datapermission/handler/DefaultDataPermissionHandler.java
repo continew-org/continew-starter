@@ -89,6 +89,11 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
     private final Map<String, Map<String, MethodResolution>> annotationCache =
         new ConcurrentHashMap<>();
 
+    /**
+     * 创建默认数据权限处理器
+     *
+     * @param dataPermissionUserDataProvider 数据权限用户数据提供者
+     */
     public DefaultDataPermissionHandler(
         DataPermissionUserDataProvider dataPermissionUserDataProvider) {
         this.dataPermissionUserDataProvider = dataPermissionUserDataProvider;

@@ -39,6 +39,9 @@ public class SortUtils {
      */
     private static final Pattern IDENTIFIER_PATTERN = Pattern.compile("\\w+");
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private SortUtils() {
     }
 

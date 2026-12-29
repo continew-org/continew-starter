@@ -143,6 +143,11 @@ public class BehaviorCaptchaProperties {
      */
     private String fontSize = "25";
 
+    /**
+     * 判断是否启用行为验证码
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

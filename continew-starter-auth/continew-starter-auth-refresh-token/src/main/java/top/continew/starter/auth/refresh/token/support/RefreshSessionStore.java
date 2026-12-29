@@ -88,6 +88,11 @@ public class RefreshSessionStore {
 
     private final RedissonClient redissonClient;
 
+    /**
+     * 创建 Refresh Session Redis 仓储。
+     *
+     * @param redissonClient Redisson 客户端
+     */
     public RefreshSessionStore(RedissonClient redissonClient) {
         this.redissonClient = redissonClient;
     }
@@ -206,6 +211,12 @@ public class RefreshSessionStore {
         this.getIndex(CLIENT_INDEX_PREFIX + session.getClientId()).remove(session.getSessionId());
     }
 
+    /**
+     * 根据会话所属账号类型与用户 ID 构造账号标识。
+     *
+     * @param session 会话记录
+     * @return 账号标识
+     */
     private static AuthAccountId accountOf(RefreshSession session) {
         return new AuthAccountId(session.getAccountType(), session.getUserId());
     }
@@ -523,6 +534,12 @@ public class RefreshSessionStore {
         return redissonClient.getScoredSortedSet(key);
     }
 
+    /**
+     * 获取带 watchdog 自动续期的 Redis 锁，获取失败时按认证请求过多处理。
+     *
+     * @param key 锁键
+     * @return 已获取的 Redis 锁
+     */
     private RedisLockUtils acquireLock(String key) {
         RedisLockUtils lock = RedisLockUtils.tryLockWithWatchdog(key, LOCK_WAIT_MILLIS);
         if (lock.isLocked()) {
@@ -532,10 +549,22 @@ public class RefreshSessionStore {
         throw RefreshTokenException.tooManyRequests("认证请求正在处理中，请稍后重试");
     }
 
+    /**
+     * 按与 Session 锁一致的等待时长获取认证策略锁。
+     *
+     * @param lock Redisson 锁实例
+     * @return 已获取的策略锁
+     */
     private AuthPolicyLock acquirePolicyLock(org.redisson.api.RLock lock) {
         return AuthPolicyLock.acquire(lock, LOCK_WAIT_MILLIS);
     }
 
+    /**
+     * 计算给定过期时间戳剩余的有效秒数，不足一秒按一秒向上取整。
+     *
+     * @param expiresAt 过期时间戳（毫秒）
+     * @return 剩余有效秒数
+     */
     private long remainingSeconds(long expiresAt) {
         long remainingMillis = expiresAt - System.currentTimeMillis();
         if (remainingMillis <= 0) {

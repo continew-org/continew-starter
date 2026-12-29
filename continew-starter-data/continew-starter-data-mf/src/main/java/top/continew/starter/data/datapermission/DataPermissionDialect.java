@@ -84,11 +84,22 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         return super.forSelectByQuery(queryWrapper);
     }
 
+    /**
+     * 判断是否跳过数据权限处理（未开启过滤或当前查询已应用数据权限）
+     *
+     * @param queryWrapper 查询条件封装对象
+     * @return 是否跳过
+     */
     private boolean shouldSkip(QueryWrapper queryWrapper) {
         return !dataPermissionFilter.isFilter() || Boolean.TRUE.equals(CPI
             .getContext(queryWrapper, DATA_PERMISSION_APPLIED_KEY));
     }
 
+    /**
+     * 解析当前用户信息并校验用户与角色非空
+     *
+     * @return 当前用户信息
+     */
     private DataPermissionCurrentUser resolveCurrentUser() {
         DataPermissionCurrentUser currentUser = dataPermissionFilter.getCurrentUser();
         if (currentUser == null) {
@@ -101,6 +112,12 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         return currentUser;
     }
 
+    /**
+     * 判断角色集合中是否存在全量数据权限
+     *
+     * @param roles 当前用户角色集合
+     * @return 是否存在全量数据权限
+     */
     private static boolean isAllScope(Set<DataPermissionCurrentUser.CurrentUserRole> roles) {
         boolean allScope = false;
         for (DataPermissionCurrentUser.CurrentUserRole role : roles) {
@@ -116,6 +133,13 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         return allScope;
     }
 
+    /**
+     * 将角色数据权限条件合并应用到查询条件
+     *
+     * @param queryWrapper   查询条件封装对象
+     * @param dataPermission 数据权限注解
+     * @param currentUser    当前用户信息
+     */
     private void applyCondition(QueryWrapper queryWrapper, DataPermission dataPermission,
         DataPermissionCurrentUser currentUser) {
         QueryCondition combined = buildCombinedCondition(dataPermission, currentUser,
@@ -132,6 +156,14 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         CPI.putContext(queryWrapper, DATA_PERMISSION_APPLIED_KEY, Boolean.TRUE);
     }
 
+    /**
+     * 根据当前用户角色构建合并后的数据权限条件
+     *
+     * @param dataPermission 数据权限注解
+     * @param currentUser    当前用户信息
+     * @param roles          当前用户角色集合
+     * @return 合并后的查询条件，无可用角色时返回 null
+     */
     private QueryCondition buildCombinedCondition(DataPermission dataPermission,
         DataPermissionCurrentUser currentUser,
         Set<DataPermissionCurrentUser.CurrentUserRole> roles) {
@@ -240,11 +272,25 @@ public class DataPermissionDialect extends CommonsDialectImpl {
             .in(subQueryWrapper);
     }
 
+    /**
+     * 构建标识列，PostgreSQL 下转换为文本类型避免类型不匹配
+     *
+     * @param tableAlias 表别名
+     * @param columnName 列名
+     * @return 查询列
+     */
     private QueryColumn identityColumn(String tableAlias, String columnName) {
         QueryColumn column = buildColumn(tableAlias, columnName);
         return dbType == DbType.POSTGRE_SQL ? column.cast("TEXT") : column;
     }
 
+    /**
+     * 构建查询列，表别名为空时省略表别名
+     *
+     * @param tableAlias 表别名
+     * @param columnName 列名
+     * @return 查询列
+     */
     private static QueryColumn buildColumn(String tableAlias, String columnName) {
         if (CharSequenceUtil.isNotEmpty(tableAlias)) {
             return new QueryColumn(tableAlias, columnName);
@@ -269,6 +315,12 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         }
     }
 
+    /**
+     * 解析数据库类型对应的关键字包装方式
+     *
+     * @param dbType 数据库类型
+     * @return 关键字包装方式
+     */
     private static KeywordWrap resolveKeywordWrap(DbType dbType) {
         checkDbType(dbType);
         if (dbType == DbType.POSTGRE_SQL) {
@@ -277,6 +329,12 @@ public class DataPermissionDialect extends CommonsDialectImpl {
         return KeywordWrap.BACK_QUOTE;
     }
 
+    /**
+     * 解析数据库类型对应的分页处理器
+     *
+     * @param dbType 数据库类型
+     * @return 分页处理器
+     */
     private static LimitOffsetProcessor resolveLimitOffsetProcessor(DbType dbType) {
         checkDbType(dbType);
         if (dbType == DbType.POSTGRE_SQL) {

@@ -29,17 +29,36 @@ public class BaseException extends RuntimeException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 创建异常实例
+     */
     public BaseException() {
     }
 
+    /**
+     * 使用异常消息创建异常实例
+     *
+     * @param message 异常消息
+     */
     public BaseException(String message) {
         super(message);
     }
 
+    /**
+     * 使用异常原因创建异常实例
+     *
+     * @param cause 异常原因
+     */
     public BaseException(Throwable cause) {
         super(cause);
     }
 
+    /**
+     * 使用异常消息和异常原因创建异常实例
+     *
+     * @param message 异常消息
+     * @param cause   异常原因
+     */
     public BaseException(String message, Throwable cause) {
         super(message, cause);
     }

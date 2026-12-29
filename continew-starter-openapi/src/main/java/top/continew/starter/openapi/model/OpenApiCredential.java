@@ -49,9 +49,20 @@ public class OpenApiCredential {
      */
     private Instant expireTime;
 
+    /**
+     * 创建空的开放应用凭证
+     */
     public OpenApiCredential() {
     }
 
+    /**
+     * 使用应用身份与状态创建开放应用凭证
+     *
+     * @param appId      应用 ID
+     * @param secretKey  应用密钥
+     * @param disabled   应用是否已禁用
+     * @param expireTime 应用过期时间，{@code null} 表示不过期
+     */
     public OpenApiCredential(Long appId, String secretKey, boolean disabled, Instant expireTime) {
         this.appId = appId;
         this.secretKey = secretKey;
@@ -75,6 +86,11 @@ public class OpenApiCredential {
         this.secretKey = secretKey;
     }
 
+    /**
+     * 判断应用是否已禁用
+     *
+     * @return 应用已禁用时返回 {@code true}
+     */
     public boolean isDisabled() {
         return disabled;
     }

@@ -54,6 +54,9 @@ public class SpringUtils {
     private static final PathPatternParser PATH_PATTERN_PARSER = PathPatternParser.defaultInstance;
     private static final Object RESOURCE_HANDLER_LOCK = new Object();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private SpringUtils() {
     }
 
@@ -238,6 +241,12 @@ public class SpringUtils {
         }
     }
 
+    /**
+     * 将资源路径规范化为以斜杠开头、以路径通配符结尾且无重复斜杠的模式
+     *
+     * @param rawPath 原始资源路径
+     * @return 规范化后的路径模式
+     */
     private static String normalizeResourcePattern(String rawPath) {
         String normalized = collapseSlashes(rawPath.trim());
         while (normalized.endsWith(StringConstants.SLASH)) {
@@ -250,6 +259,12 @@ public class SpringUtils {
         return CharSequenceUtil.appendIfMissing(normalized, StringConstants.PATH_PATTERN);
     }
 
+    /**
+     * 合并路径中连续的斜杠
+     *
+     * @param path 原始路径
+     * @return 合并后的路径
+     */
     private static String collapseSlashes(String path) {
         StringBuilder builder = new StringBuilder(path.length());
         for (int i = 0; i < path.length(); i++) {
@@ -263,6 +278,12 @@ public class SpringUtils {
         return builder.toString();
     }
 
+    /**
+     * 注销资源处理器映射中已注册的路径处理器
+     *
+     * @param resourceHandlerMapping 资源处理器映射
+     * @param pathPattern            待注销的路径模式
+     */
     private static void removeRegisteredHandler(HandlerMapping resourceHandlerMapping,
         String pathPattern) {
         if (resourceHandlerMapping instanceof AbstractUrlHandlerMapping urlHandlerMapping) {
@@ -276,6 +297,12 @@ public class SpringUtils {
         }
     }
 
+    /**
+     * 将额外路径处理器注册到资源处理器映射
+     *
+     * @param resourceHandlerMapping    资源处理器映射
+     * @param additionalUrlsByPattern   路径模式与处理器映射
+     */
     private static void registerHandlers(HandlerMapping resourceHandlerMapping,
         Map<String, ?> additionalUrlsByPattern) {
         if (resourceHandlerMapping instanceof AbstractUrlHandlerMapping urlHandlerMapping) {

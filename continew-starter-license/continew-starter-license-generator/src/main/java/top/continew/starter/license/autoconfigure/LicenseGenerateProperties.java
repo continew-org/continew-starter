@@ -33,6 +33,11 @@ public class LicenseGenerateProperties {
      */
     private boolean enabled = true;
 
+    /**
+     * 判断是否启用 license 生成模块
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

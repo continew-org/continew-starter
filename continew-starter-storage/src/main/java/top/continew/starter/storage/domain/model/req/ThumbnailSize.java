@@ -28,6 +28,12 @@ public class ThumbnailSize {
     private int height;
     private boolean keepAspectRatio = true;
 
+    /**
+     * 创建缩略图尺寸
+     *
+     * @param width  宽度（像素）
+     * @param height 高度（像素）
+     */
     public ThumbnailSize(int width, int height) {
         this.width = width;
         this.height = height;
@@ -49,6 +55,11 @@ public class ThumbnailSize {
         this.height = height;
     }
 
+    /**
+     * 是否保持宽高比
+     *
+     * @return 保持宽高比返回 {@code true}
+     */
     public boolean isKeepAspectRatio() {
         return keepAspectRatio;
     }

@@ -56,6 +56,11 @@ public class TenantAutoConfiguration {
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantAutoConfiguration.class);
     private final TenantProperties properties;
 
+    /**
+     * 创建租户自动配置
+     *
+     * @param properties 租户配置属性
+     */
     public TenantAutoConfiguration(TenantProperties properties) {
         this.properties = properties;
     }

@@ -32,6 +32,11 @@ public class RedisAuthStateCache implements AuthStateCache {
 
     public final JustAuthStateCacheProperties cacheProperties;
 
+    /**
+     * 使用 Redis 授权状态缓存属性创建缓存实现
+     *
+     * @param cacheProperties 授权状态缓存属性
+     */
     public RedisAuthStateCache(JustAuthStateCacheProperties cacheProperties) {
         this.cacheProperties = cacheProperties;
     }

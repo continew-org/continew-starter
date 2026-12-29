@@ -64,6 +64,11 @@ public class MqttMessage implements Serializable {
      */
     private Boolean retained;
 
+    /**
+     * 使用 Spring 消息创建 MQTT 消息
+     *
+     * @param message Spring 消息
+     */
     public MqttMessage(Message<?> message) {
         this.messageHeaders = message.getHeaders();
         this.topic =
@@ -75,6 +80,12 @@ public class MqttMessage implements Serializable {
         this.payload = message.getPayload();
     }
 
+    /**
+     * 使用消息载荷和主题创建 MQTT 消息，默认 QoS 为 0 且非保留消息
+     *
+     * @param payload 消息载荷
+     * @param topic   消息主题
+     */
     public MqttMessage(Object payload, String topic) {
         this.payload = payload;
         this.topic = topic;
@@ -82,6 +93,13 @@ public class MqttMessage implements Serializable {
         this.retained = false;
     }
 
+    /**
+     * 使用消息载荷、主题和 QoS 创建 MQTT 消息，默认非保留消息
+     *
+     * @param payload 消息载荷
+     * @param topic   消息主题
+     * @param qos     服务质量等级
+     */
     public MqttMessage(Object payload, String topic, Integer qos) {
         this.payload = payload;
         this.topic = topic;
@@ -89,6 +107,14 @@ public class MqttMessage implements Serializable {
         this.retained = false;
     }
 
+    /**
+     * 使用消息载荷、主题、QoS 和保留标志创建 MQTT 消息
+     *
+     * @param payload  消息载荷
+     * @param topic    消息主题
+     * @param qos      服务质量等级
+     * @param retained 是否保留消息
+     */
     public MqttMessage(Object payload, String topic, Integer qos, Boolean retained) {
         this.payload = payload;
         this.topic = topic;
@@ -96,10 +122,24 @@ public class MqttMessage implements Serializable {
         this.retained = retained;
     }
 
+    /**
+     * 将 Spring 消息转换为 MQTT 消息
+     *
+     * @param message Spring 消息
+     * @return MQTT 消息
+     */
     public static MqttMessage of(Message<?> message) {
         return new MqttMessage(message);
     }
 
+    /**
+     * 使用消息载荷、主题和 QoS 创建 MQTT 消息
+     *
+     * @param payload 消息载荷
+     * @param topic   消息主题
+     * @param qos     服务质量等级
+     * @return MQTT 消息
+     */
     public static MqttMessage of(Object payload, String topic, Integer qos) {
         return new MqttMessage(payload, topic, qos);
     }

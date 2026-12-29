@@ -123,6 +123,9 @@ public class EncryptUtils {
         return rsa.decryptStr(data, KeyType.PrivateKey, StandardCharsets.UTF_8);
     }
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private EncryptUtils() {
     }
 }

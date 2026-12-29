@@ -239,6 +239,9 @@ public class StringConstants {
      */
     public static final String HTML_GT = "&gt;";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private StringConstants() {
     }
 }

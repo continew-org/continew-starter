@@ -34,6 +34,9 @@ public final class CrudConstants {
      */
     public static final String EXCEL_FILE_EXTENSION = ".xlsx";
 
+    /**
+     * 禁止实例化（常量类）
+     */
     private CrudConstants() {
     }
 }

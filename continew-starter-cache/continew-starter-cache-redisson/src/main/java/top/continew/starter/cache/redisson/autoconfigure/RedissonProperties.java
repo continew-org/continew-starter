@@ -85,6 +85,11 @@ public class RedissonProperties {
         SENTINEL
     }
 
+    /**
+     * 是否启用 Redisson
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

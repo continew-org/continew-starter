@@ -26,14 +26,32 @@ package top.continew.starter.auth.refresh.token.api;
  */
 public record AuthPolicyLockTarget(Type type, String key) {
 
+    /**
+     * 构建客户端维度的策略锁目标。
+     *
+     * @param clientId 客户端 ID
+     * @return 客户端维度的锁目标
+     */
     public static AuthPolicyLockTarget client(String clientId) {
         return new AuthPolicyLockTarget(Type.CLIENT, clientId);
     }
 
+    /**
+     * 构建租户维度的策略锁目标。
+     *
+     * @param tenantId 租户 ID
+     * @return 租户维度的锁目标
+     */
     public static AuthPolicyLockTarget tenant(Long tenantId) {
         return new AuthPolicyLockTarget(Type.TENANT, String.valueOf(tenantId));
     }
 
+    /**
+     * 构建默认账号体系的用户维度策略锁目标。
+     *
+     * @param userId 用户 ID
+     * @return 用户维度的锁目标
+     */
     public static AuthPolicyLockTarget user(Long userId) {
         return user(AuthAccountId.of(userId));
     }

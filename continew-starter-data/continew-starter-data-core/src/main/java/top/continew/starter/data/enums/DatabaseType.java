@@ -52,6 +52,11 @@ public enum DatabaseType implements ISqlFunction {
 
     private final String database;
 
+    /**
+     * 使用数据库名称创建枚举项
+     *
+     * @param database 数据库名称
+     */
     DatabaseType(String database) {
         this.database = database;
     }

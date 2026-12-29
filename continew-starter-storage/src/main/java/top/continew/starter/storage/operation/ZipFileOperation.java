@@ -42,6 +42,14 @@ public class ZipFileOperation {
     private String targetBucket;
     private String targetPath;
 
+    /**
+     * 创建已有 ZIP 文件解包导入操作，并按源路径解析默认解压目标
+     *
+     * @param storageService 文件存储服务
+     * @param platform       存储平台，为空时使用默认存储平台
+     * @param sourceBucket   源桶
+     * @param sourcePath     源 ZIP 文件路径
+     */
     ZipFileOperation(FileStorageService storageService, String platform, String sourceBucket,
         String sourcePath) {
         this.storageService = storageService;

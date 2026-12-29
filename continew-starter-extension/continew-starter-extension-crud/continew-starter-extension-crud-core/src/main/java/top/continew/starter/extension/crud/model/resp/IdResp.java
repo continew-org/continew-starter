@@ -43,9 +43,21 @@ public class IdResp<T extends Serializable> implements Serializable {
         this.id = id;
     }
 
+    /**
+     * 创建 ID 未设置的 ID 响应参数
+     *
+     * <p>
+     * ID 保持未设置，供反序列化等场景使用。
+     * </p>
+     */
     public IdResp() {
     }
 
+    /**
+     * 使用指定 ID 创建 ID 响应参数
+     *
+     * @param id ID
+     */
     public IdResp(final T id) {
         this.id = id;
     }

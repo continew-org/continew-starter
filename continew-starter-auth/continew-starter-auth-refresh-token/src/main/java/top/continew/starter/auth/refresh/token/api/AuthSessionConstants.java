@@ -37,6 +37,9 @@ public final class AuthSessionConstants {
      */
     public static final String ACCESS_SESSION_INVALID_TOPIC_PREFIX = "auth:access-session-invalid";
 
+    /**
+     * 禁止实例化常量类。
+     */
     private AuthSessionConstants() {
     }
 }

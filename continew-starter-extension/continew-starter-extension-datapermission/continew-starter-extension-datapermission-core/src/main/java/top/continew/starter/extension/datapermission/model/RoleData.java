@@ -38,9 +38,18 @@ public class RoleData {
      */
     private DataScope dataScope;
 
+    /**
+     * 创建角色数据实例
+     */
     public RoleData() {
     }
 
+    /**
+     * 使用角色 ID 和数据权限范围创建实例
+     *
+     * @param roleId    角色 ID
+     * @param dataScope 数据权限范围
+     */
     public RoleData(Long roleId, DataScope dataScope) {
         this.roleId = roleId;
         this.dataScope = dataScope;

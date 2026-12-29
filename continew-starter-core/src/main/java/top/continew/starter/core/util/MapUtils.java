@@ -30,6 +30,9 @@ import java.util.Properties;
  */
 public class MapUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private MapUtils() {
     }
 

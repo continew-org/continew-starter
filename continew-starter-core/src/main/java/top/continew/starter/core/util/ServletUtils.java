@@ -44,6 +44,9 @@ import java.util.Map;
  */
 public class ServletUtils extends JakartaServletUtil {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ServletUtils() {
     }
 

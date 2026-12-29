@@ -29,6 +29,9 @@ public final class OpenAppContextHolder {
 
     private static final ThreadLocal<OpenAppContext> CONTEXT = new ThreadLocal<>();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private OpenAppContextHolder() {
     }
 

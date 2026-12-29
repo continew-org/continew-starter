@@ -27,6 +27,9 @@ import top.continew.starter.auth.refresh.token.api.AuthPolicyLockTarget;
 public class UserArgumentPolicyLockTargetResolver
     extends AbstractLongArgumentPolicyLockTargetResolver {
 
+    /**
+     * 创建用户策略锁目标解析器。
+     */
     public UserArgumentPolicyLockTargetResolver() {
         super(AuthPolicyLockTarget::user, "认证用户策略锁参数无效");
     }

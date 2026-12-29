@@ -267,6 +267,15 @@ public interface StorageStrategy {
         boolean verifyParts);
 
     // 保留原方法作为默认实现
+    /**
+     * 完成分片上传，并默认验证分片
+     *
+     * @param bucket   存储桶
+     * @param path     文件路径
+     * @param uploadId 上传ID
+     * @param parts    已上传的分片信息（从 FileRecorder 获取）
+     * @return 文件信息
+     */
     default FileInfo completeMultipartUpload(String bucket,
         String path,
         String uploadId,

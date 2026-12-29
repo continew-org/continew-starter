@@ -125,6 +125,11 @@ public class GlobalResponseProperties {
      */
     private String jsonHttpMessageConverter;
 
+    /**
+     * 判断是否开启国际化
+     *
+     * @return 是否开启国际化
+     */
     public boolean isI18n() {
         return i18n;
     }
@@ -173,6 +178,11 @@ public class GlobalResponseProperties {
         this.defaultValidateErrorCode = defaultValidateErrorCode;
     }
 
+    /**
+     * 判断是否打印全局异常处理器捕获的异常日志
+     *
+     * @return 是否打印异常日志
+     */
     public boolean isPrintExceptionInGlobalAdvice() {
         return printExceptionInGlobalAdvice;
     }
@@ -181,6 +191,11 @@ public class GlobalResponseProperties {
         this.printExceptionInGlobalAdvice = printExceptionInGlobalAdvice;
     }
 
+    /**
+     * 判断是否将原生异常信息填充到响应信息中
+     *
+     * @return 是否使用原生异常信息
+     */
     public boolean isOriginExceptionUsingDetailMessage() {
         return originExceptionUsingDetailMessage;
     }

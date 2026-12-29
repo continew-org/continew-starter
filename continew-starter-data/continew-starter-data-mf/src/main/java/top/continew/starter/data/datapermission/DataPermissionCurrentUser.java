@@ -56,9 +56,18 @@ public class DataPermissionCurrentUser {
          */
         private DataScope dataScope;
 
+        /**
+         * 创建当前用户角色信息实例
+         */
         public CurrentUserRole() {
         }
 
+        /**
+         * 使用角色 ID 和数据权限范围创建实例
+         *
+         * @param roleId    角色 ID
+         * @param dataScope 数据权限范围
+         */
         public CurrentUserRole(String roleId, DataScope dataScope) {
             this.roleId = roleId;
             this.dataScope = dataScope;

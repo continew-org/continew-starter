@@ -69,6 +69,11 @@ public class JacksonAutoConfiguration {
     private static final Logger LOGGER = LoggerFactory.getLogger(JacksonAutoConfiguration.class);
     private final JacksonExtensionProperties properties;
 
+    /**
+     * 使用 Jackson 扩展配置属性创建自动配置实例
+     *
+     * @param properties Jackson 扩展配置属性
+     */
     public JacksonAutoConfiguration(JacksonExtensionProperties properties) {
         this.properties = properties;
     }

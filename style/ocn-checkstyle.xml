@@ -24,6 +24,10 @@
             value="禁止单行 Javadoc，请展开为多行并为方法补充 @param/@return"/>
     </module>
     <module name="SuppressWarningsFilter"/>
+    <!-- 按路径抑制规则（测试源码豁免 MissingJavadocMethod 存在性检查），规则文件位于本文件同目录 -->
+    <module name="SuppressionFilter">
+        <property name="file" value="${config_loc}/ocn-suppressions.xml"/>
+    </module>
     
     <module name="TreeWalker">
         <module name="SuppressionCommentFilter"/>
@@ -92,12 +96,13 @@
             <property name="tokens" value="METHOD_DEF, CTOR_DEF, ANNOTATION_FIELD_DEF"/>
         </module>
         <module name="MissingJavadocMethod">
-            <property name="scope" value="public"/>
-            <property name="minLineCount" value="2"/>
+            <property name="scope" value="private"/>
+            <!-- -1 关闭按行数豁免（默认值），避免单行方法/构造方法绕过 Javadoc 检查 -->
+            <property name="minLineCount" value="-1"/>
             <property name="allowedAnnotations"
                 value="Override, Test, Before, After, BeforeClass, AfterClass, Parameterized, Parameters, Bean, PostConstruct"/>
-            <property name="ignoreMethodNamesRegex" value="^set[A-Z].*|^get[A-Z].*|main"/>
-            <property name="tokens" value="METHOD_DEF, ANNOTATION_FIELD_DEF"/>
+            <property name="ignoreMethodNamesRegex" value="^set[A-Z].*|^get[A-Z].*|^main$"/>
+            <property name="tokens" value="METHOD_DEF, CTOR_DEF, COMPACT_CTOR_DEF, ANNOTATION_FIELD_DEF"/>
         </module>
         <module name="SingleLineJavadoc">
             <property name="ignoreInlineTags" value="false"/>

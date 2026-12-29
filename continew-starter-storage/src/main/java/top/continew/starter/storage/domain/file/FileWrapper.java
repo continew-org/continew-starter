@@ -49,6 +49,9 @@ public class FileWrapper {
     private String contentType;
     private long size;
 
+    /**
+     * 创建空文件包装器，由静态工厂按输入来源填充字段
+     */
     private FileWrapper() {
     }
 
@@ -268,6 +271,12 @@ public class FileWrapper {
         return lastDotIndex > 0 ? filename.substring(0, lastDotIndex) : filename;
     }
 
+    /**
+     * 将对象序列化为 JSON 字符串，序列化失败时抛出存储异常
+     *
+     * @param obj 待序列化对象
+     * @return JSON 字符串
+     */
     private static String convertToJson(Object obj) {
         try {
             return JSONUtil.toJsonStr(obj);

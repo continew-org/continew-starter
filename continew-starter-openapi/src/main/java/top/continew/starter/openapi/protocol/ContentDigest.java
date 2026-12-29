@@ -32,6 +32,9 @@ public final class ContentDigest {
 
     private static final String SHA_256 = "SHA-256";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ContentDigest() {
     }
 

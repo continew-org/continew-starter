@@ -39,9 +39,22 @@ public class PageResp<L> extends BasePageResp<L> {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 创建列表数据与总记录数均未设置的分页信息
+     *
+     * <p>
+     * 列表数据与总记录数保持默认初始值，供反序列化等场景使用。
+     * </p>
+     */
     public PageResp() {
     }
 
+    /**
+     * 使用指定列表数据与总记录数创建分页信息
+     *
+     * @param list  列表数据
+     * @param total 总记录数
+     */
     public PageResp(final List<L> list, final long total) {
         super(list, total);
     }

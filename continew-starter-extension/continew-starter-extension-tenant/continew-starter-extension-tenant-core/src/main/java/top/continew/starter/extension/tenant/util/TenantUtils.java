@@ -32,6 +32,9 @@ import top.continew.starter.extension.tenant.enums.TenantIsolationLevel;
  */
 public class TenantUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private TenantUtils() {
     }
 

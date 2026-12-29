@@ -39,6 +39,11 @@ public class LicenseVerifyProperties {
      */
     private String storePath = FileUtil.getTmpDirPath();
 
+    /**
+     * 判断是否启用证书校验
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

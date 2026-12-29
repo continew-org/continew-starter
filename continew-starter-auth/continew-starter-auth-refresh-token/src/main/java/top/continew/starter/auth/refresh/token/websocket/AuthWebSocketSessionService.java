@@ -71,6 +71,14 @@ public class AuthWebSocketSessionService implements AuthSessionRevocationNotifie
     private RTopic revocationTopic;
     private Integer listenerId;
 
+    /**
+     * 创建 Refresh Session 与 WebSocket 连接联动服务。
+     *
+     * @param redissonClient                  Redisson 客户端
+     * @param sessionDaoProvider              WebSocket 会话 DAO 提供者
+     * @param accessSessionValidatorProvider  访问会话校验器提供者
+     * @param credentialRegistry              WebSocket 凭证登记表
+     */
     public AuthWebSocketSessionService(RedissonClient redissonClient,
         ObjectProvider<WebSocketSessionDao> sessionDaoProvider,
         ObjectProvider<AccessSessionValidator> accessSessionValidatorProvider,
@@ -167,6 +175,11 @@ public class AuthWebSocketSessionService implements AuthSessionRevocationNotifie
         this.credentialRegistry.retainAll(onlineClientIds);
     }
 
+    /**
+     * 关闭本实例中属于指定 Refresh Session 的全部 WebSocket 连接。
+     *
+     * @param sessionId Refresh Session ID
+     */
     private void closeLocal(String sessionId) {
         WebSocketSessionDao sessionDao = sessionDaoProvider.getIfAvailable();
         if (sessionDao == null) {
@@ -186,6 +199,12 @@ public class AuthWebSocketSessionService implements AuthSessionRevocationNotifie
         this.tokenSessionIdCache.keySet().removeIf(clientId -> !clientIds.contains(clientId));
     }
 
+    /**
+     * 按客户端标识关闭本地 WebSocket 连接，多标签页 DAO 走原子摘取。
+     *
+     * @param sessionDao WebSocket 会话 DAO
+     * @param clientId   客户端标识
+     */
     private void closeLocalAccessToken(WebSocketSessionDao sessionDao, String clientId) {
         if (sessionDao instanceof MultiWebSocketSessionDao multiSessionDao) {
             // 原子摘取后关闭：摘取与索引移除是同一步操作，摘取之后新增的连接进入
@@ -199,6 +218,11 @@ public class AuthWebSocketSessionService implements AuthSessionRevocationNotifie
         sessionDao.delete(clientId);
     }
 
+    /**
+     * 关闭单个 WebSocket 连接，关闭失败只记录日志。
+     *
+     * @param webSocketSession WebSocket 连接，可为 {@code null}
+     */
     private void closeSession(WebSocketSession webSocketSession) {
         if (webSocketSession == null) {
             return;
@@ -212,6 +236,13 @@ public class AuthWebSocketSessionService implements AuthSessionRevocationNotifie
         }
     }
 
+    /**
+     * 判断客户端连接是否属于指定 Refresh Session，成功解析后缓存会话声明。
+     *
+     * @param clientId  客户端标识
+     * @param sessionId Refresh Session ID
+     * @return 属于该会话返回 {@code true}
+     */
     private boolean belongsToSession(String clientId, String sessionId) {
         String cachedSessionId = tokenSessionIdCache.get(clientId);
         if (cachedSessionId != null) {

@@ -47,6 +47,11 @@ public class FieldEncryptAutoConfiguration {
         LoggerFactory.getLogger(FieldEncryptAutoConfiguration.class);
     private final FieldEncryptProperties properties;
 
+    /**
+     * 使用字段加密配置属性创建自动配置实例
+     *
+     * @param properties 字段加密配置属性
+     */
     public FieldEncryptAutoConfiguration(FieldEncryptProperties properties) {
         this.properties = properties;
     }

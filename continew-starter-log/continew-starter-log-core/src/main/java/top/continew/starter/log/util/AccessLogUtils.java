@@ -66,6 +66,9 @@ public class AccessLogUtils {
             "/**/webjars/**", "/**/favicon.ico",
             "/**/static/**", "/**/assets/**", "/**/actuator/**", "/error", "/health");
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private AccessLogUtils() {
     }
 

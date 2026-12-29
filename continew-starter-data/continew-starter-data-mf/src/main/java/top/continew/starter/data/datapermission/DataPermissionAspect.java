@@ -117,6 +117,11 @@ public class DataPermissionAspect {
         return stack == null ? null : stack.peekFirst();
     }
 
+    /**
+     * 将数据权限注解压入当前线程上下文栈
+     *
+     * @param dataPermission 数据权限注解
+     */
     private static void push(DataPermission dataPermission) {
         Deque<DataPermission> stack = THREAD_LOCAL.get();
         if (stack == null) {
@@ -126,6 +131,9 @@ public class DataPermissionAspect {
         stack.push(dataPermission);
     }
 
+    /**
+     * 弹出当前线程上下文栈顶的数据权限注解，栈空时清理线程变量
+     */
     private static void pop() {
         Deque<DataPermission> stack = THREAD_LOCAL.get();
         if (stack == null) {

@@ -42,6 +42,9 @@ public class WebSocketUtils {
     private static final WebSocketSessionDao SESSION_DAO =
         SpringUtil.getBean(WebSocketSessionDao.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private WebSocketUtils() {
     }
 

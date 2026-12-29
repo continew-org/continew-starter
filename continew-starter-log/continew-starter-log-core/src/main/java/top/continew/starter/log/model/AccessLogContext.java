@@ -54,6 +54,11 @@ public class AccessLogContext {
      */
     private final LogProperties properties;
 
+    /**
+     * 使用构建器创建访问日志上下文实例
+     *
+     * @param builder 访问日志上下文构建器
+     */
     private AccessLogContext(Builder builder) {
         this.startTime = builder.startTime;
         this.endTime = builder.endTime;
@@ -86,6 +91,11 @@ public class AccessLogContext {
         this.endTime = endTime;
     }
 
+    /**
+     * 创建访问日志上下文构建器
+     *
+     * @return 访问日志上下文构建器
+     */
     public static Builder builder() {
         return new Builder();
     }
@@ -101,34 +111,72 @@ public class AccessLogContext {
         private RecordableHttpResponse response;
         private LogProperties properties;
 
+        /**
+         * 创建访问日志上下文构建器实例
+         */
         private Builder() {
         }
 
+        /**
+         * 设置开始时间
+         *
+         * @param startTime 开始时间
+         * @return 当前构建器
+         */
         public Builder startTime(Instant startTime) {
             this.startTime = startTime;
             return this;
         }
 
+        /**
+         * 设置结束时间
+         *
+         * @param endTime 结束时间
+         * @return 当前构建器
+         */
         public Builder endTime(Instant endTime) {
             this.endTime = endTime;
             return this;
         }
 
+        /**
+         * 设置请求信息
+         *
+         * @param request 请求信息
+         * @return 当前构建器
+         */
         public Builder request(RecordableHttpRequest request) {
             this.request = request;
             return this;
         }
 
+        /**
+         * 设置响应信息
+         *
+         * @param response 响应信息
+         * @return 当前构建器
+         */
         public Builder response(RecordableHttpResponse response) {
             this.response = response;
             return this;
         }
 
+        /**
+         * 设置日志配置信息
+         *
+         * @param properties 日志配置信息
+         * @return 当前构建器
+         */
         public Builder properties(LogProperties properties) {
             this.properties = properties;
             return this;
         }
 
+        /**
+         * 构建访问日志上下文
+         *
+         * @return 访问日志上下文
+         */
         public AccessLogContext build() {
             return new AccessLogContext(this);
         }

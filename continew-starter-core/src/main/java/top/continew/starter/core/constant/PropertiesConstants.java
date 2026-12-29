@@ -231,6 +231,9 @@ public class PropertiesConstants {
     public static final String MYBATIS_FLEX_EXTENSION_DATA_PERMISSION = MYBATIS_FLEX_EXTENSION
         + StringConstants.DOT + "data-permission";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private PropertiesConstants() {
     }
 }

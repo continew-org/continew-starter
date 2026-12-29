@@ -42,9 +42,19 @@ public class UserData {
      */
     private Long deptId;
 
+    /**
+     * 创建用户数据实例
+     */
     public UserData() {
     }
 
+    /**
+     * 使用用户 ID、部门 ID 和角色数据创建实例
+     *
+     * @param userId 用户 ID
+     * @param deptId 部门 ID
+     * @param roles  角色数据集合
+     */
     public UserData(Long userId, Long deptId, Set<RoleData> roles) {
         this.userId = userId;
         this.deptId = deptId;

@@ -52,6 +52,11 @@ public class TraceAutoConfiguration {
 
     private final TraceProperties traceProperties;
 
+    /**
+     * 使用链路追踪配置属性创建自动配置实例
+     *
+     * @param traceProperties 链路追踪配置属性
+     */
     public TraceAutoConfiguration(TraceProperties traceProperties) {
         this.traceProperties = traceProperties;
     }

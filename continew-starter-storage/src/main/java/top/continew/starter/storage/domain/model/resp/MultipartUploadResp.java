@@ -73,6 +73,11 @@ public class MultipartUploadResp {
         this.partSize = partSize;
     }
 
+    /**
+     * 是否上传成功
+     *
+     * @return 成功返回 {@code true}
+     */
     public boolean isSuccess() {
         return success;
     }

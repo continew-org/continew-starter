@@ -32,6 +32,11 @@ public class SessionInvalidationServiceImpl implements SessionInvalidationServic
 
     private final RefreshTokenService refreshTokenService;
 
+    /**
+     * 创建认证会话失效服务。
+     *
+     * @param refreshTokenService Refresh Token 服务
+     */
     public SessionInvalidationServiceImpl(RefreshTokenService refreshTokenService) {
         this.refreshTokenService = refreshTokenService;
     }

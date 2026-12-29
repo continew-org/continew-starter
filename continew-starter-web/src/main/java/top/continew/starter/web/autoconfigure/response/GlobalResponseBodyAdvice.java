@@ -131,6 +131,12 @@ public class GlobalResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         return wrapCache.computeIfAbsent(method, this::shouldWrapByMethod);
     }
 
+    /**
+     * 根据方法声明判断是否需要包装响应
+     *
+     * @param method 控制器方法
+     * @return 是否需要包装响应
+     */
     private boolean shouldWrapByMethod(Method method) {
         if (isExcluded(method)) {
             return false;
@@ -145,6 +151,12 @@ public class GlobalResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         return !isExcludedReturnType(returnType) && !isExcludedPackage(method);
     }
 
+    /**
+     * 判断方法、声明类或返回类型是否标记了排除全局响应注解
+     *
+     * @param method 控制器方法
+     * @return 是否排除包装
+     */
     private boolean isExcluded(Method method) {
         return AnnotatedElementUtils.hasAnnotation(method, ExcludeFromGlobalResponse.class)
             || AnnotatedElementUtils.hasAnnotation(method
@@ -153,12 +165,24 @@ public class GlobalResponseBodyAdvice implements ResponseBodyAdvice<Object> {
                 .getReturnType(), ExcludeFromGlobalResponse.class);
     }
 
+    /**
+     * 判断返回类型是否在排除返回类型列表中
+     *
+     * @param returnType 返回类型
+     * @return 是否排除包装
+     */
     private boolean isExcludedReturnType(Class<?> returnType) {
         Set<Class<?>> excludeReturnTypes = properties.getExcludeReturnTypes();
         return !CollectionUtils.isEmpty(excludeReturnTypes) && excludeReturnTypes
             .contains(returnType);
     }
 
+    /**
+     * 判断方法声明类所在包是否在排除包列表中
+     *
+     * @param method 控制器方法
+     * @return 是否排除包装
+     */
     private boolean isExcludedPackage(Method method) {
         List<String> excludePackages = properties.getExcludePackages();
         if (CollectionUtils.isEmpty(excludePackages)) {
@@ -168,6 +192,11 @@ public class GlobalResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         return excludePackages.stream().anyMatch(item -> PATH_MATCHER.match(item, packageName));
     }
 
+    /**
+     * 判断当前请求路径是否在排除路径列表中
+     *
+     * @return 是否排除包装
+     */
     private boolean isExcludedUrl() {
         List<String> excludeUrls = properties.getExcludeUrls();
         if (CollectionUtils.isEmpty(excludeUrls)) {
@@ -178,6 +207,11 @@ public class GlobalResponseBodyAdvice implements ResponseBodyAdvice<Object> {
             .anyMatch(item -> PATH_MATCHER.match(item, requestUri));
     }
 
+    /**
+     * 获取当前请求的 URI
+     *
+     * @return 当前请求 URI，非 Servlet 请求上下文时为 {@code null}
+     */
     @Nullable
     private String currentRequestUri() {
         RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
@@ -213,6 +247,12 @@ public class GlobalResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         }
     }
 
+    /**
+     * 判断响应信息是否为空或为默认成功/错误占位文案
+     *
+     * @param message 响应信息
+     * @return 是否为默认占位信息
+     */
     private boolean isDefaultMessage(@Nullable String message) {
         return !StringUtils.hasText(message)
             || Objects.equals(message, properties.getDefaultSuccessMsg())

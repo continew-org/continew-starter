@@ -38,6 +38,11 @@ public class TenantDataSourceAdvisor extends AbstractPointcutAdvisor implements 
     private final transient Advice advice;
     private final transient Pointcut pointcut;
 
+    /**
+     * 创建租户数据源级隔离通知
+     *
+     * @param interceptor 租户数据源级隔离拦截器
+     */
     public TenantDataSourceAdvisor(TenantDataSourceInterceptor interceptor) {
         this.advice = interceptor;
         this.pointcut = buildPointcut();

@@ -51,6 +51,13 @@ public class ProgressAwareMultipartFile extends EnhancedMultipartFile {
         UPLOAD // 实际上传
     }
 
+    /**
+     * 构造进度监听包装文件，读取到 100% 时自动判定完成
+     *
+     * @param originalFile     原始文件
+     * @param enableCache      是否缓存内容
+     * @param progressListener 进度监听器
+     */
     public ProgressAwareMultipartFile(MultipartFile originalFile,
         boolean enableCache,
         UploadProgressListener progressListener) {

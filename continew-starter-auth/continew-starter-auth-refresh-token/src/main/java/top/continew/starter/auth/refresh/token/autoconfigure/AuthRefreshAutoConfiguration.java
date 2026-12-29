@@ -98,6 +98,11 @@ public class AuthRefreshAutoConfiguration {
 
     private final RefreshTokenProperties properties;
 
+    /**
+     * 创建 Refresh Token 自动配置。
+     *
+     * @param properties Refresh Token 配置
+     */
     public AuthRefreshAutoConfiguration(RefreshTokenProperties properties) {
         this.properties = properties;
     }

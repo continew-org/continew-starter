@@ -27,6 +27,9 @@ import top.continew.starter.auth.refresh.token.api.AuthPolicyLockTarget;
 public class TenantArgumentPolicyLockTargetResolver
     extends AbstractLongArgumentPolicyLockTargetResolver {
 
+    /**
+     * 创建租户策略锁目标解析器。
+     */
     public TenantArgumentPolicyLockTargetResolver() {
         super(AuthPolicyLockTarget::tenant, "认证租户策略锁参数无效");
     }

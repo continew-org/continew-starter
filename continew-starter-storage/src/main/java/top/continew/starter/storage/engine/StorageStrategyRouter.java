@@ -58,6 +58,13 @@ public class StorageStrategyRouter implements ApplicationListener<ApplicationEve
     private volatile String dynamicDefaultPlatform;
     private final StorageDecoratorManager decoratorManager;
 
+    /**
+     * 创建存储策略路由器，收集各注册器提供的配置策略并记录默认平台
+     *
+     * @param registrars        存储策略注册器列表
+     * @param storageProperties 存储配置
+     * @param decoratorManager  存储装饰器管理器
+     */
     public StorageStrategyRouter(List<StorageStrategyRegistrar> registrars,
         StorageProperties storageProperties,
         StorageDecoratorManager decoratorManager) {

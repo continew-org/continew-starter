@@ -87,6 +87,9 @@ public class SqlInjectionUtils {
 
     private static final String MESSAGE_TEMPLATE = "SQL 注入检查: 检查值=>{}<=存在 SQL 注入关键字, 关键字=>{}<=";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private SqlInjectionUtils() {
     }
 
@@ -155,6 +158,12 @@ public class SqlInjectionUtils {
         return false;
     }
 
+    /**
+     * 检查参数是否包含整词 char 关键字
+     *
+     * @param value 检查参数
+     * @return true：存在；false：不存在
+     */
     private static boolean checkCharKeyword(String value) {
         if (CHAR_SYNTAX_KEYWORD_PATTERN.matcher(value).find()) {
             LOGGER.warn(MESSAGE_TEMPLATE, value, CHAR_SYNTAX_KEYWORD);

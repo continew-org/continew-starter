@@ -36,6 +36,9 @@ public class ExceptionUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExceptionUtils.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ExceptionUtils() {
     }
 

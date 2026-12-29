@@ -42,6 +42,12 @@ public enum RefreshTokenModeEnum implements BaseEnum<String> {
     private final String value;
     private final String description;
 
+    /**
+     * 创建 Refresh Token 传输模式。
+     *
+     * @param value       枚举值
+     * @param description 描述
+     */
     RefreshTokenModeEnum(String value, String description) {
         this.value = value;
         this.description = description;

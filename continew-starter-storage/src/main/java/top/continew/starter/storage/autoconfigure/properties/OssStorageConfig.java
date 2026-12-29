@@ -101,6 +101,11 @@ public class OssStorageConfig {
      */
     private boolean pathStyleAccessEnabled = false;
 
+    /**
+     * 是否启用该 OSS 存储配置
+     *
+     * @return 启用返回 {@code true}
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -165,6 +170,11 @@ public class OssStorageConfig {
         this.domain = domain;
     }
 
+    /**
+     * 是否启用传输加速
+     *
+     * @return 启用返回 {@code true}
+     */
     public boolean isTransferAccelerationEnabled() {
         return transferAccelerationEnabled;
     }
@@ -213,6 +223,11 @@ public class OssStorageConfig {
         this.defaultAcl = defaultAcl;
     }
 
+    /**
+     * 是否启用路径样式访问
+     *
+     * @return 启用返回 {@code true}
+     */
     public boolean isPathStyleAccessEnabled() {
         return pathStyleAccessEnabled;
     }

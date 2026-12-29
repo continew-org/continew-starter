@@ -57,6 +57,9 @@ public final class AutoConfigurationImportsAssert {
 
     private static final String CLASS_RESOURCE_SUFFIX = ".class";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private AutoConfigurationImportsAssert() {
     }
 

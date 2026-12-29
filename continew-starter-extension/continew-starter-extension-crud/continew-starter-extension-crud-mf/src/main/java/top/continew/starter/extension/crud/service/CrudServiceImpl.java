@@ -214,6 +214,14 @@ public class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseIdDO, L, D, 
         this.doExport(query, sortQuery, fileName, response);
     }
 
+    /**
+     * 导出详情数据到响应
+     *
+     * @param query     查询条件
+     * @param sortQuery 排序查询条件
+     * @param fileName  导出文件名称
+     * @param response  响应
+     */
     private void doExport(Q query, SortQuery sortQuery, String fileName,
         HttpServletResponse response) {
         List<D> list = this.list(query, sortQuery, detailClass);

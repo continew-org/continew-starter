@@ -671,6 +671,8 @@
                 </dependencies>
                 <configuration>
                     <configLocation>${maven.multiModuleProjectDirectory}/style/ocn-checkstyle.xml</configLocation>
+                    <!-- 规则文件目录，供 ocn-checkstyle.xml 引用同目录的抑制规则（ocn-suppressions.xml） -->
+                    <propertyExpansion>config_loc=${maven.multiModuleProjectDirectory}/style</propertyExpansion>
                     <includeTestSourceDirectory>true</includeTestSourceDirectory>
                     <inputEncoding>UTF-8</inputEncoding>
                     <consoleOutput>true</consoleOutput>

@@ -84,6 +84,16 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     private final List<AuthSessionRevocationNotifier> sessionRevocationNotifiers;
     private final AccessSessionCache accessSessionCache;
 
+    /**
+     * 创建基于单 Session 状态的 Refresh Token 服务。
+     *
+     * @param properties                 Refresh Token 配置
+     * @param tokenCodec                 Refresh Token 编解码器
+     * @param sessionStore               Refresh Session 存储
+     * @param requestGuard               请求校验与 Cookie 写入组件
+     * @param sessionRevocationNotifiers 会话撤销通知器列表
+     * @param accessSessionCache         Access Token 会话有效状态缓存
+     */
     public RefreshTokenServiceImpl(RefreshTokenProperties properties, RefreshTokenCodec tokenCodec,
         RefreshSessionStore sessionStore, RefreshTokenRequestGuard requestGuard,
         List<AuthSessionRevocationNotifier> sessionRevocationNotifiers,
@@ -121,6 +131,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         });
     }
 
+    /**
+     * 应用登录策略：撤销被本次登录覆盖的会话，并按客户端配置顶人下线或淘汰超出登录数的会话。
+     *
+     * @param <T>     登录结果类型
+     * @param attempt 锁内复查后的登录尝试
+     */
     private <T> void applyLoginPolicy(LoginAttempt<T> attempt) {
         AuthAccountId account = new AuthAccountId(attempt.accountType(), attempt.userId());
         RefreshClientPolicy client = attempt.clientPolicy();
@@ -159,6 +175,14 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 判断已有会话是否属于本次新登录需要顶下线的范围。
+     *
+     * @param scope   顶人下线范围
+     * @param client  当前客户端配置
+     * @param session 待判断的已有会话
+     * @return 需要撤销返回 {@code true}
+     */
     private boolean isReplaced(SessionReplacementScope scope, RefreshClientPolicy client,
         RefreshSession session) {
         return switch (scope) {
@@ -169,6 +193,14 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         };
     }
 
+    /**
+     * 校验锁内登录复查结果与认证锁范围一致。
+     *
+     * @param <T>      登录结果类型
+     * @param account  认证锁的账号范围
+     * @param clientId 认证锁的客户端 ID
+     * @param attempt  登录复查结果
+     */
     private <T> void requireValidLoginAttempt(AuthAccountId account, String clientId,
         LoginAttempt<T> attempt) {
         if (attempt == null || attempt.clientPolicy() == null || attempt.issuer() == null
@@ -239,6 +271,14 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             () -> this.rotateLocked(presentedToken, response, accessTokenIssuer));
     }
 
+    /**
+     * 在已持有策略锁的前提下串行执行 Refresh Token 轮换。
+     *
+     * @param presentedToken    客户端出示的 Refresh Token
+     * @param response          当前响应
+     * @param accessTokenIssuer Access Token 签发回调
+     * @return 轮换结果
+     */
     private RefreshIssueResult rotateLocked(ParsedToken presentedToken,
         HttpServletResponse response,
         Function<RefreshSession, IssuedAccessToken> accessTokenIssuer) {
@@ -382,6 +422,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 将 Access Token 签发结果转换为响应模型。
+     *
+     * @param issued Access Token 签发结果
+     * @return Refresh Token 签发结果
+     */
     private RefreshIssueResult toIssueResult(IssuedAccessToken issued) {
         RefreshIssueResult result = new RefreshIssueResult();
         result.setAccessToken(issued.accessToken());
@@ -391,6 +437,16 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return result;
     }
 
+    /**
+     * 在 Session 串行化区内保存完整轮换快照，并按 Token 模式回写 Refresh Token。
+     *
+     * @param presentedToken  客户端出示的 Refresh Token
+     * @param session         当前会话
+     * @param newRefreshToken 新 Refresh Token
+     * @param result          待返回的签发结果
+     * @param response        当前响应
+     * @return 完成后的签发结果
+     */
     private RefreshIssueResult completeRotationLocked(ParsedToken presentedToken,
         RefreshSession session, String newRefreshToken, RefreshIssueResult result,
         HttpServletResponse response) {
@@ -561,6 +617,16 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         requestGuard.clearCookie(response);
     }
 
+    /**
+     * 根据登录主体、客户端策略与安全版本构造新的 Refresh Session。
+     *
+     * @param token           新签发的 Refresh Token
+     * @param principal       登录主体快照
+     * @param client          客户端策略
+     * @param securityVersion 新会话固化的安全版本
+     * @param expiresAt       会话过期时间戳（毫秒）
+     * @return 新会话
+     */
     private RefreshSession newSession(IssuedToken token, RefreshSessionPrincipal principal,
         RefreshClientPolicy client, AuthSecurityVersion securityVersion, long expiresAt) {
         long now = System.currentTimeMillis();
@@ -590,6 +656,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return session;
     }
 
+    /**
+     * 获取仍然有效且安全版本最新的会话，失效时按无效令牌处理。
+     *
+     * @param sessionId Refresh Session ID
+     * @return 有效会话
+     */
     private RefreshSession requireActiveSession(String sessionId) {
         RefreshSession session = sessionStore.get(sessionId);
         if (session == null || session.getExpiresAt() <= System.currentTimeMillis()) {
@@ -602,6 +674,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return session;
     }
 
+    /**
+     * 校验会话未过期且安全版本仍为最新。
+     *
+     * @param session 当前会话
+     */
     private void requireCurrentSecurityVersion(RefreshSession session) {
         if (session.getExpiresAt() <= System.currentTimeMillis()
             || !sessionStore.isSecurityVersionCurrent(session)) {
@@ -609,6 +686,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 校验 Refresh Token 属于当前会话且命中当前代指纹。
+     *
+     * @param session  当前会话
+     * @param rawToken 待校验的 Refresh Token
+     */
     private void requireCurrentToken(RefreshSession session, String rawToken) {
         ParsedToken token = tokenCodec.parse(rawToken);
         if (!Objects.equals(session.getSessionId(), token.sessionId())
@@ -617,12 +700,25 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 判断指纹是否匹配会话的当前代或上一代 Refresh Token。
+     *
+     * @param session     会话，可为 {@code null}
+     * @param fingerprint 待判断的令牌指纹
+     * @return 命中当前代或上一代返回 {@code true}
+     */
     private boolean isKnownToken(RefreshSession session, String fingerprint) {
         return session != null && (tokenCodec.matches(fingerprint,
             session.getCurrentTokenFingerprint())
             || tokenCodec.matches(fingerprint, session.getPreviousTokenFingerprint()));
     }
 
+    /**
+     * 解析 Refresh Token 并返回其归属的会话 ID，无法证明持有该会话令牌时返回 {@code null}。
+     *
+     * @param refreshToken Refresh Token 明文
+     * @return 已认证的会话 ID，无法认证返回 {@code null}
+     */
     private String findAuthenticatedSessionId(String refreshToken) {
         if (StrUtil.isBlank(refreshToken)) {
             return null;
@@ -640,6 +736,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
                 : null;
     }
 
+    /**
+     * 在策略写锁内递增安全版本并撤销对应的会话。
+     *
+     * @param policyLock       策略写锁获取回调
+     * @param incrementVersion 安全版本递增动作
+     * @param sessionIds       待撤销会话 ID 查询回调
+     */
     private void invalidateSessions(Supplier<AuthPolicyLock> policyLock,
         Runnable incrementVersion,
         Supplier<Set<String>> sessionIds) {
@@ -689,6 +792,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 按获取的逆序释放策略锁，单个锁释放失败只记录日志。
+     *
+     * @param locks 已获取的策略锁列表
+     */
     private void releaseLocks(List<AuthPolicyLock> locks) {
         for (int i = locks.size() - 1; i >= 0; i--) {
             try {
@@ -748,6 +856,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return sessions;
     }
 
+    /**
+     * 根据会话所属账号类型与用户 ID 构造账号标识。
+     *
+     * @param session Refresh Session
+     * @return 账号标识
+     */
     private static AuthAccountId accountOf(RefreshSession session) {
         return new AuthAccountId(session.getAccountType(), session.getUserId());
     }
@@ -783,6 +897,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             overflowLogoutMode == null ? LogoutReasonEnum.REPLACED : overflowLogoutMode);
     }
 
+    /**
+     * 在会话串行锁内撤销指定会话。
+     *
+     * @param sessionId Refresh Session ID
+     * @param reason    客户端可见的失效原因，{@code null} 表示不记录
+     */
     private void revokeSession(String sessionId, LogoutReasonEnum reason) {
         try (RedisLockUtils ignored = sessionStore.lockSession(sessionId)) {
             RefreshSession session = sessionStore.get(sessionId);
@@ -792,6 +912,12 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 在已持有会话锁的前提下删除会话、轮换快照与管理索引，并通知会话撤销。
+     *
+     * @param session 待撤销会话
+     * @param reason  客户端可见的失效原因，{@code null} 表示不记录
+     */
     private void revokeSessionLocked(RefreshSession session, LogoutReasonEnum reason) {
         String currentFingerprint = session.getCurrentTokenFingerprint();
         String previousFingerprint = session.getPreviousTokenFingerprint();
@@ -828,6 +954,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 登录签发失败时执行补偿性会话撤销，撤销失败只记录日志。
+     *
+     * @param sessionId 待撤销的 Refresh Session ID
+     */
     private void revokeAfterFailure(String sessionId) {
         try {
             // 登录签发失败时客户端还没拿到任何凭证，不需要记录失效原因。
@@ -837,6 +968,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 清理已签发的 Access Token，清理失败只记录日志。
+     *
+     * @param accessToken Access Token
+     */
     private void kickoutQuietly(String accessToken) {
         try {
             StpUtil.kickoutByTokenValue(accessToken);
@@ -845,12 +981,25 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 构造仅包含新 Refresh Token 密文的待恢复轮换快照。
+     *
+     * @param newRefreshToken 新 Refresh Token
+     * @return 待恢复轮换快照
+     */
     private RefreshRotationResult pendingRotation(String newRefreshToken) {
         RefreshRotationResult result = new RefreshRotationResult();
         result.setEncryptedRefreshToken(tokenCodec.encrypt(newRefreshToken));
         return result;
     }
 
+    /**
+     * 构造包含 Access Token 与 Refresh Token 密文的完整轮换快照。
+     *
+     * @param result       Refresh Token 签发结果
+     * @param refreshToken 新 Refresh Token
+     * @return 完整轮换快照
+     */
     private RefreshRotationResult completedRotation(RefreshIssueResult result,
         String refreshToken) {
         RefreshRotationResult snapshot = this.pendingRotation(refreshToken);
@@ -861,6 +1010,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return snapshot;
     }
 
+    /**
+     * 判断轮换快照中的 Refresh Token 是否仍为会话当前代。
+     *
+     * @param session 当前会话
+     * @param result  轮换快照
+     * @return 仍为当前代返回 {@code true}
+     */
     private boolean isCurrentRotationResult(RefreshSession session,
         RefreshRotationResult result) {
         String refreshToken = tokenCodec.decrypt(result.getEncryptedRefreshToken());
@@ -870,6 +1026,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
                 session.getCurrentTokenFingerprint());
     }
 
+    /**
+     * 保存待恢复的轮换快照，供客户端用旧 Token 重试时继续同一轮换。
+     *
+     * @param presentedToken  客户端出示的 Refresh Token
+     * @param session         当前会话
+     * @param newRefreshToken 已生成但尚未完成签发的新 Refresh Token
+     */
     private void preservePendingRotation(ParsedToken presentedToken, RefreshSession session,
         String newRefreshToken) {
         RefreshRotationResult pending = this.pendingRotation(newRefreshToken);
@@ -884,6 +1047,14 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         }
     }
 
+    /**
+     * 从完整轮换快照重放签发结果，并按 Token 模式回写 Refresh Token。
+     *
+     * @param snapshot 完整轮换快照
+     * @param mode     Refresh Token 传递模式
+     * @param response 当前响应
+     * @return 重放的签发结果
+     */
     private RefreshIssueResult replayRotation(RefreshRotationResult snapshot,
         RefreshTokenModeEnum mode, HttpServletResponse response) {
         String accessToken = tokenCodec.decrypt(snapshot.getEncryptedAccessToken());
@@ -903,6 +1074,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return result;
     }
 
+    /**
+     * 计算会话过期时间戳，并拦截超出系统支持范围的有效期。
+     *
+     * @param now            当前时间戳（毫秒）
+     * @param timeoutSeconds 有效期（秒）
+     * @return 过期时间戳（毫秒）
+     */
     private long calculateExpiresAt(long now, long timeoutSeconds) {
         if (timeoutSeconds > (Long.MAX_VALUE - now) / 1000) {
             throw new BusinessException("令牌有效期超出系统支持范围");
@@ -910,6 +1088,13 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return now + timeoutSeconds * 1000;
     }
 
+    /**
+     * 计算给定过期时间戳剩余的有效秒数，不足一秒按一秒向上取整。
+     *
+     * @param expiresAt 过期时间戳（毫秒）
+     * @param now       当前时间戳（毫秒）
+     * @return 剩余有效秒数
+     */
     private long remainingSeconds(long expiresAt, long now) {
         long remainingMillis = expiresAt - now;
         if (remainingMillis <= 0) {
@@ -918,6 +1103,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         return remainingMillis / 1000 + (remainingMillis % 1000 == 0 ? 0 : 1);
     }
 
+    /**
+     * 构造登录状态失效的未授权异常。
+     *
+     * @return Refresh Token 异常
+     */
     private RefreshTokenException invalidToken() {
         return RefreshTokenException.unauthorized("登录状态已失效，请重新登录");
     }

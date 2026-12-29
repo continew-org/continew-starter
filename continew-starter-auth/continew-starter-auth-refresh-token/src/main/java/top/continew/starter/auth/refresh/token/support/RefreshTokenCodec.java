@@ -58,6 +58,11 @@ public class RefreshTokenCodec {
 
     private final RefreshTokenProperties properties;
 
+    /**
+     * 创建 Refresh Token 编解码器。
+     *
+     * @param properties Refresh Token 配置
+     */
     public RefreshTokenCodec(RefreshTokenProperties properties) {
         this.properties = properties;
     }
@@ -237,12 +242,23 @@ public class RefreshTokenCodec {
         }
     }
 
+    /**
+     * 生成指定字节数的随机数据并编码为无填充 Base64URL 字符串。
+     *
+     * @param byteLength 随机字节长度
+     * @return Base64URL 字符串
+     */
     private String randomBase64Url(int byteLength) {
         byte[] bytes = new byte[byteLength];
         SECURE_RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    /**
+     * 构造登录状态失效的未授权异常。
+     *
+     * @return Refresh Token 协议异常
+     */
     private RefreshTokenException invalidToken() {
         return RefreshTokenException.unauthorized("登录状态已失效，请重新登录");
     }

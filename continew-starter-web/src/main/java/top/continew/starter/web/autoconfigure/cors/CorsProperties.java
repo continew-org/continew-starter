@@ -65,6 +65,11 @@ public class CorsProperties {
      */
     private List<String> exposedHeaders = new ArrayList<>();
 
+    /**
+     * 判断是否启用跨域配置
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

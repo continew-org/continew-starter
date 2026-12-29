@@ -81,6 +81,12 @@ public class LogRequest {
      */
     private String os;
 
+    /**
+     * 根据请求信息和包含项创建请求信息实例
+     *
+     * @param request  可记录的 HTTP 请求
+     * @param includes 需收集的信息包含项
+     */
     public LogRequest(RecordableHttpRequest request, Set<Include> includes) {
         this.method = request.getMethod();
         this.url = request.getUrl();
@@ -112,6 +118,11 @@ public class LogRequest {
         }
     }
 
+    /**
+     * 从已记录的请求头中查找 User-Agent
+     *
+     * @return User-Agent 值；未记录请求头或不存在时返回 null
+     */
     private String findRecordedUserAgent() {
         if (this.headers == null) {
             return null;

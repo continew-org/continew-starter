@@ -35,6 +35,11 @@ public class TenantDataSourceInterceptor implements MethodInterceptor {
 
     private final TenantDataSourceHandler tenantDataSourceHandler;
 
+    /**
+     * 创建租户数据源级隔离拦截器
+     *
+     * @param tenantDataSourceHandler 租户数据源处理器
+     */
     public TenantDataSourceInterceptor(TenantDataSourceHandler tenantDataSourceHandler) {
         this.tenantDataSourceHandler = tenantDataSourceHandler;
     }

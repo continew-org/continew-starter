@@ -32,6 +32,11 @@ public class PropertiesWordDeny implements IWordDeny {
 
     private final SensitiveWordsProperties properties;
 
+    /**
+     * 使用敏感词配置属性创建配置敏感词提供者
+     *
+     * @param properties 敏感词配置属性
+     */
     public PropertiesWordDeny(SensitiveWordsProperties properties) {
         this.properties = properties;
     }

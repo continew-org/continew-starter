@@ -33,6 +33,11 @@ public class BaseEnumConverter<T extends BaseEnum> implements Converter<String, 
 
     private final Map<String, T> enumsByValue = new HashMap<>();
 
+    /**
+     * 使用枚举类型创建转换器，并建立枚举值与枚举常量的映射
+     *
+     * @param enumType 枚举类型
+     */
     public BaseEnumConverter(Class<T> enumType) {
         T[] enums = enumType.getEnumConstants();
         for (T e : enums) {

@@ -62,6 +62,9 @@ public final class SignHeaderParser {
 
     private static final String KEY_VALUE_SEPARATOR = "=";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private SignHeaderParser() {
     }
 
@@ -138,6 +141,15 @@ public final class SignHeaderParser {
 
         private final String signature;
 
+        /**
+         * 使用解析后的各签名字段创建结果对象
+         *
+         * @param accessKey     应用访问标识（accessKey）
+         * @param signedHeaders 签名头清单
+         * @param timestamp     Unix 秒时间戳字符串
+         * @param nonce         随机串
+         * @param signature     签名（64 位小写 hex）
+         */
         private ParsedHeader(String accessKey, String signedHeaders, String timestamp, String nonce,
             String signature) {
             this.accessKey = accessKey;

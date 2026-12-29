@@ -37,6 +37,9 @@ public class QueryWrapperHelper {
     private static final QueryConditionApplier<QueryWrapper> APPLIER =
         new QueryConditionApplierAdapter();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private QueryWrapperHelper() {
     }
 

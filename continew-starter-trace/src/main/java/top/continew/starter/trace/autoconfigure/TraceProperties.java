@@ -45,6 +45,11 @@ public class TraceProperties {
     @NestedConfigurationProperty
     private TLogProperties tlog = new TLogProperties();
 
+    /**
+     * 是否启用链路追踪
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

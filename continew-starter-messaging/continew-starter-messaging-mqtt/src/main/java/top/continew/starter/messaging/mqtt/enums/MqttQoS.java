@@ -45,10 +45,20 @@ public enum MqttQoS {
 
     private final int value;
 
+    /**
+     * 使用 QoS 数值创建枚举项
+     *
+     * @param value QoS 数值
+     */
     MqttQoS(int value) {
         this.value = value;
     }
 
+    /**
+     * 获取 QoS 数值
+     *
+     * @return QoS 数值
+     */
     public int value() {
         return value;
     }

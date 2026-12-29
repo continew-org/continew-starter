@@ -28,6 +28,9 @@ import java.util.function.Function;
  */
 public class StrUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private StrUtils() {
     }
 

@@ -54,6 +54,9 @@ public class FileUploadUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FileUploadUtils.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private FileUploadUtils() {
     }
 
@@ -110,6 +113,14 @@ public class FileUploadUtils {
         return null;
     }
 
+    /**
+     * 经目标目录内的临时文件原子替换写入上传文件
+     *
+     * @param multipartFile 上传文件
+     * @param basePath      目标目录
+     * @param destPath      目标文件路径
+     * @throws IOException   创建临时文件、复制内容或替换目标失败
+     */
     private static void writeFile(MultipartFile multipartFile, Path basePath,
         Path destPath) throws IOException {
         // 写入目标目录内的临时文件后再原子替换，避免跟随已存在的目标符号链接写穿目录外；
@@ -126,6 +137,13 @@ public class FileUploadUtils {
         }
     }
 
+    /**
+     * 将上传文件内容复制到临时文件
+     *
+     * @param multipartFile 上传文件
+     * @param tempPath      临时文件路径
+     * @throws IOException   读取上传内容或写入临时文件失败
+     */
     private static void copyToTempFile(MultipartFile multipartFile,
         Path tempPath) throws IOException {
         try (InputStream inputStream = multipartFile.getInputStream()) {
@@ -133,6 +151,11 @@ public class FileUploadUtils {
         }
     }
 
+    /**
+     * 删除临时文件，失败时仅记录警告日志
+     *
+     * @param tempPath 临时文件路径
+     */
     private static void deleteTempFileQuietly(Path tempPath) {
         try {
             Files.deleteIfExists(tempPath);
@@ -141,6 +164,12 @@ public class FileUploadUtils {
         }
     }
 
+    /**
+     * 提取并清理文件名前缀，无有效前缀时生成随机 UUID
+     *
+     * @param filename 原始文件名
+     * @return 文件名前缀
+     */
     private static String resolveFilenamePrefix(String filename) {
         String prefix = CharSequenceUtil.isBlank(filename)
             ? StringConstants.EMPTY
@@ -149,6 +178,12 @@ public class FileUploadUtils {
         return CharSequenceUtil.isBlank(prefix) ? IdUtil.fastSimpleUUID() : prefix;
     }
 
+    /**
+     * 去除字符串首尾的点号
+     *
+     * @param value 原始字符串
+     * @return 去除首尾点号后的字符串
+     */
     private static String trimDots(String value) {
         int start = 0;
         int end = value.length();
@@ -162,6 +197,13 @@ public class FileUploadUtils {
         return value.substring(start, end);
     }
 
+    /**
+     * 移动文件并替换目标，不支持原子移动时退化为普通替换移动
+     *
+     * @param source 源文件
+     * @param target 目标文件
+     * @throws IOException 移动失败
+     */
     private static void moveReplacing(Path source, Path target) throws IOException {
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,

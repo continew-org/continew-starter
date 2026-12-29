@@ -213,6 +213,11 @@ public class ApplicationProperties {
         this.license = license;
     }
 
+    /**
+     * 判断是否为生产环境
+     *
+     * @return 是否为生产环境
+     */
     public boolean isProduction() {
         return production;
     }

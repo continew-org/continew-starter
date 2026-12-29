@@ -157,6 +157,13 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         this(response, maxCacheBytes, true);
     }
 
+    /**
+     * 校验原始响应不为 {@code null}
+     *
+     * @param response 原始响应对象
+     * @return 原始响应对象
+     * @throws IllegalArgumentException 原始响应为 {@code null}
+     */
     private static HttpServletResponse requireResponse(HttpServletResponse response) {
         if (response == null) {
             throw new IllegalArgumentException("response must not be null");
@@ -164,6 +171,13 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         return response;
     }
 
+    /**
+     * 初始化缓存上限，并按初始响应头确定缓存策略
+     *
+     * @param response              原始响应对象
+     * @param maxCacheBytes         最大缓存字节数
+     * @param validateNonNegative   是否校验缓存上限非负
+     */
     private RepeatReadResponseWrapper(HttpServletResponse response, int maxCacheBytes,
         boolean validateNonNegative) {
         super(requireResponse(response));
@@ -303,6 +317,11 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         return this.readCachedContent();
     }
 
+    /**
+     * 按写入时使用的字符集读取缓存内容
+     *
+     * @return 缓存的响应内容，缓存已失效时为 {@code null}
+     */
     private String readCachedContent() {
         if (this.cacheDropped) {
             return null;
@@ -328,16 +347,31 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         return this.isStreamingResponse;
     }
 
+    /**
+     * 判断当前响应是否禁用缓存
+     *
+     * @return 流式、二进制、附件响应或缓存上限为 0 时返回 {@code true}
+     */
     private boolean isCacheDisabled() {
         return this.isStreamingResponse || this.binaryContentType || this.attachmentDisposition
             || this.maxCacheBytes == 0;
     }
 
+    /**
+     * 丢弃已缓存内容并标记缓存失效
+     */
     private void dropCache() {
         this.cachedOutputStream = null;
         this.cacheDropped = true;
     }
 
+    /**
+     * 根据写入的响应头更新流式、二进制与附件标识
+     *
+     * @param name   响应头名称
+     * @param value  响应头值
+     * @param append 是否为追加写入
+     */
     private void updateHeaderFlags(String name, String value, boolean append) {
         if (name == null) {
             return;
@@ -349,6 +383,12 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
     }
 
+    /**
+     * 根据写入的 Content-Type 响应头更新流式或二进制标识
+     *
+     * @param value  Content-Type 响应头值
+     * @param append 是否为追加写入
+     */
     private void updateContentTypeHeader(String value, boolean append) {
         if (!append) {
             this.updateContentTypeFlags(value);
@@ -366,6 +406,12 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
     }
 
+    /**
+     * 根据写入的 Content-Disposition 响应头更新附件标识
+     *
+     * @param value  Content-Disposition 响应头值
+     * @param append 是否为追加写入
+     */
     private void updateContentDispositionHeader(String value, boolean append) {
         boolean attachment = isAttachmentDisposition(value);
         if (append) {
@@ -381,6 +427,11 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
     }
 
+    /**
+     * 解析 Content-Type 并更新流式、二进制标识，命中时丢弃缓存
+     *
+     * @param contentType Content-Type 值
+     */
     private void updateContentTypeFlags(String contentType) {
         boolean streaming = false;
         boolean binary = false;
@@ -398,6 +449,9 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
     }
 
+    /**
+     * 根据响应现有 Content-Disposition 头判定是否为附件下载
+     */
     private void updateAttachmentDispositionFromResponse() {
         Collection<String> headers = this.getHeaders(HttpHeaders.CONTENT_DISPOSITION);
         boolean attachment = false;
@@ -415,6 +469,12 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         }
     }
 
+    /**
+     * 拆分 Content-Type 头中的多个媒体类型
+     *
+     * @param contentType Content-Type 值
+     * @return 媒体类型列表，空值或非法项被忽略
+     */
     private static List<String> extractMediaTypes(String contentType) {
         if (contentType == null || contentType.isBlank()) {
             return Collections.emptyList();
@@ -429,6 +489,12 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         return mediaTypes;
     }
 
+    /**
+     * 去除参数并规范化单个媒体类型
+     *
+     * @param contentType 媒体类型字符串
+     * @return 小写媒体类型
+     */
     private static String extractMediaType(String contentType) {
         int semicolonIndex = contentType.indexOf(';');
         String raw = semicolonIndex >= 0 ? contentType.substring(0, semicolonIndex)
@@ -436,6 +502,12 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
         return raw.trim().toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * 判断媒体类型是否为二进制或文件下载类内容
+     *
+     * @param mediaType 小写媒体类型
+     * @return 是否为二进制媒体类型
+     */
     private static boolean isBinaryMediaType(String mediaType) {
         if (mediaType == null || mediaType.isEmpty()) {
             return false;
@@ -446,6 +518,12 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             || BINARY_MEDIA_TYPES.contains(mediaType);
     }
 
+    /**
+     * 判断 Content-Disposition 是否为附件类型
+     *
+     * @param headerValue Content-Disposition 头值
+     * @return 是否为附件下载
+     */
     private static boolean isAttachmentDisposition(String headerValue) {
         if (headerValue == null) {
             return false;
@@ -498,6 +576,11 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
 
         private final int generation;
 
+        /**
+         * 使用原始响应输出流创建同时写入原始流与缓存的输出流
+         *
+         * @param delegate 原始响应输出流
+         */
         TeeServletOutputStream(ServletOutputStream delegate) {
             this.delegate = delegate;
             this.generation = streamGeneration;
@@ -572,14 +655,29 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             }
         }
 
+        /**
+         * 判断当前输出流是否属于被重置前的旧代际
+         *
+         * @return 是否已失效
+         */
         private boolean isStale() {
             return this.generation != streamGeneration;
         }
 
+        /**
+         * 判断当前是否允许继续镜像缓存
+         *
+         * @return 是否允许缓存
+         */
         private boolean shouldCache() {
             return !cacheDropped && !isCacheDisabled();
         }
 
+        /**
+         * 将单个字节镜像到有界缓存，不可缓存或超限时丢弃缓存
+         *
+         * @param b 待写入字节
+         */
         private void mirrorToCache(int b) {
             if (!this.shouldCache()) {
                 dropCache();
@@ -595,6 +693,13 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             this.ensureCacheBuffer().write(b);
         }
 
+        /**
+         * 将字节片段镜像到有界缓存，不可缓存或超限时丢弃缓存
+         *
+         * @param b   字节数组
+         * @param off 起始偏移
+         * @param len 写入长度
+         */
         private void mirrorToCache(byte[] b, int off, int len) {
             if (len <= 0) {
                 return;
@@ -613,6 +718,11 @@ public class RepeatReadResponseWrapper extends HttpServletResponseWrapper {
             this.ensureCacheBuffer().write(b, off, len);
         }
 
+        /**
+         * 获取缓存缓冲区，不存在时惰性创建
+         *
+         * @return 缓存缓冲区
+         */
         private ByteArrayOutputStream ensureCacheBuffer() {
             if (cachedOutputStream == null) {
                 cachedOutputStream = new ByteArrayOutputStream();

@@ -36,6 +36,9 @@ import java.util.stream.Stream;
  */
 public class CollUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private CollUtils() {
     }
 

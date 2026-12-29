@@ -31,6 +31,9 @@ public class MessageSourceUtils {
     private static final MessageSource MESSAGE_SOURCE = SpringUtil.getBean(MessageSource.class);
     private static final Object[] EMPTY_ARGS = {};
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private MessageSourceUtils() {
     }
 

@@ -31,17 +31,36 @@ public class StorageException extends BaseException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 创建存储异常
+     */
     public StorageException() {
     }
 
+    /**
+     * 创建带异常信息的存储异常
+     *
+     * @param message 异常信息
+     */
     public StorageException(String message) {
         super(message);
     }
 
+    /**
+     * 创建带异常原因的存储异常
+     *
+     * @param cause 异常原因
+     */
     public StorageException(Throwable cause) {
         super(cause);
     }
 
+    /**
+     * 创建带异常信息和原因的存储异常
+     *
+     * @param message 异常信息
+     * @param cause   异常原因
+     */
     public StorageException(String message, Throwable cause) {
         super(message, cause);
     }

@@ -59,6 +59,11 @@ public class WebSocketAutoConfiguration {
 
     private WebSocketEndpointFactory endpointFactory;
 
+    /**
+     * 使用 WebSocket 配置属性创建自动配置实例
+     *
+     * @param properties WebSocket 配置属性
+     */
     public WebSocketAutoConfiguration(WebSocketProperties properties) {
         this.properties = properties;
     }

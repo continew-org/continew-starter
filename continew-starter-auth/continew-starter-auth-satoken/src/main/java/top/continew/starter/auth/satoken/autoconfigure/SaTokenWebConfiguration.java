@@ -36,6 +36,11 @@ public class SaTokenWebConfiguration implements WebMvcConfigurer {
 
     private final SaInterceptor saInterceptor;
 
+    /**
+     * 使用 Sa-Token 拦截器创建 Web 配置
+     *
+     * @param saInterceptor Sa-Token 拦截器
+     */
     protected SaTokenWebConfiguration(SaInterceptor saInterceptor) {
         this.saInterceptor = saInterceptor;
     }

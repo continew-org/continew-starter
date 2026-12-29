@@ -95,6 +95,13 @@ public enum OpenApiSignErrorCodes {
 
     private final int httpStatus;
 
+    /**
+     * 使用错误码、固定文案与响应 HTTP 状态码创建枚举项
+     *
+     * @param code       错误码
+     * @param msg        错误文案
+     * @param httpStatus 响应 HTTP 状态码
+     */
     OpenApiSignErrorCodes(String code, String msg, int httpStatus) {
         this.code = code;
         this.msg = msg;

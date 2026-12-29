@@ -78,6 +78,11 @@ public class MqttAutoConfiguration {
 
     private final MqttProperties mqttProperties;
 
+    /**
+     * 使用 MQTT 配置属性创建自动配置实例
+     *
+     * @param mqttProperties MQTT 配置属性
+     */
     public MqttAutoConfiguration(MqttProperties mqttProperties) {
         this.mqttProperties = mqttProperties;
     }

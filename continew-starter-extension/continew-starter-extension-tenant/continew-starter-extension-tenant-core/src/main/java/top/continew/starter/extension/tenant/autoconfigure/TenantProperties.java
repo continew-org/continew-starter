@@ -56,6 +56,11 @@ public class TenantProperties {
      */
     private List<String> ignoreTables;
 
+    /**
+     * 是否启用多租户
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

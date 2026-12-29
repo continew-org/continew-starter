@@ -73,6 +73,11 @@ public class LogProperties {
      */
     private int maxFormParameterCount = RepeatReadRequestWrapper.DEFAULT_MAX_FORM_PARAMETER_COUNT;
 
+    /**
+     * 是否启用日志记录
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

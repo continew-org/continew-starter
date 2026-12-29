@@ -43,6 +43,12 @@ public class ResponseBodyEncryptWrapper extends HttpServletResponseWrapper {
     private final ServletOutputStream servletOutputStream;
     private final PrintWriter printWriter;
 
+    /**
+     * 使用原始响应创建响应体加密包装器
+     *
+     * @param response 原始 HTTP 响应
+     * @throws IOException 获取响应输出流失败时抛出
+     */
     public ResponseBodyEncryptWrapper(HttpServletResponse response) throws IOException {
         super(response);
         this.byteArrayOutputStream = new ByteArrayOutputStream();

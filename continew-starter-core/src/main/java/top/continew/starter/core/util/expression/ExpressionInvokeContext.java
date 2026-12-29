@@ -41,6 +41,13 @@ public class ExpressionInvokeContext {
      */
     private Object target;
 
+    /**
+     * 使用目标方法、参数与目标对象创建表达式调用上下文
+     *
+     * @param method 目标方法
+     * @param args   方法参数
+     * @param target 目标对象
+     */
     public ExpressionInvokeContext(Method method, Object[] args, Object target) {
         this.method = method;
         this.args = args;

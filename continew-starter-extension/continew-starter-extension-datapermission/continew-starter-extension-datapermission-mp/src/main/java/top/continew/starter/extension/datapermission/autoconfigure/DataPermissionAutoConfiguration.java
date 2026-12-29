@@ -47,6 +47,9 @@ public class DataPermissionAutoConfiguration {
     private static final Logger LOGGER =
         LoggerFactory.getLogger(DataPermissionAutoConfiguration.class);
 
+    /**
+     * 构造方法，仅由 Spring 容器创建实例
+     */
     private DataPermissionAutoConfiguration() {
     }
 

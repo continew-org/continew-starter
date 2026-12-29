@@ -44,6 +44,11 @@ public class ApiEncryptFilter implements Filter {
 
     private final ApiEncryptProperties properties;
 
+    /**
+     * 使用 API 加密配置属性创建过滤器
+     *
+     * @param properties API 加密配置属性
+     */
     public ApiEncryptFilter(ApiEncryptProperties properties) {
         this.properties = properties;
     }

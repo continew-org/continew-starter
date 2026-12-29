@@ -40,6 +40,9 @@ public class JsonBuilder {
     private static final String KEY_REQUIRED_MSG = "键不能为 null";
     private final ObjectNode rootNode;
 
+    /**
+     * 使用全局 ObjectMapper 创建 JSON 构建器实例
+     */
     private JsonBuilder() {
         this.rootNode = OBJECT_MAPPER.createObjectNode();
     }

@@ -61,6 +61,11 @@ public enum GraphicCaptchaType {
      */
     private final Class<? extends Captcha> captchaImpl;
 
+    /**
+     * 使用验证码实现类创建枚举项
+     *
+     * @param captchaImpl 验证码实现类
+     */
     GraphicCaptchaType(Class<? extends Captcha> captchaImpl) {
         this.captchaImpl = captchaImpl;
     }

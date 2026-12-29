@@ -51,6 +51,11 @@ public class ConcurrentWebSocketSessionDao implements MultiWebSocketSessionDao {
 
     private final WebSocketCredentialRegistry credentialRegistry;
 
+    /**
+     * 创建多标签页 WebSocket 会话 DAO。
+     *
+     * @param credentialRegistry WebSocket 凭证登记表
+     */
     public ConcurrentWebSocketSessionDao(WebSocketCredentialRegistry credentialRegistry) {
         this.credentialRegistry = credentialRegistry;
     }

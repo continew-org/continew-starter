@@ -33,6 +33,11 @@ public class SessionQueryServiceImpl implements SessionQueryService {
 
     private final RefreshTokenService refreshTokenService;
 
+    /**
+     * 创建认证会话查询服务。
+     *
+     * @param refreshTokenService Refresh Token 服务
+     */
     public SessionQueryServiceImpl(RefreshTokenService refreshTokenService) {
         this.refreshTokenService = refreshTokenService;
     }

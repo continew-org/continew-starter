@@ -82,6 +82,11 @@ public class AccessLogProperties {
      */
     private List<String> sensitiveParams = new ArrayList<>();
 
+    /**
+     * 是否启用访问日志
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -90,6 +95,11 @@ public class AccessLogProperties {
         this.enabled = enabled;
     }
 
+    /**
+     * 是否打印请求参数（body/query/form）
+     *
+     * @return 是否打印
+     */
     public boolean isPrintRequestParam() {
         return isPrintRequestParam;
     }
@@ -98,6 +108,11 @@ public class AccessLogProperties {
         isPrintRequestParam = printRequestParam;
     }
 
+    /**
+     * 是否自动截断超长参数值（如 base64、大文本）
+     *
+     * @return 是否截断
+     */
     public boolean isLongParamTruncate() {
         return longParamTruncate;
     }
@@ -130,6 +145,11 @@ public class AccessLogProperties {
         this.longParamSuffix = longParamSuffix;
     }
 
+    /**
+     * 是否过滤敏感参数
+     *
+     * @return 是否过滤
+     */
     public boolean isParamSensitive() {
         return isParamSensitive;
     }

@@ -41,6 +41,12 @@ public record AuthAccountId(String accountType, Long userId) {
 
     private static final Pattern ACCOUNT_TYPE_PATTERN = Pattern.compile("[A-Za-z]\\w*");
 
+    /**
+     * 校验并规整账号标识，空白账号类型按默认账号体系处理。
+     *
+     * @throws NullPointerException     用户 ID 为空
+     * @throws IllegalArgumentException 账号类型不符合字母开头且仅含字母、数字、下划线的格式
+     */
     public AuthAccountId {
         Objects.requireNonNull(userId, "用户 ID 不能为空");
         if (accountType != null && accountType.isBlank()) {

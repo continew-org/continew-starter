@@ -94,6 +94,9 @@ public class ServerInfoUtils {
         private static final AtomicReference<ServerInfoSnapshot> SNAPSHOT = new AtomicReference<>();
     }
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ServerInfoUtils() {
     }
 
@@ -177,6 +180,12 @@ public class ServerInfoUtils {
         }
     }
 
+    /**
+     * 尽力删除临时路径，失败时挂到主异常或记录警告日志
+     *
+     * @param path    待删除路径
+     * @param primary 主异常，可为 {@code null}
+     */
     private static void deleteQuietly(Path path, Throwable primary) {
         if (path == null) {
             return;

@@ -28,6 +28,9 @@ import java.util.Map;
  */
 public final class ZipFileUtils {
 
+    /**
+     * 禁止实例化工具类
+     */
     private ZipFileUtils() {
     }
 

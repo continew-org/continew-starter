@@ -55,6 +55,11 @@ public class WebSocketProperties {
      */
     private String clientIdKey = "CLIENT_ID";
 
+    /**
+     * 是否启用 WebSocket
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

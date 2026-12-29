@@ -66,6 +66,13 @@ public class CustomLicenseManager extends LicenseManager {
 
     private final LicenseVerifyProperties properties;
 
+    /**
+     * 使用证书校验配置创建客户端证书管理类
+     *
+     * @param properties               证书校验配置
+     * @throws IllegalArgumentException 证书校验配置为空时抛出
+     * @throws LicenseException         客户端证书配置缺失或无效、解压失败时抛出
+     */
     CustomLicenseManager(LicenseVerifyProperties properties) {
         if (properties == null) {
             throw new IllegalArgumentException("证书校验配置不能为空");
@@ -95,6 +102,12 @@ public class CustomLicenseManager extends LicenseManager {
         super.setLicenseParam(licenseParam);
     }
 
+    /**
+     * 使用证书参数与扩展数据创建客户端证书管理类
+     *
+     * @param licenseParam 证书参数
+     * @param extraModel   扩展数据
+     */
     CustomLicenseManager(LicenseParam licenseParam, LicenseExtraModel extraModel) {
         super(licenseParam);
         this.properties = null;
@@ -112,6 +125,12 @@ public class CustomLicenseManager extends LicenseManager {
         return instance;
     }
 
+    /**
+     * 判断字符串是否为空白
+     *
+     * @param value 待判断的字符串
+     * @return 为 null 或仅含空白字符时返回 true
+     */
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
@@ -120,6 +139,9 @@ public class CustomLicenseManager extends LicenseManager {
         super.setCertificate(certificate);
     }
 
+    /**
+     * 初始化服务信息扩展数据
+     */
     private void initServerExtraModel() {
         this.extraModel = ServerInfoUtils.getServerInfos();
     }

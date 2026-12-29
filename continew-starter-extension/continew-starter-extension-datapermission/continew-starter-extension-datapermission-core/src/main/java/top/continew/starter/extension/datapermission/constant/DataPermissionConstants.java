@@ -34,6 +34,9 @@ public final class DataPermissionConstants {
      */
     public static final String COUNT_METHOD_SUFFIX = "_COUNT";
 
+    /**
+     * 禁止实例化（常量类）
+     */
     private DataPermissionConstants() {
     }
 }

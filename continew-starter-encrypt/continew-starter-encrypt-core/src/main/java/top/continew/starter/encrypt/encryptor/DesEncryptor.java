@@ -30,6 +30,11 @@ import top.continew.starter.encrypt.context.CryptoContext;
  */
 public class DesEncryptor extends AbstractSymmetricCryptoEncryptor {
 
+    /**
+     * 使用加解密上下文创建 DES 加密器
+     *
+     * @param context 加解密上下文
+     */
     public DesEncryptor(CryptoContext context) {
         super(context);
     }

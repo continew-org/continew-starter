@@ -48,6 +48,12 @@ public class LogFilter extends OncePerRequestFilter {
 
     private final String errorPath;
 
+    /**
+     * 使用日志配置属性和环境配置创建日志过滤器
+     *
+     * @param logProperties 日志配置属性
+     * @param environment   Spring 环境配置
+     */
     public LogFilter(LogProperties logProperties, Environment environment) {
         this.logProperties = logProperties;
         // Spring Boot 4 不再将 ErrorProperties 注册为 bean（已改为 WebProperties 的嵌套属性），

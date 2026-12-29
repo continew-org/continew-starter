@@ -33,6 +33,9 @@ public class ValidationUtils extends Validator {
 
     private static final Class<BadRequestException> EXCEPTION_TYPE = BadRequestException.class;
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ValidationUtils() {
     }
 

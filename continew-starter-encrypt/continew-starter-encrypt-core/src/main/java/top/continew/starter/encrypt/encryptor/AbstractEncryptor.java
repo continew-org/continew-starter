@@ -26,6 +26,11 @@ import top.continew.starter.encrypt.context.CryptoContext;
  */
 public abstract class AbstractEncryptor implements IEncryptor {
 
+    /**
+     * 使用加解密上下文创建加密器
+     *
+     * @param context 加解密上下文
+     */
     protected AbstractEncryptor(CryptoContext context) {
         // 配置校验与配置注入
     }

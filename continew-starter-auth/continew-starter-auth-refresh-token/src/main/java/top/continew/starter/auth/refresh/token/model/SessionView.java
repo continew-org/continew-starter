@@ -44,6 +44,11 @@ public class SessionView {
     private final String os;
     private final long expiresAt;
 
+    /**
+     * 从 Refresh Session 实体复制非敏感字段构建会话视图。
+     *
+     * @param session Refresh Session 实体
+     */
     private SessionView(RefreshSession session) {
         this.sessionId = session.getSessionId();
         this.userId = session.getUserId();

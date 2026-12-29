@@ -37,6 +37,16 @@ public class FileRangeOperation {
     private final long start;
     private final long end;
 
+    /**
+     * 创建文件范围下载操作
+     *
+     * @param storageService 文件存储服务
+     * @param platform       存储平台，为空时使用默认存储平台
+     * @param bucket         桶名
+     * @param path           文件路径
+     * @param start          起始字节
+     * @param end            结束字节
+     */
     FileRangeOperation(FileStorageService storageService, String platform, String bucket,
         String path, long start, long end) {
         this.storageService = storageService;

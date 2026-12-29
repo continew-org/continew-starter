@@ -44,6 +44,9 @@ public class TenantContextHolder {
     private static final TransmittableThreadLocal<Boolean> IGNORE_HOLDER =
         new TransmittableThreadLocal<>();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private TenantContextHolder() {
     }
 

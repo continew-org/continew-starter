@@ -41,6 +41,13 @@ public class WebSocketClientServiceImpl implements WebSocketClientService {
     private final RefreshTokenCodec tokenCodec;
     private final WebSocketCredentialRegistry credentialRegistry;
 
+    /**
+     * 创建 WebSocket 握手的当前登录用户 Provider。
+     *
+     * @param accessSessionValidator 访问会话校验器
+     * @param tokenCodec             Refresh Token 编解码器
+     * @param credentialRegistry     WebSocket 凭证登记表
+     */
     public WebSocketClientServiceImpl(AccessSessionValidator accessSessionValidator,
         RefreshTokenCodec tokenCodec, WebSocketCredentialRegistry credentialRegistry) {
         this.accessSessionValidator = accessSessionValidator;

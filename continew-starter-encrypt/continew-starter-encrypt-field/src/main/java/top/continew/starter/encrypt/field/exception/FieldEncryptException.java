@@ -31,17 +31,36 @@ public class FieldEncryptException extends BaseException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 创建字段加密异常实例
+     */
     public FieldEncryptException() {
     }
 
+    /**
+     * 使用异常消息创建字段加密异常实例
+     *
+     * @param message 异常消息
+     */
     public FieldEncryptException(String message) {
         super(message);
     }
 
+    /**
+     * 使用异常原因创建字段加密异常实例
+     *
+     * @param cause 异常原因
+     */
     public FieldEncryptException(Throwable cause) {
         super(cause);
     }
 
+    /**
+     * 使用异常消息和异常原因创建字段加密异常实例
+     *
+     * @param message 异常消息
+     * @param cause   异常原因
+     */
     public FieldEncryptException(String message, Throwable cause) {
         super(message, cause);
     }

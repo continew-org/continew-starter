@@ -49,6 +49,9 @@ public final class QueryCanonicalizer {
 
     private static final char[] UPPERCASE_HEX = "0123456789ABCDEF".toCharArray();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private QueryCanonicalizer() {
     }
 

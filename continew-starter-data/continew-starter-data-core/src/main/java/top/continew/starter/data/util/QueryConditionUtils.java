@@ -49,6 +49,9 @@ public class QueryConditionUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(QueryConditionUtils.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private QueryConditionUtils() {
     }
 
@@ -115,6 +118,15 @@ public class QueryConditionUtils {
         }
     }
 
+    /**
+     * 解析查询条件字段的 @Query 注解并构建对应查询条件消费器
+     *
+     * @param <W>     查询条件封装对象类型
+     * @param query   查询条件对象
+     * @param field   查询条件字段
+     * @param applier 查询条件应用器
+     * @return 查询条件消费器列表，字段值为空或未标记 @Query 时返回空列表
+     */
     private static <W> List<Consumer<W>> buildConsumers(Object query, Field field,
         QueryConditionApplier<W> applier) {
         try {
@@ -161,6 +173,15 @@ public class QueryConditionUtils {
         }
     }
 
+    /**
+     * 按逻辑关系组合多列查询条件消费器
+     *
+     * @param <W>             查询条件封装对象类型
+     * @param columnConsumers 单列查询条件消费器列表
+     * @param logicalRelation 多列之间的逻辑关系
+     * @param applier         查询条件应用器
+     * @return 组合后的查询条件消费器列表，输入为空时返回空列表
+     */
     private static <W> List<Consumer<W>> composeColumnConsumers(List<Consumer<W>> columnConsumers,
         LogicalRelation logicalRelation,
         QueryConditionApplier<W> applier) {
@@ -184,6 +205,16 @@ public class QueryConditionUtils {
         return Collections.singletonList(composedConsumer);
     }
 
+    /**
+     * 按查询类型向消费器列表追加对应的查询条件
+     *
+     * @param <W>        查询条件封装对象类型
+     * @param queryType  查询类型
+     * @param columnName 数据库列名
+     * @param fieldValue 字段值
+     * @param applier    查询条件应用器
+     * @param consumers  查询条件消费器列表
+     */
     private static <W> void parse(QueryType queryType,
         String columnName,
         Object fieldValue,
@@ -227,6 +258,14 @@ public class QueryConditionUtils {
         }
     }
 
+    /**
+     * 将字段值转换为列表，支持集合和数组
+     *
+     * @param fieldValue 字段值
+     * @param columnName 列名（用于错误提示）
+     * @return 字段值列表
+     * @throws BadRequestException 字段值不是集合或数组时抛出
+     */
     private static List<Object> toValueList(Object fieldValue, String columnName) {
         if (fieldValue instanceof Collection<?> collection) {
             return new ArrayList<>(collection);

@@ -51,6 +51,11 @@ public class SaTokenExtensionProperties {
     @NestedConfigurationProperty
     private SaTokenSecurityProperties security;
 
+    /**
+     * 判断是否启用 Sa-Token 扩展配置
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -59,6 +64,11 @@ public class SaTokenExtensionProperties {
         this.enabled = enabled;
     }
 
+    /**
+     * 判断是否启用 JWT
+     *
+     * @return 是否启用 JWT
+     */
     public boolean isJwtEnabled() {
         return jwtEnabled;
     }

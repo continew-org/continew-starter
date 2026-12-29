@@ -29,6 +29,11 @@ public class LicenseStarterInitializingBean implements InitializingBean {
 
     private final LicenseInstallerBean licenseInstallerBean;
 
+    /**
+     * 创建证书初始化 Bean
+     *
+     * @param licenseInstallerBean 证书安装业务类
+     */
     public LicenseStarterInitializingBean(LicenseInstallerBean licenseInstallerBean) {
         this.licenseInstallerBean = licenseInstallerBean;
     }

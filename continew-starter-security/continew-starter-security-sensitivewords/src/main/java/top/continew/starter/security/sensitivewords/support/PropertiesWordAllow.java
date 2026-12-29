@@ -31,6 +31,11 @@ public class PropertiesWordAllow implements IWordAllow {
 
     private final SensitiveWordsProperties properties;
 
+    /**
+     * 使用敏感词配置属性创建配置白名单提供者
+     *
+     * @param properties 敏感词配置属性
+     */
     public PropertiesWordAllow(SensitiveWordsProperties properties) {
         this.properties = properties;
     }

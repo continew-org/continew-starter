@@ -26,6 +26,9 @@ import cn.hutool.http.HttpUtil;
  */
 public class UrlUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private UrlUtils() {
     }
 

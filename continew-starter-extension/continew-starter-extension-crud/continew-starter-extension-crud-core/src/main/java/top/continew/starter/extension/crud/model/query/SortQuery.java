@@ -48,6 +48,9 @@ public class SortQuery implements Serializable {
     @Schema(description = "排序条件", example = "createTime,desc")
     private String[] sort;
 
+    /**
+     * 构造方法，不设置排序条件
+     */
     public SortQuery() {
     }
 

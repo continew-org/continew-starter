@@ -33,6 +33,11 @@ public class DataPermissionProperties {
      */
     private boolean enabled = true;
 
+    /**
+     * 是否启用数据权限
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

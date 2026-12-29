@@ -62,6 +62,14 @@ public class RateLimiterAspect {
     private final RateLimiterNameGenerator nameGenerator;
     private final RedissonClient redissonClient;
 
+    /**
+     * 使用限流配置、名称生成器与 Redisson 客户端创建切面
+     *
+     * @param properties       限流配置
+     * @param expireProperties Key 过期配置
+     * @param nameGenerator    限流名称生成器
+     * @param redissonClient   Redisson 客户端
+     */
     public RateLimiterAspect(RateLimiterProperties properties,
         RateLimiterExpireProperties expireProperties,
         RateLimiterNameGenerator nameGenerator,
