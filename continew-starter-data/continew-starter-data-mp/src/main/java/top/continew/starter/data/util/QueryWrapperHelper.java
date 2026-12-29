@@ -16,27 +16,12 @@
 
 package top.continew.starter.data.util;
 
-import cn.hutool.core.annotation.AnnotationUtil;
-import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.text.CharSequenceUtil;
-import cn.hutool.core.util.ArrayUtil;
-import cn.hutool.core.util.ObjectUtil;
-import cn.hutool.core.util.ReflectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
 import top.continew.starter.core.exception.BadRequestException;
 import top.continew.starter.core.util.ReflectUtils;
-import top.continew.starter.core.util.validation.ValidationUtils;
-import top.continew.starter.data.annotation.Query;
-import top.continew.starter.data.enums.LogicalRelation;
-import top.continew.starter.data.enums.QueryType;
 
 import java.lang.reflect.Field;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -49,30 +34,24 @@ import java.util.function.Consumer;
  */
 public class QueryWrapperHelper {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(QueryWrapperHelper.class);
-
     private QueryWrapperHelper() {
     }
 
     /**
      * 设置排序
      *
-     * @param <T>         查询数据类型
-     * @param queryWrapper 查询条件封装对象
+     * <p>sort 为 null 或未排序时不设置排序；排序字段经 SQL 注入检查与标识符白名单校验后
+     * 转换为下划线列名。</p>
+     *
+     * @param <T>          查询数据类型
+     * @param queryWrapper 查询条件封装对象，不能为 null
      * @param sort         排序条件
+     * @throws IllegalArgumentException 如果 queryWrapper 为 null
+     * @throws BadRequestException      如果排序字段包含 SQL 注入特征或不是合法标识符
      * @since 2.9.0
      */
     public static <T> void sort(QueryWrapper<T> queryWrapper, Sort sort) {
-        if (sort == null || sort.isUnsorted()) {
-            return;
-        }
-        for (Sort.Order order : sort) {
-            String property = order.getProperty();
-            // 排序字段会被拼接进 ORDER BY，先按标识符白名单校验整个字段（含表别名前缀）
-            SortUtils.validateProperty(property);
-            queryWrapper.orderBy(true, order.isAscending(),
-                CharSequenceUtil.toUnderlineCase(property));
-        }
+        QueryConditionUtils.applySort(queryWrapper, sort, new QueryConditionApplierAdapter<>());
     }
 
     /**
@@ -90,29 +69,22 @@ public class QueryWrapperHelper {
     /**
      * 构建 QueryWrapper
      *
+     * <p>query 为 null 时仍应用排序；sort 为 null 或未排序时不设置排序。</p>
+     *
      * @param query 查询条件
      * @param sort  排序条件
      * @param <Q>   查询条件数据类型
      * @param <R>   查询数据类型
      * @return QueryWrapper
+     * @throws BadRequestException 如果排序字段包含 SQL 注入特征或不是合法标识符
      * @since 2.5.2
      */
     public static <Q, R> QueryWrapper<R> build(Q query, Sort sort) {
         QueryWrapper<R> queryWrapper = new QueryWrapper<>();
-        // 没有查询条件，直接返回
+        // 先应用排序条件，保证 query 为 null 时排序依然生效
+        QueryConditionUtils.applySort(queryWrapper, sort, new QueryConditionApplierAdapter<>());
         if (query == null) {
             return queryWrapper;
-        }
-        // 设置排序条件
-        if (sort != null && sort.isSorted()) {
-            for (Sort.Order order : sort) {
-                String property = order.getProperty();
-                // 先按原始值校验，再转换为数据库列名，避免转换后才合法的输入被放过
-                ValidationUtils.throwIf(SqlInjectionUtils.check(property), "排序字段包含无效字符");
-                SortUtils.validateProperty(property);
-                queryWrapper.orderBy(true, order.isAscending(),
-                    CharSequenceUtil.toUnderlineCase(property));
-            }
         }
         // 获取查询条件中所有的字段
         List<Field> fields = ReflectUtils.getNonStaticFields(query.getClass());
@@ -122,135 +94,117 @@ public class QueryWrapperHelper {
     /**
      * 构建 QueryWrapper
      *
+     * <p>query 为 null 或 fields 为 null、空时不做任何条件处理并返回原封装对象。</p>
+     *
      * @param query        查询条件
      * @param fields       查询条件字段列表
-     * @param queryWrapper QueryWrapper
+     * @param queryWrapper QueryWrapper，不能为 null
      * @param <Q>          查询条件数据类型
      * @param <R>          查询数据类型
      * @return QueryWrapper
+     * @throws IllegalArgumentException 如果 queryWrapper 为 null
      */
     public static <Q, R> QueryWrapper<R> build(Q query, List<Field> fields,
         QueryWrapper<R> queryWrapper) {
-        // 没有查询条件，直接返回
-        if (query == null) {
-            return queryWrapper;
+        if (queryWrapper == null) {
+            throw new IllegalArgumentException("queryWrapper 不能为空");
         }
-        // 解析并拼接查询条件
-        for (Field field : fields) {
-            List<Consumer<QueryWrapper<R>>> consumers = buildWrapperConsumer(query, field);
-            queryWrapper.and(CollUtil.isNotEmpty(consumers), q -> consumers.forEach(q::or));
-        }
+        QueryConditionUtils.applyConditions(query, fields, queryWrapper,
+            new QueryConditionApplierAdapter<>());
         return queryWrapper;
     }
 
     /**
-     * 构建 QueryWrapper Consumer
+     * MyBatis Plus 查询条件应用器
      *
-     * @param query 查询条件
-     * @param field 查询条件字段
-     * @param <Q>   查询条件数据类型
-     * @param <R>   查询数据类型
-     * @return QueryWrapper Consumer
+     * @param <R> 查询数据类型
      */
-    private static <Q, R> List<Consumer<QueryWrapper<R>>> buildWrapperConsumer(Q query,
-        Field field) {
-        try {
-            // 如果字段值为空，直接返回
-            Object fieldValue = ReflectUtil.getFieldValue(query, field);
-            if (ObjectUtil.isEmpty(fieldValue)) {
-                return Collections.emptyList();
-            }
-            // 没有 @Query 注解，直接返回
-            Query queryAnnotation = AnnotationUtil.getAnnotation(field, Query.class);
-            if (queryAnnotation == null) {
-                return Collections.emptyList();
-            }
-            // 建议：数据库表列建议采用下划线连接法命名，程序变量建议采用驼峰法命名
-            String fieldName = ReflectUtil.getFieldName(field);
-            // 解析单列查询
-            QueryType queryType = queryAnnotation.type();
-            String[] columns = queryAnnotation.columns();
-            final int columnLength = ArrayUtil.length(columns);
-            List<Consumer<QueryWrapper<R>>> consumers = new ArrayList<>(columnLength);
-            if (columnLength <= 1) {
-                String columnName =
-                    columnLength == 1 ? columns[0] : CharSequenceUtil.toUnderlineCase(fieldName);
-                parse(queryType, columnName, fieldValue, consumers);
-                return consumers;
-            }
-            // 解析多列查询
-            LogicalRelation logicalRelation = queryAnnotation.logicalRelation();
-            List<Consumer<QueryWrapper<R>>> columnConsumers = new ArrayList<>();
-            for (String column : columns) {
-                parse(queryType, column, fieldValue, columnConsumers);
-            }
+    private static final class QueryConditionApplierAdapter<R>
+        implements QueryConditionApplier<QueryWrapper<R>> {
 
-            if (logicalRelation == LogicalRelation.AND) {
-                if (!columnConsumers.isEmpty()) {
-                    consumers.add(q -> {
-                        columnConsumers.get(0).accept(q);
-                        columnConsumers.subList(1, columnConsumers.size()).forEach(q::and);
-                    });
-                }
-            } else {
-                consumers.addAll(columnConsumers);
-            }
-            return consumers;
-        } catch (BadRequestException e) {
-            throw e;
-        } catch (Exception e) {
-            LOGGER.error("Build query wrapper occurred an error: {}. Query: {}, Field: {}.", e
-                .getMessage(), query, field, e);
+        @Override
+        public void eq(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.eq(column, value);
         }
-        return Collections.emptyList();
-    }
 
-    /**
-     * 解析查询条件
-     *
-     * @param queryType  查询类型
-     * @param columnName 列名
-     * @param fieldValue 字段值
-     * @param consumers  查询条件消费者列表
-     * @param <R>        查询数据类型
-     */
-    private static <R> void parse(QueryType queryType,
-        String columnName,
-        Object fieldValue,
-        List<Consumer<QueryWrapper<R>>> consumers) {
-        switch (queryType) {
-            case EQ -> consumers.add(q -> q.eq(columnName, fieldValue));
-            case NE -> consumers.add(q -> q.ne(columnName, fieldValue));
-            case GT -> consumers.add(q -> q.gt(columnName, fieldValue));
-            case GE -> consumers.add(q -> q.ge(columnName, fieldValue));
-            case LT -> consumers.add(q -> q.lt(columnName, fieldValue));
-            case LE -> consumers.add(q -> q.le(columnName, fieldValue));
-            case BETWEEN -> {
-                // 数组转集合
-                List<Object> between = new ArrayList<>(ArrayUtil.isArray(fieldValue)
-                    ? List.of((Object[]) fieldValue)
-                    : (List<Object>) fieldValue);
-                ValidationUtils.throwIf(between.size() != 2, "[{}] 必须是一个范围", columnName);
-                consumers.add(q -> q.between(columnName, between.get(0), between.get(1)));
-            }
-            case LIKE -> consumers.add(q -> q.like(columnName, fieldValue));
-            case LIKE_LEFT -> consumers.add(q -> q.likeLeft(columnName, fieldValue));
-            case LIKE_RIGHT -> consumers.add(q -> q.likeRight(columnName, fieldValue));
-            case IN -> {
-                ValidationUtils.throwIfEmpty(fieldValue, "[{}] 不能为空", columnName);
-                consumers.add(q -> q.in(columnName, ArrayUtil.isArray(fieldValue)
-                    ? List.of((Object[]) fieldValue)
-                    : (Collection<Object>) fieldValue));
-            }
-            case NOT_IN -> {
-                ValidationUtils.throwIfEmpty(fieldValue, "[{}] 不能为空", columnName);
-                consumers.add(q -> q.notIn(columnName, ArrayUtil.isArray(fieldValue)
-                    ? List.of((Object[]) fieldValue)
-                    : (Collection<Object>) fieldValue));
-            }
-            case IS_NULL -> consumers.add(q -> q.isNull(columnName));
-            case IS_NOT_NULL -> consumers.add(q -> q.isNotNull(columnName));
-            default -> throw new IllegalArgumentException("暂不支持 [%s] 查询类型".formatted(queryType));
+        @Override
+        public void ne(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.ne(column, value);
+        }
+
+        @Override
+        public void gt(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.gt(column, value);
+        }
+
+        @Override
+        public void ge(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.ge(column, value);
+        }
+
+        @Override
+        public void lt(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.lt(column, value);
+        }
+
+        @Override
+        public void le(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.le(column, value);
+        }
+
+        @Override
+        public void between(QueryWrapper<R> wrapper, String column, Object start, Object end) {
+            wrapper.between(column, start, end);
+        }
+
+        @Override
+        public void like(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.like(column, value);
+        }
+
+        @Override
+        public void likeLeft(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.likeLeft(column, value);
+        }
+
+        @Override
+        public void likeRight(QueryWrapper<R> wrapper, String column, Object value) {
+            wrapper.likeRight(column, value);
+        }
+
+        @Override
+        public void in(QueryWrapper<R> wrapper, String column, List<Object> values) {
+            wrapper.in(column, values);
+        }
+
+        @Override
+        public void notIn(QueryWrapper<R> wrapper, String column, List<Object> values) {
+            wrapper.notIn(column, values);
+        }
+
+        @Override
+        public void isNull(QueryWrapper<R> wrapper, String column) {
+            wrapper.isNull(column);
+        }
+
+        @Override
+        public void isNotNull(QueryWrapper<R> wrapper, String column) {
+            wrapper.isNotNull(column);
+        }
+
+        @Override
+        public void and(QueryWrapper<R> wrapper, Consumer<QueryWrapper<R>> consumer) {
+            wrapper.and(consumer);
+        }
+
+        @Override
+        public void or(QueryWrapper<R> wrapper, Consumer<QueryWrapper<R>> consumer) {
+            wrapper.or(consumer);
+        }
+
+        @Override
+        public void orderBy(QueryWrapper<R> wrapper, String column, boolean isAscending) {
+            wrapper.orderBy(true, isAscending, column);
         }
     }
 }

@@ -20,6 +20,8 @@ import cn.hutool.core.text.CharSequenceUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -45,30 +47,43 @@ public class SqlInjectionUtils {
             "(insert|delete|update|select|create|drop|truncate|grant|alter|deny|revoke|call|execute|exec|declare|show|rename|set)"
                 + "\\s+.*(into|from|set|where|table|database|view|index|on|cursor|procedure|trigger|for|password|union|and|or)"
                 + "|(select\\s*\\*\\s*from\\s+)|(and|or)\\s+.*",
-            Pattern.CASE_INSENSITIVE);
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     /**
      * 使用'、;或注释截断SQL检查正则
      */
     private static final Pattern SQL_COMMENT_PATTERN = Pattern
-        .compile("'.*(or|union|--|#|/\\*|;)", Pattern.CASE_INSENSITIVE);
+        .compile("'.*(or|union|--|#|/\\*|;)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     /**
      * SQL 语法关键字
      */
     private static final String SQL_SYNTAX_KEYWORD =
-        "and |exec |peformance_schema|information_schema|extractvalue|updatexml|"
+        "and |exec |performance_schema|information_schema|extractvalue|updatexml|"
             + "geohash|gtid_subset|gtid_subtract|insert |select |delete |update |drop |"
-            + "count |chr |mid |master |truncate |char |declare |;|or |"
+            + "count |chr |mid |master |truncate |declare |;|or |"
             + "+|--";
+
+    private static final String[] SQL_SYNTAX_KEYWORDS = SQL_SYNTAX_KEYWORD.split("\\|");
+
+    /**
+     * char 关键字匹配正则：整词匹配，避免命中 varchar、character 等标识符
+     */
+    private static final String CHAR_SYNTAX_KEYWORD = "\\bchar\\b";
+
+    private static final Pattern CHAR_SYNTAX_KEYWORD_PATTERN = Pattern
+        .compile(CHAR_SYNTAX_KEYWORD);
 
     /**
      * SQL 函数检查正则
      */
-    private static final String[] SQL_FUNCTION_PATTERN =
-        {"chr\\s*\\(", "mid\\s*\\(", " char\\s*\\(", "sleep\\s*\\(", "user\\s*\\(",
-            "show\\s+tables", "user[\\s]*\\([\\s]*\\)", "show\\s+databases",
-            "sleep\\(\\d*\\)", "sleep\\(.*\\)"};
+    private static final String[] SQL_FUNCTION_REGEXES =
+        {"chr\\s*\\(", "mid\\s*\\(", "\\bchar\\s*\\(", "sleep\\s*\\(", "user\\s*\\(",
+            "show\\s+tables", "show\\s+databases"};
+
+    private static final Pattern[] SQL_FUNCTION_PATTERNS = Arrays.stream(SQL_FUNCTION_REGEXES)
+        .map(regex -> Pattern.compile(regex, Pattern.DOTALL))
+        .toArray(Pattern[]::new);
 
     private static final String MESSAGE_TEMPLATE = "SQL 注入检查: 检查值=>{}<=存在 SQL 注入关键字, 关键字=>{}<=";
 
@@ -102,20 +117,21 @@ public class SqlInjectionUtils {
             return true;
         }
         // 转换成小写再进行比较
-        value = value.toLowerCase().trim();
+        value = value.toLowerCase(Locale.ROOT).trim();
         // 检查是否包含 SQL 语法关键字
-        if (checkKeyword(value, SQL_SYNTAX_KEYWORD.split("\\|"))) {
+        if (checkKeyword(value, SQL_SYNTAX_KEYWORDS) || checkCharKeyword(value)) {
             return true;
         }
         // 检查是否包含自定义关键字
         if (CharSequenceUtil.isNotBlank(customKeyword)
-            && checkKeyword(value, customKeyword.split("\\|"))) {
+            && checkKeyword(value, customKeyword.toLowerCase(Locale.ROOT).split("\\|"))) {
             return true;
         }
-        // 检查是否包含 SQL 注入敏感字符
-        for (String pattern : SQL_FUNCTION_PATTERN) {
-            if (Pattern.matches(".*" + pattern + ".*", value)) {
-                LOGGER.warn(MESSAGE_TEMPLATE, value, pattern);
+        // 检查是否包含 SQL 注入敏感函数
+        for (int i = 0; i < SQL_FUNCTION_PATTERNS.length; i++) {
+            if (SQL_FUNCTION_PATTERNS[i].matcher(value).find()) {
+                String regex = SQL_FUNCTION_REGEXES[i];
+                LOGGER.warn(MESSAGE_TEMPLATE, value, regex);
                 return true;
             }
         }
@@ -131,10 +147,18 @@ public class SqlInjectionUtils {
      */
     private static boolean checkKeyword(String value, String[] keywords) {
         for (String keyword : keywords) {
-            if (value.contains(keyword)) {
+            if (keyword != null && !keyword.isEmpty() && value.contains(keyword)) {
                 LOGGER.warn(MESSAGE_TEMPLATE, value, keyword);
                 return true;
             }
+        }
+        return false;
+    }
+
+    private static boolean checkCharKeyword(String value) {
+        if (CHAR_SYNTAX_KEYWORD_PATTERN.matcher(value).find()) {
+            LOGGER.warn(MESSAGE_TEMPLATE, value, CHAR_SYNTAX_KEYWORD);
+            return true;
         }
         return false;
     }
