@@ -40,12 +40,12 @@ import top.continew.starter.license.model.CustomKeyStoreParam;
 import top.continew.starter.license.model.LicenseExtraModel;
 import top.continew.starter.license.util.ServerInfoUtils;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Objects;
 import java.util.prefs.Preferences;
 
 /**
@@ -58,12 +58,18 @@ public class CustomLicenseManager extends LicenseManager {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CustomLicenseManager.class);
 
+    private static final String CLIENT_LICENSE_DIR = "clientLicense";
+
     private static volatile CustomLicenseManager instance;
+
     private LicenseExtraModel extraModel;
 
     private final LicenseVerifyProperties properties;
 
-    private CustomLicenseManager(LicenseVerifyProperties properties) {
+    CustomLicenseManager(LicenseVerifyProperties properties) {
+        if (properties == null) {
+            throw new IllegalArgumentException("证书校验配置不能为空");
+        }
         this.properties = properties;
         // 初始化服务信息
         initServerExtraModel();
@@ -71,19 +77,28 @@ public class CustomLicenseManager extends LicenseManager {
         extractZip();
         // 获取配置文件
         ConfigParam configParam = getConfigParam();
+        if (isBlank(configParam.getSubject()) || isBlank(configParam.getPublicAlias())
+            || isBlank(configParam
+                .getStorePass())) {
+            throw new LicenseException("客户端证书配置缺失或无效");
+        }
         // 安装证书
         Preferences preferences = Preferences.userNodeForPackage(LicenseInstallerBean.class);
         CipherParam cipherParam = new DefaultCipherParam(configParam.getStorePass());
+        String publicKeyStorePath = Paths.get(properties.getStorePath(), CLIENT_LICENSE_DIR,
+            "publicCerts.keystore").toString();
         KeyStoreParam publicKeyStoreParam = new CustomKeyStoreParam(LicenseInstallerBean.class,
-            properties
-                .getStorePath() + File.separator + "clientLicense/publicCerts.keystore",
-            configParam
-                .getPublicAlias(),
-            configParam.getStorePass(), null);
-        LicenseParam licenseParam = new DefaultLicenseParam(configParam
-            .getSubject(), preferences, publicKeyStoreParam, cipherParam);
+            publicKeyStorePath, configParam.getPublicAlias(), configParam.getStorePass(), null);
+        LicenseParam licenseParam = new DefaultLicenseParam(configParam.getSubject(), preferences,
+            publicKeyStoreParam, cipherParam);
 
         super.setLicenseParam(licenseParam);
+    }
+
+    CustomLicenseManager(LicenseParam licenseParam, LicenseExtraModel extraModel) {
+        super(licenseParam);
+        this.properties = null;
+        this.extraModel = extraModel;
     }
 
     public static CustomLicenseManager getInstance(LicenseVerifyProperties properties) {
@@ -97,6 +112,14 @@ public class CustomLicenseManager extends LicenseManager {
         return instance;
     }
 
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    void setCachedCertificate(GenericCertificate certificate) {
+        super.setCertificate(certificate);
+    }
+
     private void initServerExtraModel() {
         this.extraModel = ServerInfoUtils.getServerInfos();
     }
@@ -106,7 +129,7 @@ public class CustomLicenseManager extends LicenseManager {
      */
     private void extractZip() {
         Path zipPath = Paths.get(properties.getStorePath(), "clientLicense.zip");
-        Path outputDir = Paths.get(properties.getStorePath(), "clientLicense");
+        Path outputDir = Paths.get(properties.getStorePath(), CLIENT_LICENSE_DIR);
 
         try (ZipFile zipFile = new ZipFile(zipPath.toFile())) {
             if (!Files.exists(outputDir)) {
@@ -126,19 +149,21 @@ public class CustomLicenseManager extends LicenseManager {
      */
     private ConfigParam getConfigParam() {
         Path configPath =
-            Paths.get(properties.getStorePath(), "clientLicense", "clientConfig.json");
-
+            Paths.get(properties.getStorePath(), CLIENT_LICENSE_DIR, "clientConfig.json");
         if (!Files.exists(configPath)) {
             LOGGER.warn("配置文件不存在: {}", configPath);
-            return null;
+            throw new LicenseException("客户端证书配置文件不存在: " + configPath);
         }
-
         try (InputStream inputStream = Files.newInputStream(configPath)) {
             JsonMapper mapper = new JsonMapper();
-            return mapper.readValue(inputStream, ConfigParam.class);
+            ConfigParam configParam = mapper.readValue(inputStream, ConfigParam.class);
+            if (configParam == null) {
+                throw new LicenseException("客户端证书配置文件无效");
+            }
+            return configParam;
         } catch (IOException | JacksonException e) {
-            LOGGER.error("读取配置文件失败: {}", e.getMessage(), e);
-            return null;
+            LOGGER.error("读取客户端证书配置文件失败: {}", e.getMessage());
+            throw new LicenseException("读取客户端证书配置文件失败", e);
         }
     }
 
@@ -153,22 +178,22 @@ public class CustomLicenseManager extends LicenseManager {
         // 系统验证基本参数：生效时间、失效时间、公钥别名、公钥密码
         super.validate(content);
         // 验证自定义参数
-        Object o = content.getExtra();
-        if (extraModel != null && o instanceof LicenseExtraModel contentExtraModel) {
-            if (!contentExtraModel.getCpuSerial().equals(extraModel.getCpuSerial())) {
-                throw new LicenseException("CPU核数不匹配");
-            }
-            if (!contentExtraModel.getMainBoardSerial().equals(extraModel.getMainBoardSerial())) {
-                throw new LicenseException("主板序列号不匹配");
-            }
-            if (!contentExtraModel.getIpAddress().equals(extraModel.getIpAddress())) {
-                throw new LicenseException("IP地址不匹配");
-            }
-            if (!contentExtraModel.getMacAddress().equals(extraModel.getMacAddress())) {
-                throw new LicenseException("MAC地址不匹配");
-            }
-        } else {
+        Object extra = content.getExtra();
+        if (extraModel == null || !(extra instanceof LicenseExtraModel contentExtraModel)) {
             throw new LicenseException("证书无效");
+        }
+        if (!Objects.equals(contentExtraModel.getCpuSerial(), extraModel.getCpuSerial())) {
+            throw new LicenseException("CPU序列号不匹配");
+        }
+        if (!Objects.equals(contentExtraModel.getMainBoardSerial(),
+            extraModel.getMainBoardSerial())) {
+            throw new LicenseException("主板序列号不匹配");
+        }
+        if (!Objects.equals(contentExtraModel.getIpAddress(), extraModel.getIpAddress())) {
+            throw new LicenseException("IP地址不匹配");
+        }
+        if (!Objects.equals(contentExtraModel.getMacAddress(), extraModel.getMacAddress())) {
+            throw new LicenseException("MAC地址不匹配");
         }
     }
 
@@ -205,7 +230,15 @@ public class CustomLicenseManager extends LicenseManager {
     protected synchronized LicenseContent verify(LicenseNotary notary) throws Exception {
         GenericCertificate certificate = getCertificate();
         if (certificate != null) {
-            return (LicenseContent) certificate.getContent();
+            try {
+                notary.verify(certificate);
+                LicenseContent content = (LicenseContent) certificate.getContent();
+                this.validate(content);
+                return content;
+            } catch (Exception e) {
+                setCertificate(null);
+                throw e;
+            }
         }
         byte[] licenseKey = getLicenseKey();
         if (licenseKey == null) {
