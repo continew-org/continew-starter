@@ -45,6 +45,11 @@ public class RsaEncryptor extends AbstractEncryptor {
      */
     private final CryptoContext context;
 
+    /**
+     * 使用加解密上下文创建 RSA 加密器
+     *
+     * @param context 加解密上下文
+     */
     public RsaEncryptor(CryptoContext context) {
         super(context);
         this.context = context;

@@ -32,6 +32,9 @@ import java.time.ZoneId;
  */
 public class StorageUtils {
 
+    /**
+     * 禁止实例化工具类。
+     */
     private StorageUtils() {
     }
 

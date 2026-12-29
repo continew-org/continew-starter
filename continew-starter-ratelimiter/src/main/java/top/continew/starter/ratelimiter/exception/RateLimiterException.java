@@ -26,10 +26,21 @@ import top.continew.starter.core.exception.BaseException;
  */
 public class RateLimiterException extends BaseException {
 
+    /**
+     * 使用异常消息创建限流异常实例
+     *
+     * @param message 异常消息
+     */
     public RateLimiterException(String message) {
         super(message);
     }
 
+    /**
+     * 使用异常消息和异常原因创建限流异常实例
+     *
+     * @param message 异常消息
+     * @param cause   异常原因
+     */
     public RateLimiterException(String message, Throwable cause) {
         super(message, cause);
     }

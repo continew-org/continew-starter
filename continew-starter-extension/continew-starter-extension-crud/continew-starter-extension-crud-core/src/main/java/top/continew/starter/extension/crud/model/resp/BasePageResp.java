@@ -49,9 +49,22 @@ public class BasePageResp<T> implements Serializable {
     @Schema(description = "总记录数", example = "10")
     private long total;
 
+    /**
+     * 构造方法
+     *
+     * <p>
+     * 列表数据与总记录数保持默认初始值，供反序列化等场景使用。
+     * </p>
+     */
     public BasePageResp() {
     }
 
+    /**
+     * 构造方法
+     *
+     * @param list  列表数据
+     * @param total 总记录数
+     */
     public BasePageResp(final List<T> list, final long total) {
         this.list = list;
         this.total = total;

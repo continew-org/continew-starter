@@ -86,6 +86,13 @@ public class RedissonAutoConfiguration {
     private static final String PROPERTY_USERNAME = "username";
     private static final String PROPERTY_PASSWORD = "password";
 
+    /**
+     * 使用 Redisson 配置属性、Redis 配置属性和对象映射器创建自动配置实例
+     *
+     * @param properties Redisson 配置属性
+     * @param redisProperties Redis 配置属性
+     * @param objectMapper 对象映射器
+     */
     public RedissonAutoConfiguration(RedissonProperties properties,
         DataRedisProperties redisProperties,
         ObjectMapper objectMapper) {
@@ -233,6 +240,13 @@ public class RedissonAutoConfiguration {
         applyKeyPrefix(config);
     }
 
+    /**
+     * 将自定义哨兵配置中的哨兵节点和主节点名称应用到目标配置
+     *
+     * @param target 目标哨兵服务配置
+     * @param custom 自定义哨兵服务配置
+     * @param protocolPrefix 地址协议前缀
+     */
     private static void applyCustomSentinelConfig(SentinelServersConfig target,
         SentinelServersConfig custom,
         String protocolPrefix) {
@@ -249,6 +263,13 @@ public class RedissonAutoConfiguration {
         }
     }
 
+    /**
+     * 目标配置未设置哨兵节点时，回退使用 Redis 哨兵配置中的节点
+     *
+     * @param target 目标哨兵服务配置
+     * @param sentinel Redis 哨兵配置
+     * @param protocolPrefix 地址协议前缀
+     */
     private void applyFallbackSentinelNodes(SentinelServersConfig target,
         DataRedisProperties.Sentinel sentinel,
         String protocolPrefix) {
@@ -266,6 +287,12 @@ public class RedissonAutoConfiguration {
         target.setSentinelAddresses(normalizedNodes);
     }
 
+    /**
+     * 目标配置未设置主节点名称时，回退使用 Redis 哨兵配置中的主节点名称
+     *
+     * @param target 目标哨兵服务配置
+     * @param sentinel Redis 哨兵配置
+     */
     private void applyFallbackSentinelMaster(SentinelServersConfig target,
         DataRedisProperties.Sentinel sentinel) {
         if (CharSequenceUtil.isNotBlank(target.getMasterName())) {
@@ -356,6 +383,13 @@ public class RedissonAutoConfiguration {
         BeanUtil.copyProperties(custom, target, copyOptions);
     }
 
+    /**
+     * 收集指定配置前缀下被显式声明的属性名（归一化后）
+     *
+     * @param environment Spring 环境
+     * @param prefix 配置前缀
+     * @return 归一化后的显式属性名集合
+     */
     private static Set<String> collectExplicitProperties(Environment environment, String prefix) {
         if (environment == null) {
             return Set.of();
@@ -372,6 +406,15 @@ public class RedissonAutoConfiguration {
         return propertyNames;
     }
 
+    /**
+     * 判断属性是否需要从自定义配置复制到目标配置
+     *
+     * @param name 属性名
+     * @param value 属性值
+     * @param defaultValues 默认配置的属性值映射
+     * @param explicitProperties 显式声明的属性名集合（已归一化）
+     * @return 是否需要复制
+     */
     private static boolean shouldCopyProperty(String name,
         Object value,
         Map<String, Object> defaultValues,
@@ -385,6 +428,13 @@ public class RedissonAutoConfiguration {
         return !isDefaultValue(value, defaultValues.get(name));
     }
 
+    /**
+     * 判断属性值是否与默认值等价
+     *
+     * @param value 属性值
+     * @param defaultValue 默认值
+     * @return 是否等价
+     */
     private static boolean isDefaultValue(Object value, Object defaultValue) {
         if (defaultValue == null) {
             return false;
@@ -401,6 +451,12 @@ public class RedissonAutoConfiguration {
         return BeanUtil.beanToMap(value).equals(BeanUtil.beanToMap(defaultValue));
     }
 
+    /**
+     * 判断值是否为标量或集合类型（直接按值比较）
+     *
+     * @param value 待判断值
+     * @return 是否为标量或集合类型
+     */
     private static boolean isScalarValue(Object value) {
         return value instanceof CharSequence || value instanceof Number || value instanceof Boolean
             || value instanceof Character || value instanceof Enum<?> || value instanceof URI
@@ -408,10 +464,23 @@ public class RedissonAutoConfiguration {
             || value.getClass().isArray();
     }
 
+    /**
+     * 归一化属性名（移除连字符和下划线并转小写）
+     *
+     * @param name 属性名
+     * @return 归一化后的属性名
+     */
     private static String normalizePropertyName(String name) {
         return name.replace("-", "").replace("_", "").toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * 解析最终使用的数据库编号，自定义非 0 优先，其次既有配置，最后回退 Redis 配置
+     *
+     * @param customDatabase 自定义配置的数据库编号
+     * @param existingDatabase 目标配置已有的数据库编号
+     * @return 数据库编号
+     */
     private int resolveDatabase(int customDatabase, int existingDatabase) {
         if (customDatabase != 0) {
             return customDatabase;
@@ -419,6 +488,13 @@ public class RedissonAutoConfiguration {
         return existingDatabase == 0 ? redisProperties.getDatabase() : existingDatabase;
     }
 
+    /**
+     * 对用户名和密码依次应用凭据覆盖
+     *
+     * @param config 根配置
+     * @param serverConfig 目标服务配置
+     * @param custom 自定义服务配置
+     */
     private void applyCredentials(Config config, BaseConfig<?> serverConfig, BaseConfig<?> custom) {
         applyCredential(config::setUsername,
             config.getUsername(),
@@ -432,6 +508,15 @@ public class RedissonAutoConfiguration {
             redisProperties.getPassword());
     }
 
+    /**
+     * 按优先级应用凭据：自定义凭据优先，根层已有非空凭据时保留，根层为空白时以服务配置或 Redis 配置覆盖
+     *
+     * @param setter 凭据设置方法
+     * @param rootCredential 根配置中的凭据
+     * @param customCredential 自定义配置中的凭据
+     * @param serverCredential 服务配置中的凭据
+     * @param fallbackCredential Redis 配置中的回退凭据
+     */
     private static void applyCredential(Consumer<String> setter,
         String rootCredential,
         String customCredential,
@@ -456,6 +541,11 @@ public class RedissonAutoConfiguration {
         }
     }
 
+    /**
+     * 配置了缓存键前缀时为 Redisson 配置名称映射处理器
+     *
+     * @param config Redisson 配置
+     */
     private void applyKeyPrefix(Config config) {
         String keyPrefix = properties.getKeyPrefix();
         if (CharSequenceUtil.isNotBlank(keyPrefix)) {
@@ -463,6 +553,13 @@ public class RedissonAutoConfiguration {
         }
     }
 
+    /**
+     * 批量归一化地址列表，忽略空白项
+     *
+     * @param protocolPrefix 协议前缀
+     * @param addresses 原始地址列表
+     * @return 归一化后的地址列表
+     */
     private static List<String> normalizeAddresses(String protocolPrefix,
         List<String> addresses) {
         if (addresses == null || addresses.isEmpty()) {
@@ -477,6 +574,13 @@ public class RedissonAutoConfiguration {
         return normalized;
     }
 
+    /**
+     * 归一化单个地址，已有协议前缀则统一为小写前缀，否则补全默认协议前缀
+     *
+     * @param protocolPrefix 默认协议前缀
+     * @param address 原始地址
+     * @return 归一化后的地址
+     */
     private static String normalizeAddress(String protocolPrefix, String address) {
         String trimmed = address == null ? "" : address.trim();
         if (trimmed.isEmpty()) {

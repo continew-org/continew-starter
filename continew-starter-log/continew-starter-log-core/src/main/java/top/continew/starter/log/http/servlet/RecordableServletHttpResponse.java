@@ -38,6 +38,11 @@ public final class RecordableServletHttpResponse implements RecordableHttpRespon
     private final HttpServletResponse response;
     private final int status;
 
+    /**
+     * 使用 Servlet 响应创建可记录的响应适配器
+     *
+     * @param response Servlet 响应
+     */
     public RecordableServletHttpResponse(HttpServletResponse response) {
         this.response = response;
         this.status = response.getStatus();

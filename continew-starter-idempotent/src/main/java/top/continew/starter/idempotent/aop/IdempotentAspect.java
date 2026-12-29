@@ -45,6 +45,12 @@ public class IdempotentAspect {
     private final IdempotentProperties properties;
     private final IdempotentNameGenerator nameGenerator;
 
+    /**
+     * 使用幂等配置与名称生成器创建切面
+     *
+     * @param properties    幂等配置
+     * @param nameGenerator 幂等名称生成器
+     */
     public IdempotentAspect(IdempotentProperties properties,
         IdempotentNameGenerator nameGenerator) {
         this.properties = properties;

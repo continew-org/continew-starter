@@ -45,6 +45,12 @@ public class AccessLogAspect {
     private final LogProperties logProperties;
     private final LogHandler logHandler;
 
+    /**
+     * 使用日志配置与日志处理器创建切面
+     *
+     * @param logProperties 日志配置
+     * @param logHandler    日志处理器
+     */
     public AccessLogAspect(LogProperties logProperties, LogHandler logHandler) {
         this.logProperties = logProperties;
         this.logHandler = logHandler;

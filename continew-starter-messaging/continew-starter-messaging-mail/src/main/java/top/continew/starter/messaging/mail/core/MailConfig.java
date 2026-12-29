@@ -79,6 +79,9 @@ public class MailConfig {
 
     private final Map<String, String> properties;
 
+    /**
+     * 创建邮件配置实例，使用默认字符编码并初始化扩展属性
+     */
     public MailConfig() {
         this.defaultEncoding = DEFAULT_CHARSET;
         this.properties = MapUtil.newHashMap();
@@ -132,6 +135,11 @@ public class MailConfig {
         this.from = from;
     }
 
+    /**
+     * 是否启用 SSL 连接
+     *
+     * @return 是否启用
+     */
     public boolean isSslEnabled() {
         return sslEnabled;
     }

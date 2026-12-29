@@ -40,6 +40,9 @@ public class JsonUtils {
 
     private static final ObjectMapper OBJECT_MAPPER = SpringUtil.getBean(ObjectMapper.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private JsonUtils() {
     }
 

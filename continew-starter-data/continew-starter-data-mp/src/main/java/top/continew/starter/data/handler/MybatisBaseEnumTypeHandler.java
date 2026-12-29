@@ -60,6 +60,11 @@ public class MybatisBaseEnumTypeHandler<E extends Enum<E>> extends BaseTypeHandl
     private final Class<?> propertyType;
     private final Invoker getInvoker;
 
+    /**
+     * 使用枚举类型创建枚举类型处理器
+     *
+     * @param enumClassType 枚举类型
+     */
     public MybatisBaseEnumTypeHandler(Class<E> enumClassType) {
         if (enumClassType == null) {
             throw new IllegalArgumentException("Type argument cannot be null");
@@ -97,6 +102,12 @@ public class MybatisBaseEnumTypeHandler<E extends Enum<E>> extends BaseTypeHandl
         return Optional.empty();
     }
 
+    /**
+     * 查找枚举类中标记 @EnumValue 的字段
+     *
+     * @param clazz 枚举类
+     * @return 标记 @EnumValue 的字段，未找到时返回空
+     */
     private static Optional<Field> findEnumValueAnnotationField(Class<?> clazz) {
         return Arrays.stream(clazz.getDeclaredFields())
             .filter(field -> field.isAnnotationPresent(EnumValue.class))
@@ -154,6 +165,12 @@ public class MybatisBaseEnumTypeHandler<E extends Enum<E>> extends BaseTypeHandl
         return this.valueOf(value);
     }
 
+    /**
+     * 根据数据库值查找匹配的枚举常量
+     *
+     * @param value 数据库值
+     * @return 匹配的枚举常量，未找到时返回 null
+     */
     private E valueOf(Object value) {
         E[] es = this.enumClassType.getEnumConstants();
         return Arrays.stream(es).filter(e -> equalsValue(value, getValue(e))).findAny()

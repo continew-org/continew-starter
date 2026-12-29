@@ -33,6 +33,9 @@ public class TemplateUtils {
 
     private static final String DEFAULT_TEMPLATE_PARENT_PATH = "templates";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private TemplateUtils() {
     }
 

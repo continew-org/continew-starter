@@ -39,10 +39,18 @@ public class JsonMaskSerializer extends ValueSerializer<String> {
 
     private JsonMask jsonMask;
 
+    /**
+     * 使用脱敏注解创建脱敏序列化器
+     *
+     * @param jsonMask 脱敏注解
+     */
     public JsonMaskSerializer(JsonMask jsonMask) {
         this.jsonMask = jsonMask;
     }
 
+    /**
+     * 创建脱敏序列化器，脱敏注解在上下文解析时注入
+     */
     public JsonMaskSerializer() {
     }
 

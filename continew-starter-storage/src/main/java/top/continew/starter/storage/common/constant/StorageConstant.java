@@ -26,6 +26,9 @@ import top.continew.starter.core.constant.StringConstants;
  */
 public class StorageConstant {
 
+    /**
+     * 禁止实例化常量类。
+     */
     private StorageConstant() {
     }
 

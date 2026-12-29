@@ -46,6 +46,11 @@ public class CompositeBaseEnumTypeHandler<E extends Enum<E>> implements TypeHand
     private static Class<? extends TypeHandler> defaultEnumTypeHandler = EnumTypeHandler.class;
     private final TypeHandler<E> delegate;
 
+    /**
+     * 使用枚举类型创建复合枚举类型处理器
+     *
+     * @param enumClassType 枚举类型
+     */
     public CompositeBaseEnumTypeHandler(Class<E> enumClassType) {
         if (enumClassType == null) {
             throw new IllegalArgumentException("Type argument cannot be null");

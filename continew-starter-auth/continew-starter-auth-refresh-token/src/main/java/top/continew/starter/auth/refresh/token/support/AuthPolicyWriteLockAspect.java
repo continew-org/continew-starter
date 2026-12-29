@@ -59,6 +59,12 @@ public class AuthPolicyWriteLockAspect {
     private final ApplicationContext applicationContext;
     private final RefreshSessionStore sessionStore;
 
+    /**
+     * 创建认证策略写锁切面。
+     *
+     * @param applicationContext 应用上下文，用于解析锁目标解析器 Bean
+     * @param sessionStore       Refresh Session 仓储
+     */
     public AuthPolicyWriteLockAspect(ApplicationContext applicationContext,
         RefreshSessionStore sessionStore) {
         this.applicationContext = applicationContext;
@@ -103,6 +109,12 @@ public class AuthPolicyWriteLockAspect {
         }
     }
 
+    /**
+     * 按锁目标类型获取对应的策略写锁。
+     *
+     * @param target 策略锁目标
+     * @return 已获取的策略锁
+     */
     private AuthPolicyLock lock(AuthPolicyLockTarget target) {
         return switch (target.type()) {
             case USER -> sessionStore.lockUserPolicy(parseAccount(target));
@@ -111,6 +123,12 @@ public class AuthPolicyWriteLockAspect {
         };
     }
 
+    /**
+     * 将锁目标 Key 解析为账号标识。
+     *
+     * @param target 用户维度策略锁目标
+     * @return 账号标识
+     */
     private AuthAccountId parseAccount(AuthPolicyLockTarget target) {
         try {
             return AuthAccountId.parse(target.key());
@@ -120,6 +138,12 @@ public class AuthPolicyWriteLockAspect {
         }
     }
 
+    /**
+     * 将锁目标 Key 解析为数值 ID。
+     *
+     * @param target 策略锁目标
+     * @return 数值 ID
+     */
     private long parseNumericKey(AuthPolicyLockTarget target) {
         try {
             return Long.parseLong(target.key());

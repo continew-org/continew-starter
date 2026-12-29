@@ -96,6 +96,9 @@ public class ExecCmdUtil {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ExecCmdUtil() {
     }
 
@@ -236,6 +239,12 @@ public class ExecCmdUtil {
         return token.toString();
     }
 
+    /**
+     * 校验命令及参数非空且不含 {@code null}
+     *
+     * @param command 命令及参数列表
+     * @throws IllegalArgumentException 命令参数为空、命令为空白或包含 {@code null} 参数
+     */
     private static void validateCommand(List<String> command) {
         if (command == null || command.isEmpty()) {
             throw new IllegalArgumentException("命令参数不能为空");
@@ -251,6 +260,13 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 将附加环境变量写入进程环境并校验变量名合法性
+     *
+     * @param builder     进程构建器
+     * @param environment 附加环境变量，可为 {@code null}
+     * @throws IllegalArgumentException 环境变量名非法
+     */
     private static void applyEnvironment(ProcessBuilder builder, Map<String, String> environment) {
         if (environment == null || environment.isEmpty()) {
             return;
@@ -268,6 +284,12 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 将 Windows 命令字符串按空白拆分为参数列表
+     *
+     * @param commandLine 命令字符串
+     * @return 分词后的命令及参数列表
+     */
     private static List<String> tokenizeWindowsCommand(String commandLine) {
         List<String> tokens = new ArrayList<>();
         StringTokenizer tokenizer = new StringTokenizer(commandLine);
@@ -277,6 +299,17 @@ public class ExecCmdUtil {
         return tokens;
     }
 
+    /**
+     * 启动进程，读取输出并在结束后回收进程资源
+     *
+     * @param builder       进程构建器
+     * @param summary       脱敏后的命令摘要
+     * @param timeout       等待进程退出的超时时间
+     * @param lineConcat    是否按行拼接输出
+     * @param separateError 是否单独读取标准错误
+     * @return 命令执行结果
+     * @throws IOException 启动失败、等待超时、被中断或读取输出失败
+     */
     private static CommandResult execute(ProcessBuilder builder,
         String summary,
         Duration timeout,
@@ -311,6 +344,14 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 等待进程退出，超时或中断时强制销毁进程树
+     *
+     * @param process 进程
+     * @param summary 脱敏后的命令摘要
+     * @param timeout 超时时间
+     * @throws IOException 等待超时或被中断
+     */
     private static void waitForProcess(Process process, String summary, Duration timeout)
         throws IOException {
         try {
@@ -325,12 +366,28 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 异步读取进程输出流
+     *
+     * @param in         输出流
+     * @param lineConcat 是否按行拼接输出
+     * @return 输出内容的异步结果
+     */
     private static CompletableFuture<String> readStreamAsync(InputStream in, boolean lineConcat) {
         Function<InputStream, String> reader = lineConcat ? ExecCmdUtil::readProcessLines
             : ExecCmdUtil::readProcess;
         return CompletableFuture.supplyAsync(() -> reader.apply(in), VIRTUAL_EXECUTOR);
     }
 
+    /**
+     * 限时等待异步输出读取完成
+     *
+     * @param future  输出读取异步结果
+     * @param stream  输出流
+     * @param summary 脱敏后的命令摘要
+     * @return 输出内容
+     * @throws IOException 等待超时或被中断
+     */
     private static String awaitStreamOutput(CompletableFuture<String> future,
         InputStream stream,
         String summary) throws IOException {
@@ -351,6 +408,11 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 强制销毁进程及其子进程
+     *
+     * @param process 进程
+     */
     private static void destroyProcessTree(Process process) {
         if (process == null) {
             return;
@@ -367,12 +429,22 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 取消未完成的异步任务
+     *
+     * @param future 异步任务
+     */
     private static void cancelQuietly(CompletableFuture<String> future) {
         if (future != null && !future.isDone()) {
             future.cancel(true);
         }
     }
 
+    /**
+     * 静默关闭输出流
+     *
+     * @param out 输出流
+     */
     private static void closeQuietly(OutputStream out) {
         if (out == null) {
             return;
@@ -384,6 +456,11 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 静默关闭输入流
+     *
+     * @param in 输入流
+     */
     private static void closeQuietly(InputStream in) {
         if (in == null) {
             return;
@@ -460,6 +537,13 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 按截断状态追加截断标记并控制总长度
+     *
+     * @param sb        输出内容
+     * @param truncated 是否发生截断
+     * @return 最终输出内容
+     */
     private static String finishOutput(StringBuilder sb, boolean truncated) {
         if (!truncated) {
             return sb.toString();
@@ -518,6 +602,14 @@ public class ExecCmdUtil {
         return summary.toString();
     }
 
+    /**
+     * 脱敏单个命令参数并截断过长内容
+     *
+     * @param argument      原始参数
+     * @param executable    可执行文件名
+     * @param pendingRedact 是否需要脱敏下一个参数的标记
+     * @return 脱敏后的参数摘要
+     */
     private static String sanitizeArgument(String argument, String executable,
         boolean[] pendingRedact) {
         if (argument == null) {
@@ -536,6 +628,15 @@ public class ExecCmdUtil {
         return truncateArgument(result.toString());
     }
 
+    /**
+     * 追加脱敏后的参数片段，并标记敏感选项后的下一个参数需脱敏
+     *
+     * @param result        摘要缓冲区
+     * @param token         参数片段
+     * @param executable    可执行文件名
+     * @param pendingRedact 是否需要脱敏下一个参数的标记
+     * @return 后续片段是否仍需整体脱敏
+     */
     private static boolean appendSanitizedToken(StringBuilder result,
         String token,
         String executable,
@@ -562,6 +663,12 @@ public class ExecCmdUtil {
         return hasTrailingSensitiveSeparator(token);
     }
 
+    /**
+     * 截断超过最大长度的参数摘要
+     *
+     * @param argument 参数摘要
+     * @return 截断后的参数摘要
+     */
     private static String truncateArgument(String argument) {
         if (argument.length() > MAX_ARGUMENT_LENGTH) {
             return argument.substring(0, MAX_ARGUMENT_LENGTH) + "...";
@@ -569,6 +676,12 @@ public class ExecCmdUtil {
         return argument;
     }
 
+    /**
+     * 脱敏键值形式参数中的敏感值
+     *
+     * @param argument 原始参数
+     * @return 脱敏后的参数；非敏感键值对时为 {@code null}
+     */
     private static String sanitizeInlineKeyValue(String argument) {
         int separatorIndex = inlineSeparatorIndex(argument);
         if (separatorIndex < 0) {
@@ -584,6 +697,12 @@ public class ExecCmdUtil {
         return key + argument.charAt(separatorIndex) + redacted;
     }
 
+    /**
+     * 提取键值形式参数中的敏感值
+     *
+     * @param argument 原始参数
+     * @return 敏感值；非敏感键值对时为 {@code null}
+     */
     private static String extractInlineSecretValue(String argument) {
         int separatorIndex = inlineSeparatorIndex(argument);
         if (separatorIndex < 0) {
@@ -597,6 +716,12 @@ public class ExecCmdUtil {
         return value;
     }
 
+    /**
+     * 查找敏感键值对的键值分隔符位置
+     *
+     * @param argument 原始参数
+     * @return 分隔符下标；无敏感键值对时为 -1
+     */
     private static int inlineSeparatorIndex(String argument) {
         if (argument == null || argument.isEmpty() || argument.indexOf("://") >= 0) {
             return -1;
@@ -621,10 +746,22 @@ public class ExecCmdUtil {
         return separatorIndex;
     }
 
+    /**
+     * 判断参数是否包含 URL 协议头
+     *
+     * @param token 参数
+     * @return 是否包含协议头
+     */
     private static boolean hasScheme(String token) {
         return token.contains("://") && !token.startsWith("://");
     }
 
+    /**
+     * 脱敏单个参数（含键值对与 URL）中的敏感值
+     *
+     * @param token 参数
+     * @return 脱敏后的参数
+     */
     private static String sanitizeToken(String token) {
         if (hasScheme(token)) {
             return sanitizeUrl(token);
@@ -648,6 +785,12 @@ public class ExecCmdUtil {
         return token;
     }
 
+    /**
+     * 脱敏 URL 中的用户信息与敏感查询参数
+     *
+     * @param url URL 字符串
+     * @return 脱敏后的 URL
+     */
     private static String sanitizeUrl(String url) {
         String result = redactUrlUserInfo(url);
         Matcher matcher = URL_QUERY_PARAM_PATTERN.matcher(result);
@@ -661,6 +804,12 @@ public class ExecCmdUtil {
         return sanitized.toString();
     }
 
+    /**
+     * 脱敏 URL 中授权段的用户信息
+     *
+     * @param url URL 字符串
+     * @return 脱敏后的 URL
+     */
     private static String redactUrlUserInfo(String url) {
         int schemeIndex = url.indexOf("://");
         if (schemeIndex < 0) {
@@ -676,6 +825,13 @@ public class ExecCmdUtil {
         return url.substring(0, colonIndex + 1) + "***" + url.substring(atIndex);
     }
 
+    /**
+     * 查找 URL 授权段结束位置
+     *
+     * @param url            URL 字符串
+     * @param authorityStart 授权段起始下标
+     * @return 授权段结束下标
+     */
     private static int urlAuthorityEnd(String url, int authorityStart) {
         int index = authorityStart;
         while (index < url.length()) {
@@ -688,11 +844,24 @@ public class ExecCmdUtil {
         return url.length();
     }
 
+    /**
+     * 判断参数片段是否为分隔符
+     *
+     * @param token 参数片段
+     * @return 是否为分隔符
+     */
     private static boolean isDelimiterToken(String token) {
         char first = token.charAt(0);
         return Character.isWhitespace(first) || first == '&' || first == ';' || first == ',';
     }
 
+    /**
+     * 判断选项参数是否为敏感选项
+     *
+     * @param token      参数片段
+     * @param executable 可执行文件名
+     * @return 是否为敏感选项
+     */
     private static boolean isSensitiveOption(String token, String executable) {
         if (token == null || !token.startsWith("-") || token.indexOf(':') >= 0
             || token.indexOf('=') >= 0) {
@@ -704,6 +873,12 @@ public class ExecCmdUtil {
         return isSensitiveKey(token);
     }
 
+    /**
+     * 判断可执行文件是否支持 {@code -p} 密码短选项
+     *
+     * @param executable 可执行文件名
+     * @return 是否支持 {@code -p} 短选项
+     */
     private static boolean isPasswordShortOptionExecutable(String executable) {
         if (executable == null) {
             return false;
@@ -716,11 +891,24 @@ public class ExecCmdUtil {
         return PASSWORD_SHORT_OPTION_EXECUTABLES.contains(name);
     }
 
+    /**
+     * 判断参数是否为紧贴密码值的 {@code -p} 短选项
+     *
+     * @param token      参数
+     * @param executable 可执行文件名
+     * @return 是否为紧贴密码值的 {@code -p} 选项
+     */
     private static boolean isAttachedPasswordShortOption(String token, String executable) {
         return token.length() > 2 && token.regionMatches(true, 0, "-p", 0, 2)
             && isPasswordShortOptionExecutable(executable);
     }
 
+    /**
+     * 判断参数是否为以敏感键结尾并跟分隔符的选项（敏感值位于下一参数）
+     *
+     * @param token 参数
+     * @return 是否为待脱敏的敏感键前缀
+     */
     private static boolean hasTrailingSensitiveSeparator(String token) {
         int length = token.length();
         if (length < 2) {
@@ -734,6 +922,12 @@ public class ExecCmdUtil {
         return isSimpleKey(key) && isSensitiveKey(key) && !isNonSecretReference(key, "");
     }
 
+    /**
+     * 判断字符串是否为不含路径分隔符与空白的键名
+     *
+     * @param key 键名
+     * @return 是否为简单键名
+     */
     private static boolean isSimpleKey(String key) {
         if (key == null || key.isEmpty()) {
             return false;
@@ -747,11 +941,24 @@ public class ExecCmdUtil {
         return true;
     }
 
+    /**
+     * 判断选项值是否为环境变量或文件引用等非字面量敏感值
+     *
+     * @param key   键名
+     * @param value 值
+     * @return 是否为非敏感引用
+     */
     private static boolean isNonSecretReference(String key, String value) {
         return key.startsWith("-")
             && NON_SECRET_REFERENCES.contains(value.toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * 判断键名是否包含密码、令牌等敏感词
+     *
+     * @param key 键名
+     * @return 是否为敏感键
+     */
     private static boolean isSensitiveKey(String key) {
         if (key == null) {
             return false;
@@ -794,6 +1001,12 @@ public class ExecCmdUtil {
         return sorted;
     }
 
+    /**
+     * 收集环境变量中的敏感值
+     *
+     * @param environment 环境变量
+     * @param values      敏感值集合
+     */
     private static void collectEnvironmentSecrets(Map<String, String> environment,
         Set<String> values) {
         if (environment == null) {
@@ -806,6 +1019,14 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 收集单个参数中的敏感值
+     *
+     * @param argument      原始参数
+     * @param executable    可执行文件名
+     * @param values        敏感值集合
+     * @param pendingRedact 是否需要收集下一个参数的标记
+     */
     private static void collectArgumentSecrets(String argument,
         String executable,
         Set<String> values,
@@ -829,6 +1050,17 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 收集单个参数片段中的敏感值
+     *
+     * @param token         参数片段
+     * @param argument      完整参数
+     * @param tokenEnd      片段结束下标
+     * @param executable    可执行文件名
+     * @param values        敏感值集合
+     * @param pendingRedact 是否需要收集下一个参数的标记
+     * @return 是否已消费剩余参数
+     */
     private static boolean collectTokenSecret(String token,
         String argument,
         int tokenEnd,
@@ -851,6 +1083,12 @@ public class ExecCmdUtil {
         return false;
     }
 
+    /**
+     * 添加敏感值并继续提取其中的敏感键值对
+     *
+     * @param value  待添加值
+     * @param values 敏感值集合
+     */
     private static void addSecretValue(String value, Set<String> values) {
         if (value == null || value.isEmpty()) {
             return;
@@ -864,6 +1102,12 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 从参数片段中提取并添加敏感值
+     *
+     * @param token  参数片段
+     * @param values 敏感值集合
+     */
     private static void addExtractedSecrets(String token, Set<String> values) {
         if (hasScheme(token)) {
             collectUrlSecrets(token, values);
@@ -872,6 +1116,12 @@ public class ExecCmdUtil {
         addNonEmpty(extractSensitiveValue(token), values);
     }
 
+    /**
+     * 收集 URL 用户信息与查询参数中的敏感值
+     *
+     * @param url    URL 字符串
+     * @param values 敏感值集合
+     */
     private static void collectUrlSecrets(String url, Set<String> values) {
         int schemeIndex = url.indexOf("://");
         if (schemeIndex >= 0) {
@@ -892,12 +1142,24 @@ public class ExecCmdUtil {
         }
     }
 
+    /**
+     * 添加非空值到集合
+     *
+     * @param value  待添加值
+     * @param values 目标集合
+     */
     private static void addNonEmpty(String value, Set<String> values) {
         if (value != null && !value.isEmpty()) {
             values.add(value);
         }
     }
 
+    /**
+     * 从键值对参数中提取敏感值
+     *
+     * @param token 参数
+     * @return 敏感值；非敏感键值对时为 {@code null}
+     */
     private static String extractSensitiveValue(String token) {
         if (token == null || token.isEmpty() || token.indexOf("://") >= 0) {
             return null;
@@ -921,6 +1183,13 @@ public class ExecCmdUtil {
         return null;
     }
 
+    /**
+     * 将文本中的敏感值替换为脱敏标记
+     *
+     * @param text    原始文本
+     * @param secrets 敏感值集合
+     * @return 脱敏后的文本
+     */
     private static String redactSecrets(String text, Collection<String> secrets) {
         String result = text == null ? "" : text;
         if (secrets == null || secrets.isEmpty()) {
@@ -934,6 +1203,13 @@ public class ExecCmdUtil {
         return result;
     }
 
+    /**
+     * 将单个敏感值替换为脱敏标记，短值按字符边界匹配
+     *
+     * @param text   文本
+     * @param secret 敏感值
+     * @return 脱敏后的文本
+     */
     private static String redactSecret(String text, String secret) {
         if (secret.length() >= MIN_SUBSTRING_REDACT_LENGTH) {
             return text.replace(secret, "***");
@@ -943,6 +1219,13 @@ public class ExecCmdUtil {
         return pattern.matcher(text).replaceAll("***");
     }
 
+    /**
+     * 脱敏并截断命令失败输出
+     *
+     * @param output  原始输出
+     * @param secrets 敏感值集合
+     * @return 脱敏截断后的输出
+     */
     private static String summarizeFailureOutput(String output, Collection<String> secrets) {
         String redacted = redactSecrets(output, secrets);
         if (redacted.length() <= MAX_EXCEPTION_OUTPUT_CHARS) {
@@ -952,6 +1235,11 @@ public class ExecCmdUtil {
         return redacted.substring(0, limit) + OUTPUT_TRUNCATED_MARKER;
     }
 
+    /**
+     * 判断当前操作系统是否为 Windows
+     *
+     * @return 是否为 Windows
+     */
     private static boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows");
     }

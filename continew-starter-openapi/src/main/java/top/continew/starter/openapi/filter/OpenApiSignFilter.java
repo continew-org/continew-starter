@@ -94,6 +94,15 @@ public class OpenApiSignFilter extends OncePerRequestFilter {
 
     private final OpenApiSignAuditSink auditSink;
 
+    /**
+     * 使用验签配置与各环节扩展点创建验签过滤器
+     *
+     * @param properties           验签配置属性
+     * @param credentialResolver   凭证查询 SPI
+     * @param authorizationChecker 授权判定 SPI
+     * @param replayGuard          nonce 重放防护 SPI
+     * @param auditSink            验签审计输出 SPI
+     */
     public OpenApiSignFilter(OpenApiSignProperties properties,
         CredentialResolver credentialResolver,
         AuthorizationChecker authorizationChecker, ReplayGuard replayGuard,

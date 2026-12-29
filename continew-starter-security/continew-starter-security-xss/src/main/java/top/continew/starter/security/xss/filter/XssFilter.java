@@ -44,6 +44,11 @@ public class XssFilter implements Filter {
 
     private final XssProperties xssProperties;
 
+    /**
+     * 使用 XSS 配置属性创建过滤器
+     *
+     * @param xssProperties XSS 过滤配置属性
+     */
     public XssFilter(XssProperties xssProperties) {
         this.xssProperties = xssProperties;
     }

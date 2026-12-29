@@ -67,6 +67,11 @@ public enum Algorithm {
      */
     private final Class<? extends IEncryptor> encryptor;
 
+    /**
+     * 使用加密器类型创建算法枚举项
+     *
+     * @param encryptor 加密器类型
+     */
     Algorithm(Class<? extends IEncryptor> encryptor) {
         this.encryptor = encryptor;
     }

@@ -50,6 +50,9 @@ public class RedisUtils {
     @SuppressWarnings("java:S3077")
     private static volatile RedissonClient client;
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private RedisUtils() {
     }
 

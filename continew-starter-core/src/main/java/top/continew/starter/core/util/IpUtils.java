@@ -35,6 +35,9 @@ import java.util.Set;
  */
 public class IpUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private IpUtils() {
     }
 

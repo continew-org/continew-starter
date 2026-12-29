@@ -36,9 +36,20 @@ final class ResponseConfig {
 
     private static volatile String errorMsg = "error";
 
+    /**
+     * 禁止实例化（配置持有类）
+     */
     private ResponseConfig() {
     }
 
+    /**
+     * 设置全局响应码与默认提示信息
+     *
+     * @param successCode 成功响应码
+     * @param successMsg  成功提示信息
+     * @param errorCode   错误响应码
+     * @param errorMsg    错误提示信息
+     */
     static void configure(String successCode, String successMsg, String errorCode,
         String errorMsg) {
         ResponseConfig.successCode = successCode;

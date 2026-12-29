@@ -38,6 +38,12 @@ public class LogWebConfiguration implements WebMvcConfigurer {
     private final LogProperties properties;
     private final LogInterceptor logInterceptor;
 
+    /**
+     * 使用日志配置与日志拦截器创建 Web 配置
+     *
+     * @param properties     日志配置
+     * @param logInterceptor 日志拦截器
+     */
     protected LogWebConfiguration(LogProperties properties, LogInterceptor logInterceptor) {
         this.properties = properties;
         this.logInterceptor = logInterceptor;

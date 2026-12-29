@@ -89,6 +89,9 @@ public class ExcelUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExcelUtils.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ExcelUtils() {
     }
 
@@ -109,30 +112,78 @@ public class ExcelUtils {
     private static final int BYTES_DEFAULT_LENGTH = 10240;
     private static final NumberFormat NUMBER_FORMAT = NumberFormat.getNumberInstance();
 
+    /**
+     * 读取 Excel 文件第一个 sheet 的数据
+     *
+     * @param file Excel 文件
+     * @return 以表头为键的行数据数组
+     * @throws IOException 读取文件失败
+     */
     public static JSONArray readFile(File file) throws IOException {
         return readExcel(null, file);
     }
 
+    /**
+     * 读取 Excel 文件第一个 sheet 并转换为指定类型对象列表
+     *
+     * @param file  Excel 文件
+     * @param clazz 目标对象类型
+     * @param <T>   目标对象类型
+     * @return 对象列表
+     * @throws IOException                读取文件失败
+     * @throws ReflectiveOperationException 实例化或设置属性失败
+     */
     public static <T> List<T> readFile(File file, Class<T> clazz)
         throws IOException, ReflectiveOperationException {
         JSONArray array = readFile(file);
         return getBeanList(array, clazz);
     }
 
+    /**
+     * 读取上传的 Excel 文件第一个 sheet 的数据
+     *
+     * @param mFile 上传文件
+     * @return 以表头为键的行数据数组
+     * @throws IOException 读取文件失败
+     */
     public static JSONArray readMultipartFile(MultipartFile mFile) throws IOException {
         return readExcel(mFile, null);
     }
 
+    /**
+     * 读取上传的 Excel 文件第一个 sheet 并转换为指定类型对象列表
+     *
+     * @param mFile 上传文件
+     * @param clazz 目标对象类型
+     * @param <T>   目标对象类型
+     * @return 对象列表
+     * @throws IOException                读取文件失败
+     * @throws ReflectiveOperationException 实例化或设置属性失败
+     */
     public static <T> List<T> readMultipartFile(MultipartFile mFile, Class<T> clazz)
         throws IOException, ReflectiveOperationException {
         JSONArray array = readMultipartFile(mFile);
         return getBeanList(array, clazz);
     }
 
+    /**
+     * 读取 Excel 文件全部 sheet 的数据
+     *
+     * @param file Excel 文件
+     * @return sheet 名称与行数据数组的映射
+     * @throws IOException 读取文件失败
+     */
     public static Map<String, JSONArray> readFileManySheet(File file) throws IOException {
         return readExcelManySheet(null, file);
     }
 
+    /**
+     * 读取上传的 Excel 文件全部 sheet 的数据
+     *
+     * @param file 上传文件
+     * @return sheet 名称与行数据数组的映射
+     * @throws IOException 读取文件失败
+     */
     public static Map<String, JSONArray> readFileManySheet(MultipartFile file) throws IOException {
         return readExcelManySheet(file, null);
     }
@@ -377,6 +428,14 @@ public class ExcelUtils {
         }
     }
 
+    /**
+     * 读取 Excel 全部 sheet 的数据
+     *
+     * @param mFile 上传文件
+     * @param file  磁盘文件
+     * @return sheet 名称与行数据数组的映射
+     * @throws IOException 读取文件失败
+     */
     private static Map<String, JSONArray> readExcelManySheet(MultipartFile mFile, File file)
         throws IOException {
         Workbook book = getWorkbook(mFile, file);
@@ -393,6 +452,14 @@ public class ExcelUtils {
         return map;
     }
 
+    /**
+     * 读取 Excel 第一个 sheet 的数据
+     *
+     * @param mFile 上传文件
+     * @param file  磁盘文件
+     * @return 以表头为键的行数据数组
+     * @throws IOException 读取文件失败
+     */
     private static JSONArray readExcel(MultipartFile mFile, File file) throws IOException {
         Workbook book = getWorkbook(mFile, file);
         if (book == null) {
@@ -424,6 +491,12 @@ public class ExcelUtils {
         }
     }
 
+    /**
+     * 解析单个 sheet 为以表头为键的行数据数组
+     *
+     * @param sheet 工作表
+     * @return 行数据数组
+     */
     private static JSONArray readSheet(Sheet sheet) {
         // 首行下标
         int rowStart = sheet.getFirstRowNum();
@@ -548,11 +621,28 @@ public class ExcelUtils {
         return cell.getCellFormula();
     }
 
+    /**
+     * 导出 Excel 模板（sheet 名与文件名相同）
+     *
+     * @param response HTTP 响应
+     * @param fileName 文件名
+     * @param clazz    模板数据类型
+     * @param <T>      模板数据类型
+     */
     public static <T> void exportTemplate(HttpServletResponse response, String fileName,
         Class<T> clazz) {
         exportTemplate(response, fileName, fileName, clazz, false);
     }
 
+    /**
+     * 导出 Excel 模板
+     *
+     * @param response  HTTP 响应
+     * @param fileName  文件名
+     * @param sheetName sheet 名
+     * @param clazz     模板数据类型
+     * @param <T>       模板数据类型
+     */
     public static <T> void exportTemplate(HttpServletResponse response,
         String fileName,
         String sheetName,
@@ -560,6 +650,15 @@ public class ExcelUtils {
         exportTemplate(response, fileName, sheetName, clazz, false);
     }
 
+    /**
+     * 导出 Excel 模板（可指定是否包含示例数据）
+     *
+     * @param response          HTTP 响应
+     * @param fileName          文件名
+     * @param clazz             模板数据类型
+     * @param isContainExample  是否包含示例数据
+     * @param <T>               模板数据类型
+     */
     public static <T> void exportTemplate(HttpServletResponse response,
         String fileName,
         Class<T> clazz,
@@ -873,17 +972,39 @@ public class ExcelUtils {
         export(response, fileName, sheetData);
     }
 
+    /**
+     * 导出包含多个 sheet 的 Excel 文件
+     *
+     * @param response HTTP 响应
+     * @param fileName 文件名
+     * @param sheetMap sheet 名称与行数据的映射
+     */
     public static void exportManySheet(HttpServletResponse response,
         String fileName,
         Map<String, List<List<Object>>> sheetMap) {
         export(response, null, fileName, sheetMap, null);
     }
 
+    /**
+     * 导出 Excel 数据（sheet 名与文件名相同）
+     *
+     * @param response      HTTP 响应
+     * @param fileName      文件名
+     * @param sheetDataList 行数据列表
+     */
     public static void export(HttpServletResponse response, String fileName,
         List<List<Object>> sheetDataList) {
         export(response, fileName, fileName, sheetDataList, null);
     }
 
+    /**
+     * 导出 Excel 数据
+     *
+     * @param response      HTTP 响应
+     * @param fileName      文件名
+     * @param sheetName     sheet 名
+     * @param sheetDataList 行数据列表
+     */
     public static void export(HttpServletResponse response,
         String fileName,
         String sheetName,
@@ -940,6 +1061,14 @@ public class ExcelUtils {
         export(response, fileName, sheetData);
     }
 
+    /**
+     * 导出带下拉列表的 Excel 数据（sheet 名与文件名相同）
+     *
+     * @param response      HTTP 响应
+     * @param fileName      文件名
+     * @param sheetDataList 行数据列表
+     * @param selectMap     列下标与下拉选项列表的映射
+     */
     public static void export(HttpServletResponse response,
         String fileName,
         List<List<Object>> sheetDataList,
@@ -947,6 +1076,15 @@ public class ExcelUtils {
         export(response, fileName, fileName, sheetDataList, selectMap);
     }
 
+    /**
+     * 将多 sheet 数据写入 Excel 并输出到响应或文件
+     *
+     * @param response              HTTP 响应
+     * @param file                  目标文件，为空时写入响应
+     * @param fileName              文件名
+     * @param sheetsByName          sheet 名称与行数据的映射
+     * @param optionsByColumnIndex  列下标与下拉选项列表的映射
+     */
     private static void export(HttpServletResponse response,
         File file,
         String fileName,
@@ -1160,6 +1298,14 @@ public class ExcelUtils {
         }
     }
 
+    /**
+     * 将工作簿以附件形式写入 HTTP 响应
+     *
+     * @param response HTTP 响应
+     * @param book     工作簿
+     * @param fileName 文件名
+     * @throws IOException 写出响应失败
+     */
     private static void write(HttpServletResponse response, SXSSFWorkbook book, String fileName)
         throws IOException {
         response
@@ -1256,6 +1402,12 @@ public class ExcelUtils {
         }
     }
 
+    /**
+     * 将日期格式化为 yyyy-MM-dd HH:mm:ss，空值返回空字符串
+     *
+     * @param date 日期
+     * @return 格式化后的日期字符串
+     */
     private static String formatDate(Date date) {
         if (date == null) {
             return "";
@@ -1294,6 +1446,12 @@ public class ExcelUtils {
         }
     }
 
+    /**
+     * 判断字符串是否为数字或 0.0
+     *
+     * @param str 字符串
+     * @return 是否为数字
+     */
     private static boolean isNumeric(String str) {
         if (Objects.nonNull(str) && "0.0".equals(str)) {
             return true;

@@ -47,6 +47,11 @@ public class RateLimiterExpireProperties {
      */
     private TimeUnit unit = TimeUnit.HOURS;
 
+    /**
+     * 判断是否启用 Key 过期
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

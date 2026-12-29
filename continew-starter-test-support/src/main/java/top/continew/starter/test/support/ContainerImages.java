@@ -58,6 +58,9 @@ public final class ContainerImages {
      */
     public static final String GREENMAIL_IMAGE = "greenmail/standalone:2.1.3";
 
+    /**
+     * 禁止实例化（常量类）
+     */
     private ContainerImages() {
     }
 }

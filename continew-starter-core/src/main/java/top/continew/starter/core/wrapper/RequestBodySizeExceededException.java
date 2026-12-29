@@ -31,6 +31,11 @@ public class RequestBodySizeExceededException extends IOException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 使用最大允许字节数创建请求体超限异常实例
+     *
+     * @param maxBytes 最大允许的请求体字节数
+     */
     public RequestBodySizeExceededException(long maxBytes) {
         super("Request body exceeds the maximum allowed size of " + maxBytes + " bytes");
     }

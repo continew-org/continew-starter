@@ -32,6 +32,9 @@ public class TopicUtils {
 
     public static final char TOPIC_WILDCARDS_MORE = '#';
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private TopicUtils() {
     }
 

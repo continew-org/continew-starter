@@ -72,6 +72,11 @@ public class SpringCacheAutoConfiguration implements CachingConfigurer {
 
     private final ObjectMapper objectMapper;
 
+    /**
+     * 使用对象映射器创建自动配置
+     *
+     * @param objectMapper 对象映射器
+     */
     public SpringCacheAutoConfiguration(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }

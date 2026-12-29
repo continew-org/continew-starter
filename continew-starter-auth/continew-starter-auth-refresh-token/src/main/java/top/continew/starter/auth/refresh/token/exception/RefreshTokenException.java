@@ -37,6 +37,12 @@ public class RefreshTokenException extends BusinessException {
 
     private final HttpStatus status;
 
+    /**
+     * 创建指定 HTTP 状态码的 Refresh Token 协议异常。
+     *
+     * @param status  HTTP 状态码
+     * @param message 异常信息
+     */
     private RefreshTokenException(HttpStatus status, String message) {
         super(message);
         this.status = status;

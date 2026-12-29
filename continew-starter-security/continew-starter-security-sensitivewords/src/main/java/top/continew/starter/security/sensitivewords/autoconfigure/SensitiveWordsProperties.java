@@ -72,6 +72,11 @@ public class SensitiveWordsProperties {
      */
     private boolean urlCheck = false;
 
+    /**
+     * 是否启用敏感词检测
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -80,6 +85,11 @@ public class SensitiveWordsProperties {
         this.enabled = enabled;
     }
 
+    /**
+     * 是否加载内置词库（黑名单与白名单）
+     *
+     * @return 是否加载
+     */
     public boolean isUseDefaultDeny() {
         return useDefaultDeny;
     }
@@ -104,6 +114,11 @@ public class SensitiveWordsProperties {
         this.allowWords = allowWords;
     }
 
+    /**
+     * 是否忽略重复字符
+     *
+     * @return 是否忽略
+     */
     public boolean isIgnoreRepeat() {
         return ignoreRepeat;
     }
@@ -112,6 +127,11 @@ public class SensitiveWordsProperties {
         this.ignoreRepeat = ignoreRepeat;
     }
 
+    /**
+     * 是否检测数字（8 位及以上连续数字，如手机号）
+     *
+     * @return 是否检测
+     */
     public boolean isNumCheck() {
         return numCheck;
     }
@@ -120,6 +140,11 @@ public class SensitiveWordsProperties {
         this.numCheck = numCheck;
     }
 
+    /**
+     * 是否检测邮箱
+     *
+     * @return 是否检测
+     */
     public boolean isEmailCheck() {
         return emailCheck;
     }
@@ -128,6 +153,11 @@ public class SensitiveWordsProperties {
         this.emailCheck = emailCheck;
     }
 
+    /**
+     * 是否检测网址
+     *
+     * @return 是否检测
+     */
     public boolean isUrlCheck() {
         return urlCheck;
     }

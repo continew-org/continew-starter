@@ -34,6 +34,9 @@ import java.util.function.Consumer;
  */
 public class QueryWrapperHelper {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private QueryWrapperHelper() {
     }
 

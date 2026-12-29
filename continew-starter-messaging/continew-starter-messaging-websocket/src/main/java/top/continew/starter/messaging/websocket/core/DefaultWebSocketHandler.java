@@ -46,6 +46,12 @@ public class DefaultWebSocketHandler extends TextWebSocketHandler {
     private final WebSocketProperties webSocketProperties;
     private final WebSocketSessionDao webSocketSessionDao;
 
+    /**
+     * 使用 WebSocket 配置属性和会话数据访问对象创建处理器
+     *
+     * @param webSocketProperties WebSocket 配置属性
+     * @param webSocketSessionDao WebSocket 会话数据访问对象
+     */
     public DefaultWebSocketHandler(WebSocketProperties webSocketProperties,
         WebSocketSessionDao webSocketSessionDao) {
         this.webSocketProperties = webSocketProperties;

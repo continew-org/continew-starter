@@ -41,6 +41,11 @@ public class PasswordEncoderEncryptor extends AbstractEncryptor {
     private final PasswordEncoderProperties properties =
         SpringUtils.getBean(PasswordEncoderProperties.class, true);
 
+    /**
+     * 使用加解密上下文创建密码编码器加密器
+     *
+     * @param context 加解密上下文
+     */
     public PasswordEncoderEncryptor(CryptoContext context) {
         super(context);
     }

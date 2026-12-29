@@ -52,6 +52,11 @@ public enum PasswordEncoderAlgorithm {
      */
     private final Pattern pattern;
 
+    /**
+     * 使用算法匹配正则创建枚举项
+     *
+     * @param pattern 编码结果匹配正则
+     */
     PasswordEncoderAlgorithm(Pattern pattern) {
         this.pattern = pattern;
     }

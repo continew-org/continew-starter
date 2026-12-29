@@ -33,14 +33,27 @@ public class FileSizeValidator implements FileValidator {
 
     private final long maxSize;
 
+    /**
+     * 按 Spring multipart 上传大小限制创建文件大小验证器。
+     *
+     * @param multipartProperties multipart 配置
+     */
     public FileSizeValidator(MultipartProperties multipartProperties) {
         this.maxSize = multipartProperties.getMaxFileSize().toBytes();
     }
 
+    /**
+     * 创建使用默认大小上限的文件大小验证器。
+     */
     public FileSizeValidator() {
         this(StorageConstant.DEFAULT_FILE_SIZE);
     }
 
+    /**
+     * 创建指定大小上限的文件大小验证器。
+     *
+     * @param maxSize 最大文件大小（字节）
+     */
     public FileSizeValidator(long maxSize) {
         this.maxSize = maxSize;
     }

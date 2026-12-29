@@ -50,6 +50,12 @@ public class LogResponse {
      */
     private String params;
 
+    /**
+     * 根据响应信息和包含项创建响应信息实例
+     *
+     * @param response 可记录的 HTTP 响应
+     * @param includes 需收集的信息包含项
+     */
     public LogResponse(RecordableHttpResponse response, Set<Include> includes) {
         this.status = response.getStatus();
         this.headers = (includes.contains(Include.RESPONSE_HEADERS)) ? response.getHeaders() : null;

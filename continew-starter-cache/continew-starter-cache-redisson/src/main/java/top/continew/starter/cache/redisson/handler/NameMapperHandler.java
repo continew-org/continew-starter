@@ -29,6 +29,11 @@ public class NameMapperHandler implements NameMapper {
 
     private final String keyPrefix;
 
+    /**
+     * 使用缓存键前缀创建名称映射处理器
+     *
+     * @param keyPrefix 缓存键前缀
+     */
     public NameMapperHandler(String keyPrefix) {
         this.keyPrefix = keyPrefix;
     }

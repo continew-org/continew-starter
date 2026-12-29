@@ -24,6 +24,9 @@ package top.continew.starter.core;
  */
 public final class ContiNewStarterVersion {
 
+    /**
+     * 禁止实例化（常量类）
+     */
     private ContiNewStarterVersion() {
     }
 

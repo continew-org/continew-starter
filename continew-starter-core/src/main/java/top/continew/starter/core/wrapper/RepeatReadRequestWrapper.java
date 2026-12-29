@@ -261,6 +261,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             requirePositive(maxFormParameterCount));
     }
 
+    /**
+     * 初始化字符集与表单参数上限，并按溢出策略读取缓存请求体
+     *
+     * @param request               请求对象
+     * @param policy                溢出策略
+     * @param maxCacheBytes         缓存大小上限
+     * @param maxFormParameterCount 表单参数最大个数
+     * @throws IOException 读取请求体失败
+     */
     @SuppressWarnings("java:S2095")
     private RepeatReadRequestWrapper(HttpServletRequest request, OverflowPolicy policy,
         long maxCacheBytes, int maxFormParameterCount) throws IOException {
@@ -283,6 +292,17 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         this.formParametersIncludeBody = cached.formBody || cached.containerFormParameters;
     }
 
+    /**
+     * 根据内容类型、缓存上限与溢出策略读取并缓存请求体
+     *
+     * @param request       请求对象
+     * @param cache         缓存目标
+     * @param contentLength 请求体长度
+     * @param maxCacheBytes 缓存大小上限
+     * @param policy        溢出策略
+     * @return 请求体缓存结果
+     * @throws IOException 读取失败
+     */
     private CachedBody readBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache,
         long contentLength, long maxCacheBytes, OverflowPolicy policy) throws IOException {
@@ -298,6 +318,14 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return this.cacheBoundedBody(request, cache, contentLength, maxCacheBytes, policy);
     }
 
+    /**
+     * 无界缓存请求体，表单请求改为缓存序列化后的参数
+     *
+     * @param request 请求对象
+     * @param cache   缓存目标
+     * @return 请求体缓存结果
+     * @throws IOException 读取失败
+     */
     private CachedBody cacheUnboundedBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache) throws IOException {
         if (ServletUtils.isForm(request)) {
@@ -308,6 +336,18 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.cached(cache.toByteArray());
     }
 
+    /**
+     * 有界缓存请求体，按严格或软模式处理超限
+     *
+     * @param request       请求对象
+     * @param cache         缓存目标
+     * @param contentLength 请求体长度
+     * @param maxCacheBytes 缓存大小上限
+     * @param policy        溢出策略
+     * @return 请求体缓存结果
+     * @throws IOException                      读取失败
+     * @throws RequestBodySizeExceededException 严格模式下请求体超过上限
+     */
     private CachedBody cacheBoundedBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache, long contentLength, long maxCacheBytes,
         OverflowPolicy policy) throws IOException {
@@ -328,6 +368,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.cached(cache.toByteArray());
     }
 
+    /**
+     * 严格模式下缓存序列化后的表单参数，超过上限时抛出异常
+     *
+     * @param cache         缓存目标
+     * @param maxCacheBytes 缓存大小上限
+     * @return 请求体缓存结果
+     * @throws IOException                      序列化或写入失败
+     * @throws RequestBodySizeExceededException 表单参数超过上限
+     */
     private CachedBody cacheStrictFormParameters(FastByteArrayOutputStream cache,
         long maxCacheBytes) throws IOException {
         if (!this.writeRequestParametersToCachedContent(cache, maxCacheBytes)) {
@@ -356,6 +405,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.formCached(cache.toByteArray());
     }
 
+    /**
+     * 软模式下读取请求体，未超限时缓存，超限时返回拼接剩余数据的透传结果
+     *
+     * @param request       请求对象
+     * @param cache         缓存目标
+     * @param maxCacheBytes 缓存大小上限
+     * @return 请求体缓存结果
+     * @throws IOException 读取失败
+     */
     private CachedBody cacheSoftBody(@NonNull HttpServletRequest request,
         FastByteArrayOutputStream cache, long maxCacheBytes) throws IOException {
         ServletInputStream overflowStream = this.copyBodyWithSoftLimit(request.getInputStream(),
@@ -367,6 +425,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return CachedBody.overflow(overflowStream);
     }
 
+    /**
+     * 判断软模式下是否应跳过请求体缓存
+     *
+     * @param request       请求对象
+     * @param contentLength 请求体长度
+     * @param maxCacheBytes 缓存大小上限
+     * @param policy        溢出策略
+     * @return 是否跳过缓存
+     */
     private static boolean shouldSkipSoftCaching(@NonNull HttpServletRequest request,
         long contentLength,
         long maxCacheBytes, OverflowPolicy policy) {
@@ -486,6 +553,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return new BufferedReader(new InputStreamReader(getInputStream(), this.charset));
     }
 
+    /**
+     * 判断请求是否处于超限或跳过缓存的透传模式
+     *
+     * @return 是否为透传模式
+     */
     private boolean isPassthrough() {
         return this.passthrough || this.passthroughInputStream != null;
     }
@@ -551,6 +623,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return parameters;
     }
 
+    /**
+     * 合并容器查询参数与缓存的表单正文参数
+     *
+     * @return 不可变参数 Map
+     */
     private Map<String, String[]> parseFormParameters() {
         FormParameterCollector collector = new FormParameterCollector(this.charset,
             this.maxFormParameterCount);
@@ -564,6 +641,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return collector.freeze();
     }
 
+    /**
+     * 判断请求链上游是否已有包装器包含表单正文参数
+     *
+     * @param request 请求对象
+     * @return 上游是否已包含表单正文参数
+     */
     private static boolean hasUpstreamFormParameters(HttpServletRequest request) {
         ServletRequest current = request;
         while (current instanceof ServletRequestWrapper wrapper) {
@@ -604,6 +687,16 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return true;
     }
 
+    /**
+     * 将单个表单参数项序列化写入缓存
+     *
+     * @param cache         缓存目标
+     * @param entry         表单参数项
+     * @param firstSegment  是否为首个写入段
+     * @param maxCacheBytes 缓存大小上限
+     * @return 写入的段数，超过上限时返回 -1
+     * @throws IOException 编码或写入失败
+     */
     private int writeFormEntry(FastByteArrayOutputStream cache, Map.Entry<String, String[]> entry,
         boolean firstSegment, long maxCacheBytes) throws IOException {
         String name = entry.getKey();
@@ -653,6 +746,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return false;
     }
 
+    /**
+     * 累加单个表单参数项编码后的长度，超过上限时返回超限值
+     *
+     * @param total         已累计长度
+     * @param firstSegment  是否为首个写入段
+     * @param entry         表单参数项
+     * @param maxCacheBytes 缓存大小上限
+     * @return 累加后的长度
+     */
     private long addEntryLength(long total, boolean firstSegment,
         Map.Entry<String, String[]> entry, long maxCacheBytes) {
         String name = entry.getKey();
@@ -679,6 +781,16 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return length;
     }
 
+    /**
+     * 累加单个 name=value 段编码后的长度，超过上限时返回超限值
+     *
+     * @param total         已累计长度
+     * @param firstSegment  是否为首个写入段
+     * @param name          参数名
+     * @param value         参数值
+     * @param maxCacheBytes 缓存大小上限
+     * @return 累加后的长度
+     */
     private long addSegmentLength(long total, boolean firstSegment, String name, String value,
         long maxCacheBytes) {
         long length = total;
@@ -704,6 +816,17 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return length + valueLength;
     }
 
+    /**
+     * 将单个 name=value 段经 URL 编码后写入缓存
+     *
+     * @param cache         缓存目标
+     * @param name          参数名
+     * @param value         参数值
+     * @param firstSegment  是否为首个写入段
+     * @param maxCacheBytes 缓存大小上限
+     * @return 是否成功写入
+     * @throws IOException 编码或写入失败
+     */
     private boolean writeFormSegment(FastByteArrayOutputStream cache, String name, String value,
         boolean firstSegment, long maxCacheBytes) throws IOException {
         byte[] nameBytes = URLEncoder.encode(name, this.charset)
@@ -757,10 +880,22 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return counter.length;
     }
 
+    /**
+     * 判断字符是否为 URL 编码后可直接保留的字符
+     *
+     * @param ch 字符
+     * @return 是否可直接保留
+     */
     private static boolean isDirectFormChar(char ch) {
         return ch == ' ' || ch < 0x80 && isUrlSafeAscii(ch);
     }
 
+    /**
+     * 判断 ASCII 字符是否无需 URL 编码
+     *
+     * @param ch 字符
+     * @return 是否为 URL 安全字符
+     */
     private static boolean isUrlSafeAscii(char ch) {
         return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
             || ch == '-' || ch == '_' || ch == '.' || ch == '*';
@@ -778,15 +913,31 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
         private long length;
 
+        /**
+         * 使用字符集与长度上限创建编码长度计数器
+         *
+         * @param charset 字符集
+         * @param limit   长度上限（负数表示不限制）
+         */
         EncodedLengthCounter(Charset charset, long limit) {
             this.charset = charset;
             this.limit = limit;
         }
 
+        /**
+         * 累加一个无需编码的字符长度
+         */
         void addDirect() {
             this.length += 1L;
         }
 
+        /**
+         * 统计区间内需要编码的字符编码为 URL 编码后的长度
+         *
+         * @param value 原始字符串
+         * @param start 起始下标
+         * @param end   结束下标
+         */
         void addEncodedRange(String value, int start, int end) {
             if (this.encoder == null) {
                 this.encoder = this.charset.newEncoder()
@@ -801,6 +952,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 编码字符区间并累计产出字节数
+         *
+         * @param input 待编码字符缓冲
+         * @return 是否正常结束编码
+         */
         private boolean encodeRange(CharBuffer input) {
             boolean endOfInput = false;
             while (true) {
@@ -826,6 +983,9 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 冲刷编码器并累计剩余产出字节
+         */
         private void flush() {
             while (true) {
                 CoderResult result = this.encoder.flush(this.byteBuffer);
@@ -837,6 +997,9 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 收集编码缓冲产出字节并换算为 URL 编码后长度
+         */
         private void collectBytes() {
             int produced = this.byteBuffer.position();
             if (produced > 0) {
@@ -845,11 +1008,22 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 判断已统计长度是否超过上限
+         *
+         * @return 是否超过上限
+         */
         boolean exceedsLimit() {
             return this.limit >= 0 && this.length > this.limit;
         }
     }
 
+    /**
+     * 判断 Content-Type 是否为 application/octet-stream
+     *
+     * @param contentType Content-Type 值
+     * @return 是否为二进制流
+     */
     private static boolean isOctetStream(String contentType) {
         if (contentType == null) {
             return false;
@@ -860,6 +1034,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return MediaType.APPLICATION_OCTET_STREAM_VALUE.equalsIgnoreCase(mediaType);
     }
 
+    /**
+     * 解析请求字符集，未指定或非法时回退 UTF-8
+     *
+     * @param encoding 字符集名称
+     * @return 字符集
+     */
     private static Charset resolveCharset(String encoding) {
         if (encoding == null || encoding.isEmpty()) {
             return StandardCharsets.UTF_8;
@@ -871,6 +1051,13 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         }
     }
 
+    /**
+     * 校验请求对象不为 {@code null}
+     *
+     * @param request 请求对象
+     * @return 请求对象
+     * @throws IllegalArgumentException 请求对象为 {@code null}
+     */
     private static HttpServletRequest requireRequest(HttpServletRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("request must not be null");
@@ -878,6 +1065,13 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return request;
     }
 
+    /**
+     * 校验缓存大小上限非负
+     *
+     * @param maxCacheBytes 缓存大小上限
+     * @return 缓存大小上限
+     * @throws IllegalArgumentException 缓存大小上限为负
+     */
     private static long requireNonNegative(long maxCacheBytes) {
         if (maxCacheBytes < 0) {
             throw new IllegalArgumentException("maxCacheBytes must not be negative: "
@@ -886,6 +1080,13 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return maxCacheBytes;
     }
 
+    /**
+     * 校验溢出策略不为 {@code null}
+     *
+     * @param policy 溢出策略
+     * @return 溢出策略
+     * @throws IllegalArgumentException 溢出策略为 {@code null}
+     */
     private static OverflowPolicy requireNonNull(OverflowPolicy policy) {
         if (policy == null) {
             throw new IllegalArgumentException("policy must not be null");
@@ -893,6 +1094,13 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
         return policy;
     }
 
+    /**
+     * 校验表单参数上限为正数
+     *
+     * @param maxFormParameterCount 表单参数最大个数
+     * @return 表单参数最大个数
+     * @throws IllegalArgumentException 表单参数上限非正数
+     */
     private static int requirePositive(int maxFormParameterCount) {
         if (maxFormParameterCount < 1) {
             throw new IllegalArgumentException("maxFormParameterCount must be positive: "
@@ -949,6 +1157,15 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
         private final boolean containerFormParameters;
 
+        /**
+         * 使用缓存字段创建请求体缓存结果实例
+         *
+         * @param body                    缓存字节
+         * @param passthrough             是否透传原始请求流
+         * @param overflowStream          超限后的完整透传流
+         * @param formBody                是否为原始表单正文
+         * @param containerFormParameters 是否由容器解析表单参数
+         */
         private CachedBody(byte[] body, boolean passthrough, ServletInputStream overflowStream,
             boolean formBody, boolean containerFormParameters) {
             this.body = body;
@@ -958,22 +1175,51 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             this.containerFormParameters = containerFormParameters;
         }
 
+        /**
+         * 创建完整缓存普通请求体的结果
+         *
+         * @param body 缓存的请求体字节
+         * @return 请求体缓存结果
+         */
         static CachedBody cached(byte[] body) {
             return new CachedBody(body, false, null, false, false);
         }
 
+        /**
+         * 创建已缓存容器表单参数的结果
+         *
+         * @param body 序列化后的表单参数
+         * @return 请求体缓存结果
+         */
         static CachedBody containerFormCached(byte[] body) {
             return new CachedBody(body, false, null, false, true);
         }
 
+        /**
+         * 创建已缓存原始表单正文的结果
+         *
+         * @param body 表单正文
+         * @return 请求体缓存结果
+         */
         static CachedBody formCached(byte[] body) {
             return new CachedBody(body, false, null, true, false);
         }
 
+        /**
+         * 创建跳过缓存并透传原始请求流的结果
+         *
+         * @return 请求体缓存结果
+         */
         static CachedBody skipped() {
             return new CachedBody(null, true, null, false, false);
         }
 
+        /**
+         * 创建超限后透传完整请求流的结果
+         *
+         * @param overflowStream 完整透传输入流
+         * @return 请求体缓存结果
+         */
         static CachedBody overflow(ServletInputStream overflowStream) {
             return new CachedBody(null, false, overflowStream, false, false);
         }
@@ -994,11 +1240,22 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
         private boolean truncated;
 
+        /**
+         * 使用字符集与参数个数上限创建收集器
+         *
+         * @param charset           字符集
+         * @param maxParameterCount 参数个数上限
+         */
         FormParameterCollector(Charset charset, int maxParameterCount) {
             this.charset = charset;
             this.maxParameterCount = maxParameterCount;
         }
 
+        /**
+         * 添加容器已解析的参数
+         *
+         * @param containerParameters 容器参数 Map
+         */
         void addContainerParameters(Map<String, String[]> containerParameters) {
             if (containerParameters == null) {
                 return;
@@ -1018,6 +1275,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 解析并添加表单正文参数，超过上限时标记截断
+         *
+         * @param formBody 表单正文
+         */
         void addFormBody(String formBody) {
             int start = 0;
             int length = formBody.length();
@@ -1035,6 +1297,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 解析并添加单个 name=value 段
+         *
+         * @param segment 表单正文片段
+         */
         private void addSegment(String segment) {
             int separator = segment.indexOf('=');
             String name = this.decode(separator < 0 ? segment
@@ -1045,6 +1312,12 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             this.parameterCount++;
         }
 
+        /**
+         * 对参数值进行 URL 解码，非法编码时保留原值
+         *
+         * @param value 原始值
+         * @return 解码结果
+         */
         private String decode(String value) {
             try {
                 return URLDecoder.decode(value, this.charset);
@@ -1053,10 +1326,20 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
             }
         }
 
+        /**
+         * 判断表单正文参数是否因超过上限被截断
+         *
+         * @return 是否被截断
+         */
         boolean isTruncated() {
             return this.truncated;
         }
 
+        /**
+         * 冻结为不可变参数 Map
+         *
+         * @return 不可变参数 Map
+         */
         Map<String, String[]> freeze() {
             Map<String, String[]> frozen = new LinkedHashMap<>();
             for (Map.Entry<String, List<String>> entry : this.parameters.entrySet()) {
@@ -1073,6 +1356,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
         private final ByteArrayInputStream delegate;
 
+        /**
+         * 使用缓存字节创建可重复读取的请求输入流
+         *
+         * @param body 缓存字节
+         */
         ContentCachingInputStream(byte[] body) {
             this.delegate = new ByteArrayInputStream(body);
         }
@@ -1147,6 +1435,11 @@ public class RepeatReadRequestWrapper extends HttpServletRequestWrapper {
 
         private boolean finished;
 
+        /**
+         * 使用透传输入流创建请求输入流
+         *
+         * @param delegate 原始输入流
+         */
         PassthroughServletInputStream(InputStream delegate) {
             this.delegate = delegate;
         }

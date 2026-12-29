@@ -141,6 +141,12 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         FlexGlobalConfig.getDefaultConfig().setDbType(dbType);
     }
 
+    /**
+     * 从容器中获取唯一的数据权限过滤器
+     *
+     * @return 数据权限过滤器
+     * @throws NoSuchBeanDefinitionException 未找到数据权限过滤器时抛出
+     */
     private DataPermissionFilter resolveFilter() {
         DataPermissionFilter filter = beanFactory.getBeanProvider(DataPermissionFilter.class)
             .getIfAvailable();
@@ -151,6 +157,12 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return filter;
     }
 
+    /**
+     * 解析最终使用的数据库类型，显式配置优先并与检测结果校验
+     *
+     * @return 数据库类型
+     * @throws IllegalStateException 配置与检测结果不一致或无法检测数据库类型时抛出
+     */
     private DbType resolveDbType() {
         DbType detectedDbType = detectDbType();
         if (configuredDbType != null) {
@@ -171,6 +183,11 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return detectedDbType;
     }
 
+    /**
+     * 检测当前上下文的数据库类型
+     *
+     * @return 检测到的数据库类型；配置了数据库类型但无法检测时返回 null
+     */
     private DbType detectDbType() {
         DataSource dataSource;
         try {
@@ -194,6 +211,11 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         }
     }
 
+    /**
+     * 优先从 MyBatis Flex 会话工厂获取数据源，否则查找唯一的数据源 Bean
+     *
+     * @return 数据源，未找到时返回 null
+     */
     private DataSource resolveDataSource() {
         SqlSessionFactory sqlSessionFactory = findSingleBean(SqlSessionFactory.class);
         if (sqlSessionFactory != null && sqlSessionFactory.getConfiguration() != null
@@ -208,6 +230,14 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return findSingleBean(DataSource.class);
     }
 
+    /**
+     * 获取指定类型的唯一 Bean，存在多个时抛出异常
+     *
+     * @param <T> Bean 类型
+     * @param beanType Bean 类型
+     * @return Bean 实例，不存在时返回 null
+     * @throws IllegalStateException 存在多个同类型 Bean 时抛出
+     */
     private <T> T findSingleBean(Class<T> beanType) {
         try {
             return beanFactory.getBeanProvider(beanType).getIfAvailable();
@@ -220,6 +250,12 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         }
     }
 
+    /**
+     * 解析 FlexDataSource 默认数据源的数据库类型
+     *
+     * @param flexDataSource MyBatis Flex 数据源
+     * @return 默认数据源的数据库类型
+     */
     private DbType resolveFlexDataSourceDefaultDbType(FlexDataSource flexDataSource) {
         Map<String, DbType> resolvedDbTypes = resolveFlexDataSourceDbTypes(flexDataSource);
         String defaultDataSourceKey = flexDataSource.getDefaultDataSourceKey();
@@ -236,6 +272,12 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return defaultDbType;
     }
 
+    /**
+     * 检测 FlexDataSource 默认数据源的数据库类型
+     *
+     * @param flexDataSource MyBatis Flex 数据源
+     * @return 默认数据源的数据库类型
+     */
     private DbType detectFlexDefaultDataSourceDbType(FlexDataSource flexDataSource) {
         DataSource defaultDataSource = flexDataSource.getDefaultDataSource();
         if (defaultDataSource == null) {
@@ -256,6 +298,12 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return defaultDbType;
     }
 
+    /**
+     * 解析 FlexDataSource 各数据源的数据库类型，缺失的类型按数据源推断并回填
+     *
+     * @param flexDataSource MyBatis Flex 数据源
+     * @return 数据源键到数据库类型的映射
+     */
     private Map<String, DbType> resolveFlexDataSourceDbTypes(FlexDataSource flexDataSource) {
         Map<String, DbType> resolvedDbTypes = new LinkedHashMap<>();
         Map<String, DbType> declaredDbTypes = flexDataSource.getDbTypeHashMap();
@@ -277,6 +325,14 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return resolvedDbTypes;
     }
 
+    /**
+     * 将推断出的数据库类型回填到 FlexDataSource 的类型表
+     *
+     * @param declaredDbTypes 类型表
+     * @param key 数据源键
+     * @param dbType 数据库类型
+     * @throws IllegalStateException 类型表只读无法回填时抛出
+     */
     private void backfillFlexDataSourceDbType(Map<String, DbType> declaredDbTypes, String key,
         DbType dbType) {
         try {
@@ -289,6 +345,14 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         }
     }
 
+    /**
+     * 根据数据源推断其数据库类型
+     *
+     * @param key 数据源键
+     * @param dataSource 数据源
+     * @return 数据库类型
+     * @throws IllegalStateException 无法推断数据库类型时抛出
+     */
     private DbType inferFlexDataSourceDbType(String key, DataSource dataSource) {
         if (dataSource == null) {
             throw new IllegalStateException(
@@ -310,6 +374,13 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         return dbType;
     }
 
+    /**
+     * 校验数据权限方言是否支持指定数据源的数据库类型
+     *
+     * @param key 数据源键
+     * @param dbType 数据库类型
+     * @throws IllegalStateException 数据库类型不受支持时抛出
+     */
     private void checkFlexDataSourceDbType(String key, DbType dbType) {
         try {
             DataPermissionDialect.checkDbType(dbType);
@@ -321,6 +392,13 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
         }
     }
 
+    /**
+     * 处理数据库类型检测失败，显式配置了数据库类型时返回 null，否则抛出异常
+     *
+     * @param e 检测失败原因
+     * @return 显式配置了数据库类型时返回 null
+     * @throws IllegalStateException 未显式配置数据库类型时抛出
+     */
     private DbType handleDetectionFailure(RuntimeException e) {
         if (configuredDbType != null) {
             return null;
@@ -331,6 +409,12 @@ class DataPermissionRegistrar implements BeanDefinitionRegistryPostProcessor, En
             e);
     }
 
+    /**
+     * 判断容器中是否存在指定类型的 Bean 定义
+     *
+     * @param beanType Bean 类型
+     * @return 是否存在
+     */
     private boolean hasBeanDefinition(Class<?> beanType) {
         return beanFactory.getBeanNamesForType(beanType, true, false).length > 0;
     }

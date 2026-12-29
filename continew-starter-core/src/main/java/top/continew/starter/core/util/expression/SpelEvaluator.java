@@ -46,6 +46,12 @@ public class SpelEvaluator implements UnaryOperator<Object> {
     private final Expression expression;
     private String[] parameterNames;
 
+    /**
+     * 解析表达式脚本并解析方法参数名
+     *
+     * @param script       表达式脚本
+     * @param defineMethod 定义参数名的方法
+     */
     public SpelEvaluator(String script, Method defineMethod) {
         expression = PARSER.parseExpression(script);
         if (defineMethod.getParameterCount() > 0) {

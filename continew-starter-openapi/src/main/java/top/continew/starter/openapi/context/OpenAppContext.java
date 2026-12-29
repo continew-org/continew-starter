@@ -47,6 +47,14 @@ public class OpenAppContext {
      */
     private final String requestId;
 
+    /**
+     * 使用本次开放调用的应用身份字段创建上下文
+     *
+     * @param appId         应用 ID
+     * @param accessKey     应用访问标识（accessKey）
+     * @param authorizedApi 本次放行的接口标识（可空），取「METHOD + 路径」
+     * @param requestId     请求关联 ID
+     */
     public OpenAppContext(Long appId, String accessKey, String authorizedApi, String requestId) {
         this.appId = appId;
         this.accessKey = accessKey;

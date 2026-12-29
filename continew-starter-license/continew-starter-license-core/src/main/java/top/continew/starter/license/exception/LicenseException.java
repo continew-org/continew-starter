@@ -32,17 +32,36 @@ public class LicenseException extends BaseException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 创建证书认证异常实例
+     */
     public LicenseException() {
     }
 
+    /**
+     * 使用异常消息创建证书认证异常实例
+     *
+     * @param message 异常消息
+     */
     public LicenseException(String message) {
         super(message);
     }
 
+    /**
+     * 使用异常原因创建证书认证异常实例
+     *
+     * @param cause 异常原因
+     */
     public LicenseException(Throwable cause) {
         super(cause);
     }
 
+    /**
+     * 使用异常消息和异常原因创建证书认证异常实例
+     *
+     * @param message 异常消息
+     * @param cause 异常原因
+     */
     public LicenseException(String message, Throwable cause) {
         super(message, cause);
     }

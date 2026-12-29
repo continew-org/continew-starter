@@ -100,6 +100,11 @@ public class OssStorageStrategy implements StorageStrategy {
     private final String multipartTempDir;
     private final long uploadPartInMemoryThreshold;
 
+    /**
+     * 创建 OSS 存储策略并按配置创建 S3 客户端与预签名器。
+     *
+     * @param config OSS 存储配置
+     */
     public OssStorageStrategy(OssStorageConfig config) {
         this(config, null);
     }
@@ -1024,6 +1029,12 @@ public class OssStorageStrategy implements StorageStrategy {
         }
     }
 
+    /**
+     * 规范化对象键，统一为正斜杠并去掉前导斜杠。
+     *
+     * @param rawKey 原始对象键
+     * @return 规范化后的对象键
+     */
     private String normalizeKey(String rawKey) {
         if (StrUtil.isBlank(rawKey)) {
             return StringConstants.EMPTY;
@@ -1036,6 +1047,12 @@ public class OssStorageStrategy implements StorageStrategy {
         return key;
     }
 
+    /**
+     * 解析分片上传阈值，未配置或非正数时使用默认值。
+     *
+     * @param ossStorageConfig OSS 存储配置
+     * @return 分片阈值（字节）
+     */
     private long resolveMultipartUploadThreshold(OssStorageConfig ossStorageConfig) {
         Long threshold = ossStorageConfig.getMultipartUploadThreshold();
         if (threshold == null || threshold <= 0) {
@@ -1044,6 +1061,12 @@ public class OssStorageStrategy implements StorageStrategy {
         return threshold;
     }
 
+    /**
+     * 解析分片大小，未配置或非正数时使用默认值。
+     *
+     * @param ossStorageConfig OSS 存储配置
+     * @return 分片大小（字节）
+     */
     private long resolveMultipartUploadPartSize(OssStorageConfig ossStorageConfig) {
         Long partSize = ossStorageConfig.getMultipartUploadPartSize();
         if (partSize == null || partSize <= 0) {
@@ -1052,12 +1075,23 @@ public class OssStorageStrategy implements StorageStrategy {
         return partSize;
     }
 
+    /**
+     * 计算分片缓冲在内存中的大小上限，取分片阈值与分片大小的较小值。
+     *
+     * @return 内存缓冲阈值（字节）
+     */
     private long resolveUploadPartInMemoryThreshold() {
         // 复用现有配置：以内存分片阈值=min(分片阈值, 分片大小)
         long threshold = Math.min(multipartUploadThreshold, multipartUploadPartSize);
         return Math.max(1L, threshold);
     }
 
+    /**
+     * 解析分片落盘临时目录，未配置时使用默认目录。
+     *
+     * @param ossStorageConfig OSS 存储配置
+     * @return 临时目录
+     */
     private String resolveMultipartTempDir(OssStorageConfig ossStorageConfig) {
         if (StrUtil.isBlank(ossStorageConfig.getMultipartTempDir())) {
             return StorageConstant.DEFAULT_LOCAL_MULTIPART_TEMP_DIR;
@@ -1065,6 +1099,12 @@ public class OssStorageStrategy implements StorageStrategy {
         return ossStorageConfig.getMultipartTempDir().trim();
     }
 
+    /**
+     * 按配置构建 S3 客户端配置，包含路径样式访问与传输加速开关。
+     *
+     * @param ossStorageConfig OSS 存储配置
+     * @return S3 客户端配置
+     */
     private S3Configuration buildS3Configuration(OssStorageConfig ossStorageConfig) {
         return S3Configuration.builder()
             .pathStyleAccessEnabled(ossStorageConfig.isPathStyleAccessEnabled())
@@ -1072,6 +1112,12 @@ public class OssStorageStrategy implements StorageStrategy {
             .build();
     }
 
+    /**
+     * 构建客户端超时配置，单次尝试超时为配置值，整体调用超时为其两倍。
+     *
+     * @param ossStorageConfig OSS 存储配置
+     * @return 客户端覆盖配置
+     */
     private ClientOverrideConfiguration buildTimeoutConfig(OssStorageConfig ossStorageConfig) {
         int requestTimeoutSeconds = Math.max(1, ossStorageConfig.getRequestTimeout());
         Duration timeout = Duration.ofSeconds(requestTimeoutSeconds);
@@ -1081,6 +1127,13 @@ public class OssStorageStrategy implements StorageStrategy {
             .build();
     }
 
+    /**
+     * 读取分片数据，超过内存阈值后切换到临时文件存储。
+     *
+     * @param data 分片数据输入流
+     * @return 分片数据载体
+     * @throws IOException 读取分片或写入临时文件失败
+     */
     private PartPayload readPartPayload(InputStream data) throws IOException {
         byte[] buffer = new byte[8192];
         ByteArrayOutputStream memoryBuffer = new ByteArrayOutputStream();
@@ -1116,6 +1169,12 @@ public class OssStorageStrategy implements StorageStrategy {
         return new PartPayload(memoryBuffer.toByteArray(), null, totalRead);
     }
 
+    /**
+     * 在临时目录中创建分片临时文件。
+     *
+     * @return 临时文件路径
+     * @throws IOException 创建临时目录或文件失败
+     */
     private Path createMultipartTempFile() throws IOException {
         Path tempDir = Path.of(multipartTempDir);
         Files.createDirectories(tempDir);

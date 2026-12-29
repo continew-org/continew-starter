@@ -29,6 +29,9 @@ import java.lang.reflect.Type;
  */
 public class ClassUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ClassUtils() {
     }
 

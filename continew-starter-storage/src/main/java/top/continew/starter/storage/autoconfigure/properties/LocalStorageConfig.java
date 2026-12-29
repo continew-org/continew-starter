@@ -61,6 +61,11 @@ public class LocalStorageConfig {
      */
     private String multipartTempDir = StorageConstant.DEFAULT_LOCAL_MULTIPART_TEMP_DIR;
 
+    /**
+     * 是否启用该本地存储配置。
+     *
+     * @return 启用返回 {@code true}
+     */
     public boolean isEnabled() {
         return enabled;
     }

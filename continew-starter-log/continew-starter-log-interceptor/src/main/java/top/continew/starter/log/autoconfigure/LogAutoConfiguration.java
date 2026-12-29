@@ -54,6 +54,11 @@ public class LogAutoConfiguration {
     private static final Logger LOGGER = LoggerFactory.getLogger(LogAutoConfiguration.class);
     private final LogProperties properties;
 
+    /**
+     * 使用日志配置创建自动配置
+     *
+     * @param properties 日志配置
+     */
     public LogAutoConfiguration(LogProperties properties) {
         this.properties = properties;
     }

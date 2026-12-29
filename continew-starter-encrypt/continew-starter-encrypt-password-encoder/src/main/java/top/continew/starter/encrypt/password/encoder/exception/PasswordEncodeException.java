@@ -31,17 +31,36 @@ public class PasswordEncodeException extends BaseException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * 创建密码编码异常实例
+     */
     public PasswordEncodeException() {
     }
 
+    /**
+     * 使用异常消息创建密码编码异常实例
+     *
+     * @param message 异常消息
+     */
     public PasswordEncodeException(String message) {
         super(message);
     }
 
+    /**
+     * 使用异常原因创建密码编码异常实例
+     *
+     * @param cause 异常原因
+     */
     public PasswordEncodeException(Throwable cause) {
         super(cause);
     }
 
+    /**
+     * 使用异常消息和异常原因创建密码编码异常实例
+     *
+     * @param message 异常消息
+     * @param cause 异常原因
+     */
     public PasswordEncodeException(String message, Throwable cause) {
         super(message, cause);
     }

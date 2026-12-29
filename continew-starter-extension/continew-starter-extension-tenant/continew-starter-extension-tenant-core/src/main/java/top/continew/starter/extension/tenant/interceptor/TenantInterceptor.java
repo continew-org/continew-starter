@@ -38,6 +38,12 @@ public class TenantInterceptor implements HandlerInterceptor {
     private final TenantProperties tenantProperties;
     private final TenantProvider tenantProvider;
 
+    /**
+     * 使用租户配置属性和租户提供者创建租户拦截器
+     *
+     * @param tenantProperties 租户配置属性
+     * @param tenantProvider 租户提供者
+     */
     public TenantInterceptor(TenantProperties tenantProperties, TenantProvider tenantProvider) {
         this.tenantProperties = tenantProperties;
         this.tenantProvider = tenantProvider;

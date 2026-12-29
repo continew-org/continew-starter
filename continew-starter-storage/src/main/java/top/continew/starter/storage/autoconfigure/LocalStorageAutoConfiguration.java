@@ -38,6 +38,11 @@ public class LocalStorageAutoConfiguration implements StorageStrategyRegistrar {
 
     private final StorageProperties storageProperties;
 
+    /**
+     * 创建本地存储自动配置。
+     *
+     * @param storageProperties 存储配置
+     */
     public LocalStorageAutoConfiguration(StorageProperties storageProperties) {
         this.storageProperties = storageProperties;
     }

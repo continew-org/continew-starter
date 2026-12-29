@@ -36,6 +36,11 @@ public class ServiceImpl<M extends BaseMapper<T>, T>
     protected final Class<?>[] typeArguments = ClassUtils.getTypeArguments(this.getClass());
     protected final Class<T> entityClass = currentModelClass();
 
+    /**
+     * 解析当前实例的实体泛型类型
+     *
+     * @return 实体类型
+     */
     protected Class<T> currentModelClass() {
         CheckUtils.throwIf(this.typeArguments.length < 2, "无法解析类 [{}] 的实体泛型参数", this
             .getClass().getName());

@@ -44,6 +44,9 @@ import java.util.stream.Stream;
  */
 public class TreeUtils extends TreeUtil {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private TreeUtils() {
     }
 

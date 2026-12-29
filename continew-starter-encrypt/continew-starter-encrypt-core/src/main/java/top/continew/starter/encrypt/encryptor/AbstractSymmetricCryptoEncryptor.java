@@ -45,6 +45,11 @@ public abstract class AbstractSymmetricCryptoEncryptor extends AbstractEncryptor
      */
     private final CryptoContext context;
 
+    /**
+     * 使用加解密上下文创建对称加密器
+     *
+     * @param context 加解密上下文
+     */
     protected AbstractSymmetricCryptoEncryptor(CryptoContext context) {
         super(context);
         this.context = context;

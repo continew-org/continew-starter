@@ -37,6 +37,9 @@ public class Validator {
     private static final jakarta.validation.Validator VALIDATOR_INSTANCE = SpringUtil
         .getBean(jakarta.validation.Validator.class);
 
+    /**
+     * 供子类复用的校验器基类构造方法
+     */
     protected Validator() {
     }
 

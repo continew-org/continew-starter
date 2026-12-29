@@ -62,6 +62,11 @@ public class JustAuthProperties {
     @NestedConfigurationProperty
     private JustAuthHttpProperties http;
 
+    /**
+     * 判断是否启用第三方授权
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

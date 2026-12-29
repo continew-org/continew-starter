@@ -182,6 +182,11 @@ public class GlobalExceptionResolver {
         return statusCode != null ? HttpStatusCode.valueOf(statusCode) : defaultErrorHttpStatus();
     }
 
+    /**
+     * 获取配置的默认错误响应状态码，未配置时回退 200
+     *
+     * @return 默认错误响应状态码
+     */
     private HttpStatusCode defaultErrorHttpStatus() {
         Integer statusCode = properties.getDefaultHttpStatusCodeOnError();
         return HttpStatusCode.valueOf(statusCode != null ? statusCode : HttpStatus.OK.value());
@@ -225,6 +230,13 @@ public class GlobalExceptionResolver {
         return null;
     }
 
+    /**
+     * 返回非空白文本，为空时返回默认值
+     *
+     * @param value        文本
+     * @param defaultValue 默认值
+     * @return 非空白文本或默认值
+     */
     private String defaultIfBlank(String value, String defaultValue) {
         return StringUtils.hasText(value) ? value : defaultValue;
     }

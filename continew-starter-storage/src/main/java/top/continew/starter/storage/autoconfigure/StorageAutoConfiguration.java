@@ -68,6 +68,12 @@ public class StorageAutoConfiguration {
     private final StorageProperties properties;
     private final ApplicationContext applicationContext;
 
+    /**
+     * 创建存储自动配置。
+     *
+     * @param properties         存储配置
+     * @param applicationContext 应用上下文
+     */
     public StorageAutoConfiguration(StorageProperties properties,
         ApplicationContext applicationContext) {
         this.properties = properties;

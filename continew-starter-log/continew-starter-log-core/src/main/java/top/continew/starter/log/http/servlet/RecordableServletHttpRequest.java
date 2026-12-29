@@ -44,6 +44,11 @@ public final class RecordableServletHttpRequest implements RecordableHttpRequest
 
     private final HttpServletRequest request;
 
+    /**
+     * 使用 Servlet 请求创建可记录的请求适配器
+     *
+     * @param request Servlet 请求
+     */
     public RecordableServletHttpRequest(HttpServletRequest request) {
         this.request = request;
     }

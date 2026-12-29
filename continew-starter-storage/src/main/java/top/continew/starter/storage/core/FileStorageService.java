@@ -101,12 +101,27 @@ public class FileStorageService {
         ThreadLocal.withInitial(ArrayList::new);
     private final ThreadLocal<UploadProgressListener> progressListener = new ThreadLocal<>();
 
+    /**
+     * 创建文件存储服务并使用默认存储配置。
+     *
+     * @param router            存储策略路由器
+     * @param processorRegistry 处理器注册表
+     * @param fileRecorder      文件记录器
+     */
     public FileStorageService(StorageStrategyRouter router,
         ProcessorRegistry processorRegistry,
         FileRecorder fileRecorder) {
         this(router, processorRegistry, fileRecorder, new StorageProperties());
     }
 
+    /**
+     * 创建文件存储服务。
+     *
+     * @param router            存储策略路由器
+     * @param processorRegistry 处理器注册表
+     * @param fileRecorder      文件记录器
+     * @param properties        存储配置
+     */
     public FileStorageService(StorageStrategyRouter router,
         ProcessorRegistry processorRegistry,
         FileRecorder fileRecorder,
@@ -1582,6 +1597,11 @@ public class FileStorageService {
      */
     private record ZipEntryCheck(String name, String skipReason) {
 
+        /**
+         * 条目是否可导入。
+         *
+         * @return 可导入返回 {@code true}
+         */
         boolean importable() {
             return name != null;
         }
@@ -1978,6 +1998,12 @@ public class FileStorageService {
         return router.getActiveStrategyInfo();
     }
 
+    /**
+     * 清理分片上传会话记录、分片记录，并条件删除会话复用键映射。
+     *
+     * @param uploadId 上传 ID
+     * @param session  分片初始化会话，可为 {@code null}
+     */
     private void cleanupMultipartSession(String uploadId, MultipartInitResp session) {
         fileRecorder.deleteFileParts(uploadId);
         fileRecorder.deleteMultipartSession(uploadId);
@@ -2067,6 +2093,12 @@ public class FileStorageService {
         builder.append(part.length()).append(StringConstants.COLON).append(part);
     }
 
+    /**
+     * 规范化分片上传父路径为以单个斜杠开头，空白或根路径统一返回 {@code /}。
+     *
+     * @param parentPath 原始父路径
+     * @return 规范化后的父路径
+     */
     private static String normalizeParentPath(String parentPath) {
         if (StrUtil.isBlank(parentPath) || StringConstants.SLASH.equals(parentPath)) {
             return StringConstants.SLASH;
@@ -2077,6 +2109,13 @@ public class FileStorageService {
             .removePrefix(normalized, StringConstants.SLASH), StringConstants.SLASH);
     }
 
+    /**
+     * 拼接分片上传目标路径，父路径为根时直接返回去掉前导斜杠的文件名。
+     *
+     * @param parentPath 规范化父路径
+     * @param fileName   文件名
+     * @return 目标路径
+     */
     private String buildMultipartPath(String parentPath, String fileName) {
         String normalizedName = StrUtil.removePrefix(fileName, StringConstants.SLASH);
         if (StringConstants.SLASH.equals(parentPath)) {

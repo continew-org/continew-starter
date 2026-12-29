@@ -70,6 +70,9 @@ public final class OpenApiSignProtocol {
     public static final Set<String> LEGACY_SIGN_PARAM_NAMES = Set
         .of("accessKey", "timestamp", "nonce", "sign");
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private OpenApiSignProtocol() {
     }
 }

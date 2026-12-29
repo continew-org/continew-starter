@@ -57,6 +57,15 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
      */
     private final RedisCacheFactory redisCacheFactory;
 
+    /**
+     * 使用 Redis 缓存写入器、默认配置、多级缓存属性与失效发布器创建管理器
+     *
+     * @param cacheWriter                      Redis 缓存写入器
+     * @param defaultRedisCacheConfiguration  默认 Redis 缓存配置
+     * @param properties                      多级缓存属性
+     * @param invalidationPublisher           失效广播发布器
+     * @param initialCacheNames               初始缓存名称，为 {@code null} 时按需动态创建
+     */
     public MultiLevelCacheManager(RedisCacheWriter cacheWriter,
         RedisCacheConfiguration defaultRedisCacheConfiguration,
         MultiLevelCacheProperties properties,
@@ -94,6 +103,12 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
         return dynamic ? createMultiLevelCache(name) : null;
     }
 
+    /**
+     * 按 cacheName 的覆盖配置动态创建多级缓存
+     *
+     * @param cacheName 缓存名称
+     * @return 多级缓存
+     */
     private MultiLevelCache createMultiLevelCache(String cacheName) {
         MultiLevelCacheProperties.CacheSpec spec = properties.getSpecs() == null
             ? null
@@ -156,6 +171,13 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
         return config.getAllowCacheNullValues() ? config : allowNullValues(config);
     }
 
+    /**
+     * 解析远程缓存写入过期时间，优先使用 cacheName 覆盖配置
+     *
+     * @param globalRemote 全局远程配置
+     * @param specRemote   cacheName 覆盖配置
+     * @return 写入过期时间，未配置时为 {@code null}
+     */
     private static Duration resolveRemoteTtl(MultiLevelCacheProperties.Remote globalRemote,
         MultiLevelCacheProperties.Remote specRemote) {
         if (specRemote != null && specRemote.resolveExpireAfterWriteConfigured()) {
@@ -167,6 +189,13 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
         return null;
     }
 
+    /**
+     * 解析是否缓存空值，优先使用 cacheName 覆盖配置
+     *
+     * @param globalRemote 全局远程配置
+     * @param specRemote   cacheName 覆盖配置
+     * @return 是否缓存空值，未配置时为 {@code null}
+     */
     private static Boolean resolveCacheNullValues(
         MultiLevelCacheProperties.Remote globalRemote,
         MultiLevelCacheProperties.Remote specRemote) {
@@ -210,6 +239,12 @@ public class MultiLevelCacheManager extends AbstractCacheManager {
      */
     private static class RedisCacheFactory extends RedisCacheManager {
 
+        /**
+         * 使用 Redis 缓存写入器与默认配置创建缓存工厂
+         *
+         * @param cacheWriter              Redis 缓存写入器
+         * @param defaultCacheConfiguration 默认缓存配置
+         */
         RedisCacheFactory(RedisCacheWriter cacheWriter,
             RedisCacheConfiguration defaultCacheConfiguration) {
             super(cacheWriter, defaultCacheConfiguration);

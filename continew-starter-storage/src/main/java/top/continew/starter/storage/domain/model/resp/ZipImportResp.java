@@ -109,6 +109,14 @@ public class ZipImportResp {
          */
         private final String error;
 
+        /**
+         * 创建单条 ZIP 导入明细。
+         *
+         * @param name    原始条目名
+         * @param success 是否导入成功
+         * @param size    解压后字节数（未能计量时为 0）
+         * @param error   失败原因（成功为 null）
+         */
         public Entry(String name, boolean success, long size, String error) {
             this.name = name;
             this.success = success;
@@ -120,6 +128,11 @@ public class ZipImportResp {
             return name;
         }
 
+        /**
+         * 是否导入成功。
+         *
+         * @return 成功返回 {@code true}
+         */
         public boolean isSuccess() {
             return success;
         }

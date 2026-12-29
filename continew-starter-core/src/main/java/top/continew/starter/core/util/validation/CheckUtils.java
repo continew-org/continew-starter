@@ -34,6 +34,9 @@ public class CheckUtils extends Validator {
 
     private static final Class<BusinessException> EXCEPTION_TYPE = BusinessException.class;
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private CheckUtils() {
     }
 

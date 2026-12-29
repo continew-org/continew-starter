@@ -38,6 +38,9 @@ final class JsonHttpMessageConverterDetector {
         "org.springframework.http.converter.json.AbstractJackson2HttpMessageConverter",
         "org.springframework.http.converter.json.AbstractJsonHttpMessageConverter");
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private JsonHttpMessageConverterDetector() {
     }
 

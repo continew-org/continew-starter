@@ -41,6 +41,14 @@ public class SensitiveWordsDictionary {
 
     private final IWordAllow staticAllow;
 
+    /**
+     * 使用完整词库链和静态词库链创建词库注册表
+     *
+     * @param deny 完整黑名单责任链（含运行时词库）
+     * @param staticDeny 静态黑名单责任链（不含运行时词库）
+     * @param allow 完整白名单责任链（含运行时词库）
+     * @param staticAllow 静态白名单责任链（不含运行时词库）
+     */
     public SensitiveWordsDictionary(IWordDeny deny, IWordDeny staticDeny, IWordAllow allow,
         IWordAllow staticAllow) {
         this.deny = deny;

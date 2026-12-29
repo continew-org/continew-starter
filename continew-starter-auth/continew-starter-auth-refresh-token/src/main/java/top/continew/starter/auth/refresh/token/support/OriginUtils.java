@@ -28,6 +28,9 @@ import java.net.URI;
  */
 public final class OriginUtils {
 
+    /**
+     * 禁止实例化工具类。
+     */
     private OriginUtils() {
     }
 

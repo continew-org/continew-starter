@@ -142,6 +142,11 @@ public class MqttProperties {
     @NestedConfigurationProperty
     private MqttConsumerProperties consumer = new MqttConsumerProperties();
 
+    /**
+     * 是否启用 MQTT
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

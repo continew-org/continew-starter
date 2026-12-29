@@ -56,6 +56,11 @@ public class XssProperties {
      */
     private XssMode mode = XssMode.CLEAN;
 
+    /**
+     * 是否启用 XSS 过滤
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

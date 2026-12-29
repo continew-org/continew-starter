@@ -46,6 +46,12 @@ public class TraceResponseFilter implements Filter {
 
     private final TraceProperties traceProperties;
 
+    /**
+     * 使用链路追踪器和配置属性创建响应过滤器
+     *
+     * @param tracer 链路追踪器
+     * @param traceProperties 链路追踪配置属性
+     */
     public TraceResponseFilter(Tracer tracer, TraceProperties traceProperties) {
         this.tracer = tracer;
         this.traceProperties = traceProperties;

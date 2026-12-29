@@ -58,6 +58,12 @@ public class LogAutoConfiguration {
     private final LogProperties logProperties;
     private final LogHandler logHandler;
 
+    /**
+     * 使用日志配置与日志处理器创建自动配置
+     *
+     * @param logProperties 日志配置
+     * @param logHandler    日志处理器
+     */
     public LogAutoConfiguration(LogProperties logProperties, LogHandler logHandler) {
         this.logProperties = logProperties;
         this.logHandler = logHandler;

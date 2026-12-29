@@ -38,6 +38,11 @@ public class DefaultTenantLineHandler implements TenantLineHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultTenantLineHandler.class);
     private final TenantProperties tenantProperties;
 
+    /**
+     * 创建默认租户行级隔离处理器
+     *
+     * @param tenantProperties 租户配置属性
+     */
     public DefaultTenantLineHandler(TenantProperties tenantProperties) {
         this.tenantProperties = tenantProperties;
     }

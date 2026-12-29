@@ -38,6 +38,9 @@ public final class TraceUtils {
      */
     public static final String MDC_SPAN_ID = "spanId";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private TraceUtils() {
     }
 

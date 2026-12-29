@@ -42,11 +42,20 @@ public class BuildCreatorResp implements Serializable {
      */
     private transient ZipFile clientZipFile;
 
+    /**
+     * 使用许可证创建者参数和客户端 Zip 文件创建实例
+     *
+     * @param param         许可证创建者参数
+     * @param clientZipFile 客户端 Zip 文件
+     */
     public BuildCreatorResp(LicenseCreatorParam param, ZipFile clientZipFile) {
         this.param = param;
         this.clientZipFile = clientZipFile;
     }
 
+    /**
+     * 创建空的生成创建者返回参数实例
+     */
     public BuildCreatorResp() {
     }
 

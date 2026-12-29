@@ -42,6 +42,11 @@ public class DefaultTenantDataSourceHandler implements TenantDataSourceHandler {
     private final DynamicRoutingDataSource dynamicRoutingDataSource;
     private final DefaultDataSourceCreator dataSourceCreator;
 
+    /**
+     * 创建默认租户数据源处理器
+     *
+     * @param dataSource 动态数据源
+     */
     public DefaultTenantDataSourceHandler(DataSource dataSource) {
         this.dynamicRoutingDataSource = (DynamicRoutingDataSource) dataSource;
         this.dataSourceCreator = SpringUtil.getBean(DefaultDataSourceCreator.class);

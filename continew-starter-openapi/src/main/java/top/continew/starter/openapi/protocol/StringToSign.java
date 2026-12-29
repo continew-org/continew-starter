@@ -41,6 +41,9 @@ public final class StringToSign {
 
     private static final char LINE_SEPARATOR = '\n';
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private StringToSign() {
     }
 

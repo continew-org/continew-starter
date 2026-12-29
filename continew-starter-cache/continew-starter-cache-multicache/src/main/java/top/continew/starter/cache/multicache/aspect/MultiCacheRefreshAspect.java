@@ -130,11 +130,23 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
     private volatile boolean destroyed;
     private BeanFactory beanFactory;
 
+    /**
+     * 使用缓存管理器创建刷新切面，采用默认任务上限与单线程刷新调度器
+     *
+     * @param cacheManager 缓存管理器
+     */
     public MultiCacheRefreshAspect(CacheManager cacheManager) {
         this(cacheManager, Executors.newScheduledThreadPool(1, new RefreshThreadFactory()),
             MAX_TASKS, MAX_TASKS_PER_METHOD);
     }
 
+    /**
+     * 使用指定任务上限创建刷新切面（仅供测试缩小上限）
+     *
+     * @param cacheManager      缓存管理器
+     * @param maxTasks          刷新任务全局上限
+     * @param maxTasksPerMethod 单个方法的刷新任务上限
+     */
     MultiCacheRefreshAspect(CacheManager cacheManager, int maxTasks, int maxTasksPerMethod) {
         this(cacheManager, Executors.newScheduledThreadPool(1, new RefreshThreadFactory()),
             maxTasks, maxTasksPerMethod);
@@ -197,6 +209,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return result;
     }
 
+    /**
+     * 解析缓存配置并为标注方法注册刷新任务
+     *
+     * @param joinPoint  连接点
+     * @param annotation 刷新注解配置
+     * @param args       实参快照
+     */
     private void registerRefreshTask(ProceedingJoinPoint joinPoint, MultiCacheRefresh annotation,
         Object[] args) {
         if (destroyed) {
@@ -261,6 +280,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         }
     }
 
+    /**
+     * 校验方法上的 {@code @Cacheable} 是否可用于刷新任务
+     *
+     * @param cacheable 缓存注解
+     * @param method    目标方法
+     * @return 是否为受支持的缓存配置
+     */
     private static boolean isSupportedCacheable(Cacheable cacheable, Method method) {
         if (cacheable == null) {
             LOGGER.warn("[ContiNew Starter] - @MultiCacheRefresh requires @Cacheable on the same "
@@ -275,6 +301,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return true;
     }
 
+    /**
+     * 判断任务是否已注册，已存在时仅刷新最近访问时间
+     *
+     * @param methodKey 方法签名
+     * @param taskKey   任务键
+     * @return 任务是否已存在
+     */
     private boolean isExistingTask(String methodKey, TaskKey taskKey) {
         Map<TaskKey, RefreshTask> existingTasks = refreshTasks.get(methodKey);
         if (existingTasks == null) {
@@ -289,6 +322,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return true;
     }
 
+    /**
+     * 解析 {@code @Cacheable} 或 {@code @CacheConfig} 指定的键生成器名称
+     *
+     * @param cacheable   缓存注解
+     * @param cacheConfig 类级缓存配置
+     * @return 键生成器名称，未指定时为空字符串
+     */
     private static String resolveKeyGeneratorName(Cacheable cacheable, CacheConfig cacheConfig) {
         if (StringUtils.hasText(cacheable.keyGenerator())) {
             return cacheable.keyGenerator();
@@ -299,6 +339,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return "";
     }
 
+    /**
+     * 在上限约束下登记刷新任务并启动调度，超过上限时淘汰最久未使用的任务
+     *
+     * @param methodKey 方法签名
+     * @param taskKey   任务键
+     * @param task      刷新任务
+     */
     private void registerTask(String methodKey, TaskKey taskKey, RefreshTask task) {
         synchronized (this) {
             if (destroyed) {
@@ -350,6 +397,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return null;
     }
 
+    /**
+     * 在指定类型上查找同名方法的 {@code @Cacheable} 注解
+     *
+     * @param type   目标类型
+     * @param method 参考方法
+     * @return 缓存注解，未找到时为 {@code null}
+     */
     private static Cacheable findCacheableOnType(Class<?> type, Method method) {
         Method candidate = ReflectionUtils.findMethod(type, method.getName(),
             method.getParameterTypes());
@@ -383,6 +437,13 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return null;
     }
 
+    /**
+     * 解析 {@code @Cacheable} 与 {@code @CacheConfig} 声明的缓存名称
+     *
+     * @param cacheable   缓存注解
+     * @param cacheConfig 类级缓存配置
+     * @return 缓存名称数组
+     */
     private static String[] resolveCacheNames(Cacheable cacheable, CacheConfig cacheConfig) {
         String[] cacheNames = cacheable.cacheNames().length > 0
             ? cacheable.cacheNames()
@@ -430,6 +491,14 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         return snapshot;
     }
 
+    /**
+     * 递归复制数组参数，生成与后续修改隔离的参数快照
+     *
+     * @param value    参数值
+     * @param visiting 当前递归路径上的数组对象
+     * @param depth    当前递归深度
+     * @return 参数快照
+     */
     private static Object snapshotValue(Object value, IdentityHashMap<Object, Boolean> visiting,
         int depth) {
         if (value == null || !value.getClass().isArray()) {
@@ -700,6 +769,12 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         private final Object[] args;
         private final int hash;
 
+        /**
+         * 使用方法签名与参数快照创建任务键
+         *
+         * @param methodKey 方法签名
+         * @param args      参数快照
+         */
         private TaskKey(String methodKey, Object[] args) {
             this.methodKey = methodKey;
             this.args = snapshotArgs(args);
@@ -761,6 +836,11 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
         private final Class<?> type;
         private final int identityHash;
 
+        /**
+         * 使用源对象类型与身份哈希创建快照占位
+         *
+         * @param source 源对象
+         */
         SnapshotMarker(Object source) {
             this.type = source.getClass();
             this.identityHash = System.identityHashCode(source);
@@ -803,6 +883,17 @@ public class MultiCacheRefreshAspect implements BeanFactoryAware {
          */
         volatile long lastAccessNanos;
 
+        /**
+         * 使用刷新任务配置创建任务实例
+         *
+         * @param methodKey   方法签名
+         * @param taskKey     任务键
+         * @param replayTarget 重放目标
+         * @param cacheNames  缓存名称
+         * @param cacheKey    缓存键
+         * @param period      刷新周期（毫秒）
+         * @param retryDelay  失败重试间隔（毫秒）
+         */
         RefreshTask(String methodKey,
             TaskKey taskKey,
             ReplayTarget replayTarget,

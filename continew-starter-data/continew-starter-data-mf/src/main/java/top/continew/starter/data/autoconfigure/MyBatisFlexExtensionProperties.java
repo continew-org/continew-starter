@@ -108,6 +108,11 @@ public class MyBatisFlexExtensionProperties {
          */
         private Long maxLimit = -1L;
 
+        /**
+         * 是否启用分页插件
+         *
+         * @return 是否启用
+         */
         public boolean isEnabled() {
             return enabled;
         }
@@ -124,6 +129,11 @@ public class MyBatisFlexExtensionProperties {
             this.dbType = dbType;
         }
 
+        /**
+         * 是否溢出处理
+         *
+         * @return 是否溢出处理
+         */
         public boolean isOverflow() {
             return overflow;
         }
@@ -141,6 +151,11 @@ public class MyBatisFlexExtensionProperties {
         }
     }
 
+    /**
+     * 是否启用 MyBatis Flex 扩展
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

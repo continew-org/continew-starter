@@ -57,6 +57,9 @@ public class OrderedConstants {
          */
         public static final int LOG_FILTER = Ordered.LOWEST_PRECEDENCE - 100;
 
+        /**
+         * 禁止实例化（常量类）
+         */
         private Filter() {
         }
     }
@@ -81,10 +84,16 @@ public class OrderedConstants {
          */
         public static final int LOG_INTERCEPTOR = Ordered.LOWEST_PRECEDENCE - 100;
 
+        /**
+         * 禁止实例化（常量类）
+         */
         private Interceptor() {
         }
     }
 
+    /**
+     * 禁止实例化（常量类）
+     */
     private OrderedConstants() {
     }
 }

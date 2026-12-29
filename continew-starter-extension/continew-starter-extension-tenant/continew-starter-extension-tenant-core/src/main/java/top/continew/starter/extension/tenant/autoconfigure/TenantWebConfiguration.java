@@ -35,6 +35,11 @@ public class TenantWebConfiguration implements WebMvcConfigurer {
 
     private final TenantInterceptor tenantInterceptor;
 
+    /**
+     * 使用租户拦截器创建 Web 层配置实例
+     *
+     * @param tenantInterceptor 租户拦截器
+     */
     public TenantWebConfiguration(TenantInterceptor tenantInterceptor) {
         this.tenantInterceptor = tenantInterceptor;
     }

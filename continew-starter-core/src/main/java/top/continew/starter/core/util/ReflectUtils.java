@@ -38,6 +38,9 @@ import java.util.stream.Collectors;
  */
 public class ReflectUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ReflectUtils() {
     }
 

@@ -51,6 +51,9 @@ public class ExportFileNameUtils {
      */
     private static final Pattern TRAILING_EDGE_CHAR_PATTERN = Pattern.compile("[.\\s]+$");
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ExportFileNameUtils() {
     }
 

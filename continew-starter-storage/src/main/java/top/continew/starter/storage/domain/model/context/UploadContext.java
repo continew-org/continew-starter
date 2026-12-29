@@ -142,6 +142,11 @@ public class UploadContext {
         this.formatFileName = formatFileName;
     }
 
+    /**
+     * 是否生成缩略图。
+     *
+     * @return 生成缩略图返回 {@code true}
+     */
     public boolean isGenerateThumbnail() {
         return generateThumbnail;
     }

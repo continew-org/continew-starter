@@ -24,6 +24,9 @@ package top.continew.starter.messaging.mqtt.constant;
  */
 public class MqttConstant {
 
+    /**
+     * 禁止实例化（常量类）
+     */
     private MqttConstant() {
     }
 

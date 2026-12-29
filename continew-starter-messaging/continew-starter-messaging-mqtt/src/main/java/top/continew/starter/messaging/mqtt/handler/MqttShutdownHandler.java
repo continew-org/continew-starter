@@ -35,6 +35,12 @@ public class MqttShutdownHandler
     private final MqttPahoMessageDrivenChannelAdapter inboundAdapter;
     private final MqttPahoMessageHandler outboundHandler;
 
+    /**
+     * 使用 MQTT 入站适配器和出站处理器创建关闭处理程序
+     *
+     * @param inboundAdapter MQTT 入站消息适配器
+     * @param outboundHandler MQTT 出站消息处理器
+     */
     public MqttShutdownHandler(MqttPahoMessageDrivenChannelAdapter inboundAdapter,
         MqttPahoMessageHandler outboundHandler) {
         this.inboundAdapter = inboundAdapter;
@@ -51,6 +57,9 @@ public class MqttShutdownHandler
         stopMqttConnections();
     }
 
+    /**
+     * 停止 MQTT 入站和出站连接，并等待连接关闭
+     */
     private void stopMqttConnections() {
         try {
             if (inboundAdapter != null && inboundAdapter.isRunning()) {

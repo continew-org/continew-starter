@@ -29,6 +29,12 @@ public class ExpressionEvaluator implements UnaryOperator<Object> {
 
     private final UnaryOperator<Object> evaluator;
 
+    /**
+     * 使用表达式脚本与方法定义创建表达式执行器
+     *
+     * @param script       表达式脚本
+     * @param defineMethod 定义表达式变量名的方法
+     */
     public ExpressionEvaluator(String script, Method defineMethod) {
         this.evaluator = new SpelEvaluator(script, defineMethod);
     }

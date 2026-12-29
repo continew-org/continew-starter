@@ -50,6 +50,13 @@ public class LogInterceptor implements HandlerInterceptor {
     private final TransmittableThreadLocal<LogRecord.Started> logTtl =
         new TransmittableThreadLocal<>();
 
+    /**
+     * 使用日志配置、日志处理器与日志持久化对象创建拦截器
+     *
+     * @param logProperties 日志配置
+     * @param logHandler    日志处理器
+     * @param logDao        日志持久化对象
+     */
     public LogInterceptor(LogProperties logProperties, LogHandler logHandler, LogDao logDao) {
         this.logProperties = logProperties;
         this.logHandler = logHandler;

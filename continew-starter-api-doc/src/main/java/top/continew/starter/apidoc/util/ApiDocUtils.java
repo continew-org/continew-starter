@@ -27,6 +27,9 @@ import org.springdoc.core.models.GroupedOpenApi;
  */
 public class ApiDocUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ApiDocUtils() {
     }
 

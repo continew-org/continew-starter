@@ -46,6 +46,11 @@ public class ServerExtensionProperties {
      */
     private List<String> disallowedMethods = new ArrayList<>(DEFAULT_ALLOWED_METHODS);
 
+    /**
+     * 判断是否启用服务器扩展配置
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

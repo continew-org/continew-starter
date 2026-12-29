@@ -34,6 +34,11 @@ public class MqttTemplate implements MqttOptions {
 
     private final MqttPahoMessageDrivenChannelAdapter adapter;
 
+    /**
+     * 使用 MQTT 入站适配器创建消息模板
+     *
+     * @param adapter MQTT 入站消息适配器
+     */
     public MqttTemplate(MqttPahoMessageDrivenChannelAdapter adapter) {
         this.adapter = adapter;
     }

@@ -35,6 +35,13 @@ public class FileOperation {
     private final String path;
     private String platform;
 
+    /**
+     * 创建单文件链式操作。
+     *
+     * @param storageService 文件存储服务
+     * @param bucket         桶名
+     * @param path           文件路径
+     */
     public FileOperation(FileStorageService storageService, String bucket, String path) {
         this.storageService = storageService;
         this.bucket = bucket;

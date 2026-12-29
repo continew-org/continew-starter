@@ -64,6 +64,11 @@ public class GraphicCaptchaProperties {
      */
     private int fontSize = 25;
 
+    /**
+     * 是否启用图形验证码
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

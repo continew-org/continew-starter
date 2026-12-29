@@ -43,10 +43,18 @@ public class BaseEnumDeserializer extends ValueDeserializer<BaseEnum> {
     private final Class<? extends BaseEnum> fieldTypeClass;
     private final Map<String, BaseEnum> enumsByValue;
 
+    /**
+     * 创建枚举反序列化器，字段类型在上下文解析时确定
+     */
     public BaseEnumDeserializer() {
         this(null);
     }
 
+    /**
+     * 使用枚举类型创建反序列化器
+     *
+     * @param fieldTypeClass 枚举类型（实现 BaseEnum）
+     */
     public BaseEnumDeserializer(Class<? extends BaseEnum> fieldTypeClass) {
         this.fieldTypeClass = fieldTypeClass;
         this.enumsByValue = this.initValueMap(fieldTypeClass);

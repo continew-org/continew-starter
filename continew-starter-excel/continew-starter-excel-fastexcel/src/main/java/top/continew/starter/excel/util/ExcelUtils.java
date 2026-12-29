@@ -42,6 +42,9 @@ public class ExcelUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExcelUtils.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ExcelUtils() {
     }
 

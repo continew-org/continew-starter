@@ -52,6 +52,9 @@ public class EncryptHelper {
      */
     private static final Map<CryptoContext, IEncryptor> ENCRYPTOR_CACHE = new ConcurrentHashMap<>();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private EncryptHelper() {
     }
 
@@ -320,6 +323,11 @@ public class EncryptHelper {
 
         private final boolean failFast;
 
+        /**
+         * 根据字段加密配置属性创建不可变快照
+         *
+         * @param properties 字段加密配置属性
+         */
         EncryptionSnapshot(FieldEncryptProperties properties) {
             this.algorithm = properties.getAlgorithm();
             this.password = properties.getPassword();
@@ -344,6 +352,11 @@ public class EncryptHelper {
             return privateKey;
         }
 
+        /**
+         * 是否快速失败（未显式配置为 false 时默认开启）
+         *
+         * @return 是否快速失败
+         */
         boolean isFailFast() {
             return failFast;
         }

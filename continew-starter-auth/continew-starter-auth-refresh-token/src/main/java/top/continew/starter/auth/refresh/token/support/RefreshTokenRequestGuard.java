@@ -54,6 +54,13 @@ public class RefreshTokenRequestGuard {
     private final RefreshSessionStore sessionStore;
     private final List<Pattern> cookieAllowedOriginMatchers;
 
+    /**
+     * 创建 Refresh Token HTTP 请求守卫，并预编译 Cookie 来源白名单匹配器。
+     *
+     * @param properties   Refresh Token 配置
+     * @param tokenCodec   Refresh Token 编解码器
+     * @param sessionStore Refresh Session 存储
+     */
     public RefreshTokenRequestGuard(RefreshTokenProperties properties, RefreshTokenCodec tokenCodec,
         RefreshSessionStore sessionStore) {
         this.properties = properties;
@@ -195,6 +202,12 @@ public class RefreshTokenRequestGuard {
         response.setHeader(HttpHeaders.PRAGMA, "no-cache");
     }
 
+    /**
+     * 读取请求中指定名称的 Refresh Token Cookie，出现多个同名 Cookie 时拒绝请求。
+     *
+     * @param request 当前请求
+     * @return Cookie 值，不存在返回 {@code null}
+     */
     private String readCookie(HttpServletRequest request) {
         if (request == null || request.getCookies() == null) {
             return null;
@@ -212,6 +225,12 @@ public class RefreshTokenRequestGuard {
         return value;
     }
 
+    /**
+     * 判断请求是否携带 Refresh Token Cookie。
+     *
+     * @param request 当前请求
+     * @return 携带 Refresh Token Cookie 返回 {@code true}
+     */
     private boolean hasRefreshTokenCookie(HttpServletRequest request) {
         if (request == null || request.getCookies() == null) {
             return false;
@@ -224,16 +243,36 @@ public class RefreshTokenRequestGuard {
         return false;
     }
 
+    /**
+     * 判断指纹是否匹配会话的当前代或上一代 Refresh Token。
+     *
+     * @param session     会话
+     * @param fingerprint 待判断的令牌指纹
+     * @return 命中当前代或上一代返回 {@code true}
+     */
     private boolean isKnownToken(RefreshSession session, String fingerprint) {
         return tokenCodec.matches(fingerprint, session.getCurrentTokenFingerprint())
             || tokenCodec.matches(fingerprint, session.getPreviousTokenFingerprint());
     }
 
+    /**
+     * 使用 IP 限流窗口执行限流校验。
+     *
+     * @param keySuffix 限流键后缀
+     * @param limit     窗口内允许的最大请求数
+     */
     private void requireRateLimit(String keySuffix, int limit) {
         this.requireRateLimit(keySuffix, limit,
             Duration.ofSeconds(properties.getIpRateLimitPeriod()));
     }
 
+    /**
+     * 在指定窗口内执行限流校验，超过允许次数时抛出刷新过于频繁异常。
+     *
+     * @param keySuffix 限流键后缀
+     * @param limit     窗口内允许的最大请求数
+     * @param period    限流窗口
+     */
     private void requireRateLimit(String keySuffix, int limit, Duration period) {
         boolean allowed = sessionStore.tryAcquireRateLimit(RATE_LIMIT_PREFIX + keySuffix, limit,
             period);
@@ -242,6 +281,12 @@ public class RefreshTokenRequestGuard {
         }
     }
 
+    /**
+     * 校验请求来源是否可信，优先使用 Origin 头，缺失时回退到 Referer 头。
+     *
+     * @param request 当前请求
+     * @return 来源可信返回 {@code true}
+     */
     private boolean isTrustedOrigin(HttpServletRequest request) {
         String origin = request.getHeader(HttpHeaders.ORIGIN);
         if (StrUtil.isNotBlank(origin)) {
@@ -267,6 +312,12 @@ public class RefreshTokenRequestGuard {
         }
     }
 
+    /**
+     * 解析客户端 IP，仅当直连地址属于受信任代理时按配置跳数从 X-Forwarded-For 取值。
+     *
+     * @param request 当前请求
+     * @return 客户端 IP，无法解析时返回 {@code unknown}
+     */
     private String resolveClientIp(HttpServletRequest request) {
         String remoteAddress = StrUtil.blankToDefault(request.getRemoteAddr(), UNKNOWN_CLIENT);
         int trustedProxyHops = properties.getTrustedProxyHops();
@@ -286,6 +337,13 @@ public class RefreshTokenRequestGuard {
         return clientIndex < 0 ? remoteAddress : addresses.get(clientIndex);
     }
 
+    /**
+     * 判断来源是否命中配置白名单或与当前请求同源。
+     *
+     * @param origin  待校验来源
+     * @param request 当前请求
+     * @return 允许访问返回 {@code true}
+     */
     private boolean isAllowedOrigin(String origin, HttpServletRequest request) {
         URI originUri = this.parseOrigin(origin);
         if (originUri == null) {
@@ -302,6 +360,12 @@ public class RefreshTokenRequestGuard {
                 .normalizePort(originUri.getScheme(), originUri.getPort());
     }
 
+    /**
+     * 将来源字符串解析为 URI，非法来源返回 {@code null}。
+     *
+     * @param value 来源字符串
+     * @return 来源 URI，非法来源返回 {@code null}
+     */
     private URI parseOrigin(String value) {
         // 与配置属性的来源白名单校验共用同一份语义，避免两份校验漂移。
         if (StrUtil.isBlank(value) || !OriginUtils.isValidOrigin(value)) {
@@ -314,6 +378,12 @@ public class RefreshTokenRequestGuard {
         }
     }
 
+    /**
+     * 将配置的允许来源编译为大小写不敏感匹配器，含通配符时按单级子域规则展开。
+     *
+     * @param allowedOrigin 配置的允许来源
+     * @return 来源匹配器
+     */
     private Pattern compileAllowedOriginMatcher(String allowedOrigin) {
         URI allowedUri = this.parseOrigin(allowedOrigin);
         if (allowedUri != null) {
@@ -327,6 +397,12 @@ public class RefreshTokenRequestGuard {
         return Pattern.compile(expression, Pattern.CASE_INSENSITIVE);
     }
 
+    /**
+     * 规范化来源格式为协议、主机与端口，省略协议默认端口。
+     *
+     * @param uri 来源 URI
+     * @return 规范化后的来源
+     */
     private String normalizeOrigin(URI uri) {
         String scheme = uri.getScheme();
         int port = this.normalizePort(scheme, uri.getPort());
@@ -334,6 +410,13 @@ public class RefreshTokenRequestGuard {
         return scheme + "://" + uri.getHost() + (defaultPort ? "" : ":" + port);
     }
 
+    /**
+     * 将缺省端口按协议替换为 80 或 443。
+     *
+     * @param scheme 协议
+     * @param port   端口，小于 0 表示未指定
+     * @return 规范化后的端口
+     */
     private int normalizePort(String scheme, int port) {
         if (port >= 0) {
             return port;

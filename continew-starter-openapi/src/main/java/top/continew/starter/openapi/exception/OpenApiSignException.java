@@ -36,6 +36,11 @@ public class OpenApiSignException extends RuntimeException {
      */
     private final OpenApiSignErrorCodes errorCode;
 
+    /**
+     * 使用错误码创建验签异常，异常 message 取错误码固定文案
+     *
+     * @param errorCode 错误码
+     */
     public OpenApiSignException(OpenApiSignErrorCodes errorCode) {
         super(errorCode.getMsg());
         this.errorCode = errorCode;

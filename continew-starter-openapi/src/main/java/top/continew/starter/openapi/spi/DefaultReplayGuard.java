@@ -63,6 +63,9 @@ public class DefaultReplayGuard implements ReplayGuard {
 
     private volatile long lastPurgeAtMillis;
 
+    /**
+     * 使用系统默认时钟创建重放防护
+     */
     public DefaultReplayGuard() {
         this(Clock.systemDefaultZone());
     }

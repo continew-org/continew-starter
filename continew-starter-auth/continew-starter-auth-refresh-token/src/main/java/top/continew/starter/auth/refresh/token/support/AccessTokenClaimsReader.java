@@ -39,6 +39,9 @@ public final class AccessTokenClaimsReader {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AccessTokenClaimsReader.class);
 
+    /**
+     * 禁止实例化工具类。
+     */
     private AccessTokenClaimsReader() {
     }
 

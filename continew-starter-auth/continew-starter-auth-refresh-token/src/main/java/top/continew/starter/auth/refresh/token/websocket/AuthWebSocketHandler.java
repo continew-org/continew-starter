@@ -33,6 +33,12 @@ public class AuthWebSocketHandler extends DefaultWebSocketHandler implements Sub
 
     private static final List<String> SUB_PROTOCOLS = List.of("continew.auth.v1");
 
+    /**
+     * 创建认证 WebSocket 处理器。
+     *
+     * @param properties WebSocket 配置
+     * @param sessionDao WebSocket 会话 DAO
+     */
     public AuthWebSocketHandler(WebSocketProperties properties, WebSocketSessionDao sessionDao) {
         super(properties, sessionDao);
     }

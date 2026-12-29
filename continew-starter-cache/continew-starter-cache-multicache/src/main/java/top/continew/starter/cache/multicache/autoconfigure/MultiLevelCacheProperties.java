@@ -68,6 +68,11 @@ public class MultiLevelCacheProperties {
      */
     private Map<String, CacheSpec> specs = new LinkedHashMap<>();
 
+    /**
+     * 判断是否启用多级缓存
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -76,6 +81,11 @@ public class MultiLevelCacheProperties {
         this.enabled = enabled;
     }
 
+    /**
+     * 判断是否启用集群 L1 失效广播
+     *
+     * @return 是否启用广播
+     */
     public boolean isBroadcastEnabled() {
         return broadcastEnabled;
     }
@@ -92,6 +102,11 @@ public class MultiLevelCacheProperties {
         this.broadcastTopic = broadcastTopic;
     }
 
+    /**
+     * 判断 Redis 不可用时是否降级为仅本地缓存
+     *
+     * @return 是否降级
+     */
     public boolean isDegradeOnRedisFailure() {
         return degradeOnRedisFailure;
     }

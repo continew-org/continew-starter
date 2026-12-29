@@ -262,6 +262,11 @@ public class RefreshTokenProperties {
             .matches();
     }
 
+    /**
+     * 是否启用 Refresh Token 登录会话。
+     *
+     * @return 启用返回 {@code true}
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -294,6 +299,11 @@ public class RefreshTokenProperties {
         this.cookiePath = cookiePath;
     }
 
+    /**
+     * 是否仅在 HTTPS 下下发 Refresh Token Cookie。
+     *
+     * @return 开启 Secure 属性返回 {@code true}
+     */
     public boolean isCookieSecure() {
         return cookieSecure;
     }
@@ -302,6 +312,11 @@ public class RefreshTokenProperties {
         this.cookieSecure = cookieSecure;
     }
 
+    /**
+     * 是否显式确认接受不安全的 Refresh Token Cookie。
+     *
+     * @return 已显式确认返回 {@code true}
+     */
     public boolean isCookieInsecureAllowed() {
         return cookieInsecureAllowed;
     }
@@ -390,6 +405,11 @@ public class RefreshTokenProperties {
         this.trustedProxyHops = trustedProxyHops;
     }
 
+    /**
+     * 是否启用热路径会话校验本地缓存。
+     *
+     * @return 启用返回 {@code true}
+     */
     public boolean isAccessSessionCacheEnabled() {
         return accessSessionCacheEnabled;
     }

@@ -40,6 +40,11 @@ public class LicenseInstallerBean {
     private final LicenseVerifyProperties properties;
     private LicenseManager licenseManager;
 
+    /**
+     * 创建证书安装业务类
+     *
+     * @param properties 证书校验配置
+     */
     public LicenseInstallerBean(LicenseVerifyProperties properties) {
         this.properties = properties;
     }

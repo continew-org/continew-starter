@@ -30,6 +30,11 @@ import top.continew.starter.encrypt.context.CryptoContext;
  */
 public class PbeWithMd5AndDesEncryptor extends AbstractSymmetricCryptoEncryptor {
 
+    /**
+     * 使用加解密上下文创建 PBE With MD5 And DES 加密器
+     *
+     * @param context 加解密上下文
+     */
     public PbeWithMd5AndDesEncryptor(CryptoContext context) {
         super(context);
     }

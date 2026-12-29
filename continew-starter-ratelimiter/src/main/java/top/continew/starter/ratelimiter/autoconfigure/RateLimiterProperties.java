@@ -38,6 +38,11 @@ public class RateLimiterProperties {
      */
     private String keyPrefix = "RateLimiter";
 
+    /**
+     * 判断是否启用限流
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }

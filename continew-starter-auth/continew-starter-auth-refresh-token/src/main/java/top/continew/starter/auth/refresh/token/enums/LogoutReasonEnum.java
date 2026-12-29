@@ -45,6 +45,11 @@ public enum LogoutReasonEnum {
 
     private final String message;
 
+    /**
+     * 创建登录会话失效原因。
+     *
+     * @param message 返回给客户端的失效提示
+     */
     LogoutReasonEnum(String message) {
         this.message = message;
     }

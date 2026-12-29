@@ -62,6 +62,11 @@ public class BigNumberSerializer extends NumberSerializer {
      */
     private static final BigDecimal FRACTION_LOSSY_LIMIT = BigDecimal.valueOf(1L << 51);
 
+    /**
+     * 使用原始数值类型创建大数值序列化器
+     *
+     * @param rawType 原始数值类型
+     */
     public BigNumberSerializer(Class<? extends Number> rawType) {
         super(rawType);
     }

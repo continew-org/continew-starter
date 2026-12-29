@@ -35,6 +35,12 @@ public final class AuthPolicyLock implements AutoCloseable {
     private final RLock lock;
     private final boolean acquired;
 
+    /**
+     * 保存已获取的 Redisson 锁及其获取状态。
+     *
+     * @param lock     Redisson 锁实例
+     * @param acquired 是否已获取锁
+     */
     private AuthPolicyLock(RLock lock, boolean acquired) {
         this.lock = lock;
         this.acquired = acquired;

@@ -82,6 +82,11 @@ public class MyBatisPlusExtensionProperties {
          */
         private Long maxLimit = -1L;
 
+        /**
+         * 是否启用分页插件
+         *
+         * @return 是否启用
+         */
         public boolean isEnabled() {
             return enabled;
         }
@@ -98,6 +103,11 @@ public class MyBatisPlusExtensionProperties {
             this.dbType = dbType;
         }
 
+        /**
+         * 是否溢出处理
+         *
+         * @return 是否溢出处理
+         */
         public boolean isOverflow() {
             return overflow;
         }
@@ -115,6 +125,11 @@ public class MyBatisPlusExtensionProperties {
         }
     }
 
+    /**
+     * 是否启用 MyBatis Plus 扩展
+     *
+     * @return 是否启用
+     */
     public boolean isEnabled() {
         return enabled;
     }
@@ -139,6 +154,11 @@ public class MyBatisPlusExtensionProperties {
         this.pagination = pagination;
     }
 
+    /**
+     * 是否启用乐观锁插件
+     *
+     * @return 是否启用
+     */
     public boolean isOptimisticLockerEnabled() {
         return optimisticLockerEnabled;
     }
@@ -147,6 +167,11 @@ public class MyBatisPlusExtensionProperties {
         this.optimisticLockerEnabled = optimisticLockerEnabled;
     }
 
+    /**
+     * 是否启用防全表更新与删除插件
+     *
+     * @return 是否启用
+     */
     public boolean isBlockAttackPluginEnabled() {
         return blockAttackPluginEnabled;
     }

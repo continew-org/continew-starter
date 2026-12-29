@@ -52,6 +52,9 @@ public class FieldEncryptPropertiesValidator {
     private static final String PASSWORD_KEY = PropertiesConstants.ENCRYPT_FIELD
         + StringConstants.DOT + "password";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private FieldEncryptPropertiesValidator() {
     }
 

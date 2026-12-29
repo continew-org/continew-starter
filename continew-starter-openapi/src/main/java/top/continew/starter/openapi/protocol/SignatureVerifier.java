@@ -37,6 +37,9 @@ public final class SignatureVerifier {
 
     private static final String HMAC_SHA_256 = "HmacSHA256";
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private SignatureVerifier() {
     }
 

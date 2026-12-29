@@ -176,6 +176,9 @@ public class CharConstants {
      */
     public static final char LF = '\n';
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private CharConstants() {
     }
 }

@@ -113,6 +113,13 @@ public enum TopicFilterType {
         throw new MqttException("分享订阅topic过滤器: " + topicFilter + " 不符合 $share/<group-name>/xxx");
     }
 
+    /**
+     * 查找共享订阅主题过滤器中主题部分的起始下标
+     *
+     * @param topicFilter 主题过滤器
+     * @return 主题部分起始下标
+     * @throws MqttException 主题过滤器不符合 $share/<group-name>/xxx 格式时抛出
+     */
     private static int findShareTopicIndex(String topicFilter) {
         int prefixLength = TopicFilterType.SHARE_GROUP_PREFIX.length();
         int topicFilterLength = topicFilter.length();

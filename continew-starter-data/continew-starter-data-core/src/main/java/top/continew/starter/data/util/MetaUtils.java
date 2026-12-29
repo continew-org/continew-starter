@@ -44,6 +44,9 @@ import javax.sql.DataSource;
  */
 public class MetaUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private MetaUtils() {
     }
 

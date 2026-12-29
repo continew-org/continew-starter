@@ -79,6 +79,15 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
      */
     private final Lock[] loadLocks = new Lock[32];
 
+    /**
+     * 使用缓存名称、本地配置、远程缓存与失效发布器创建多级缓存
+     *
+     * @param name                   缓存名称
+     * @param localConfig            本地缓存配置
+     * @param redisCache             远程 Redis 缓存
+     * @param invalidationPublisher  失效广播发布器
+     * @param degradeOnRedisFailure  Redis 不可用时是否降级为仅本地缓存
+     */
     public MultiLevelCache(String name,
         MultiLevelCacheProperties.Local localConfig,
         RedisCache redisCache,
@@ -164,6 +173,12 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
         return effectiveLocal.compareTo(effectiveRemote) <= 0 ? effectiveLocal : effectiveRemote;
     }
 
+    /**
+     * 判断时长是否为正数
+     *
+     * @param duration 时长
+     * @return 时长大于 0 时返回 {@code true}
+     */
     private static boolean isPositive(Duration duration) {
         return duration != null && !duration.isZero() && !duration.isNegative();
     }
@@ -336,6 +351,12 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
         return localCache.estimatedSize();
     }
 
+    /**
+     * 从远程 Redis 读取缓存值，空值命中包装为占位值以保持命中语义
+     *
+     * @param key 缓存键
+     * @return 缓存值，未命中或降级时为 {@code null}
+     */
     private Object lookupRemote(Object key) {
         try {
             ValueWrapper wrapper = redisCache.get(key);
@@ -351,18 +372,38 @@ public class MultiLevelCache extends AbstractValueAdaptingCache {
         }
     }
 
+    /**
+     * 将键值写入本地 L1 缓存
+     *
+     * @param key   缓存键
+     * @param value 缓存值
+     */
     private void putLocal(Object key, Object value) {
         if (localCache != null) {
             localCache.put(normalizeKey(key), toStoreValue(value));
         }
     }
 
+    /**
+     * 发布 L1 失效广播消息
+     *
+     * @param key        缓存键
+     * @param allEntries 是否失效全部条目
+     */
     private void publishInvalidation(Object key, boolean allEntries) {
         if (invalidationPublisher != null) {
             invalidationPublisher.publish(name, key, allEntries);
         }
     }
 
+    /**
+     * 处理 Redis 访问失败，按配置降级或重新抛出异常
+     *
+     * @param operation 操作名称
+     * @param key       缓存键
+     * @param e         原始异常
+     * @throws RuntimeException 未启用降级时重新抛出原异常
+     */
     private void handleRemoteFailure(String operation, Object key, RuntimeException e) {
         if (degradeOnRedisFailure) {
             LOGGER.warn("[ContiNew Starter] - Multi-level cache L2 (Redis) '{}' failed, key: {}, "

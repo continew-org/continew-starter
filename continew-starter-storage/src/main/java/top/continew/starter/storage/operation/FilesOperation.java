@@ -36,6 +36,13 @@ public class FilesOperation {
     private final List<String> paths;
     private String platform;
 
+    /**
+     * 创建多文件链式操作，并对路径列表做快照。
+     *
+     * @param storageService 文件存储服务
+     * @param bucket         桶名
+     * @param paths          文件路径列表，可为空
+     */
     public FilesOperation(FileStorageService storageService, String bucket, List<String> paths) {
         this.storageService = storageService;
         this.bucket = bucket;

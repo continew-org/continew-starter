@@ -38,6 +38,9 @@ import java.nio.file.Files;
  */
 public class MultipartFileUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private MultipartFileUtils() {
     }
 

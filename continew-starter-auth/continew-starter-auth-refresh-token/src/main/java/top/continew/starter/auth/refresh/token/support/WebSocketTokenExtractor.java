@@ -36,6 +36,9 @@ public final class WebSocketTokenExtractor {
 
     private static final String BEARER_PROTOCOL_PREFIX = "Bearer.";
 
+    /**
+     * 禁止实例化工具类。
+     */
     private WebSocketTokenExtractor() {
     }
 
@@ -96,6 +99,12 @@ public final class WebSocketTokenExtractor {
         };
     }
 
+    /**
+     * 解码 Bearer 子协议中的 Base64URL 凭证，非 Bearer 前缀或解码失败时返回 {@code null}。
+     *
+     * @param protocol 子协议项
+     * @return 明文 Access Token，无法解码返回 {@code null}
+     */
     private static String decodeBearer(String protocol) {
         if (!protocol.startsWith(BEARER_PROTOCOL_PREFIX)
             || protocol.length() == BEARER_PROTOCOL_PREFIX.length()) {

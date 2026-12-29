@@ -61,6 +61,9 @@ public class PageQuery extends SortQuery {
     @Range(min = 1, max = 1000, message = "每页条数（取值范围 {min}-{max}）")
     private Integer size = DEFAULT_SIZE;
 
+    /**
+     * 构造方法，使用默认页码 1 与默认每页条数 10
+     */
     public PageQuery() {
     }
 

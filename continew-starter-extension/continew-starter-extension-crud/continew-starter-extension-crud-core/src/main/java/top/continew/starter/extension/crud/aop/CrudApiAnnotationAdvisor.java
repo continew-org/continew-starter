@@ -40,6 +40,12 @@ public class CrudApiAnnotationAdvisor extends AbstractPointcutAdvisor implements
     private final transient Advice advice;
     private final transient Pointcut pointcut;
 
+    /**
+     * 创建 CRUD API 注解通知
+     *
+     * @param advice     CRUD API 注解拦截器
+     * @param annotation 目标注解类型
+     */
     public CrudApiAnnotationAdvisor(CrudApiAnnotationInterceptor advice,
         Class<? extends Annotation> annotation) {
         this.advice = advice;

@@ -89,6 +89,11 @@ public class LocalStorageStrategy implements StorageStrategy {
      */
     private String resourceHandlerPath;
 
+    /**
+     * 创建本地存储策略，解析分片参数并初始化临时目录与静态资源映射。
+     *
+     * @param config 本地存储配置
+     */
     public LocalStorageStrategy(LocalStorageConfig config) {
         this.config = config;
         this.multipartUploadPartSize = resolveMultipartUploadPartSize(config);
@@ -631,6 +636,12 @@ public class LocalStorageStrategy implements StorageStrategy {
         return HexFormat.of().formatHex(digest).toLowerCase();
     }
 
+    /**
+     * 规范化并校验文件路径，统一分隔符并拦截目录穿越。
+     *
+     * @param rawPath 原始路径
+     * @return 规范化后的相对路径
+     */
     private String normalizePath(String rawPath) {
         String normalized = rawPath == null ? StringConstants.EMPTY : rawPath.trim();
         normalized =
@@ -647,6 +658,12 @@ public class LocalStorageStrategy implements StorageStrategy {
         return safePath;
     }
 
+    /**
+     * 解析分片大小，未配置或非正数时使用默认值。
+     *
+     * @param localStorageConfig 本地存储配置
+     * @return 分片大小（字节）
+     */
     private long resolveMultipartUploadPartSize(LocalStorageConfig localStorageConfig) {
         Long partSize = localStorageConfig.getMultipartUploadPartSize();
         if (partSize == null || partSize <= 0) {
@@ -655,6 +672,12 @@ public class LocalStorageStrategy implements StorageStrategy {
         return partSize;
     }
 
+    /**
+     * 解析分片上传临时根目录，未配置时使用默认目录。
+     *
+     * @param localStorageConfig 本地存储配置
+     * @return 临时根目录
+     */
     private String resolveMultipartTempDir(LocalStorageConfig localStorageConfig) {
         if (StrUtil.isBlank(localStorageConfig.getMultipartTempDir())) {
             return StorageConstant.DEFAULT_LOCAL_MULTIPART_TEMP_DIR;
@@ -662,6 +685,13 @@ public class LocalStorageStrategy implements StorageStrategy {
         return localStorageConfig.getMultipartTempDir().trim();
     }
 
+    /**
+     * 按桶与上传 ID 解析分片临时目录。
+     *
+     * @param bucket   桶名
+     * @param uploadId 上传 ID
+     * @return 临时目录路径
+     */
     private Path resolveMultipartTempPath(String bucket, String uploadId) {
         Path path = Paths.get(multipartTempDir).resolve(toBucketSegment(bucket));
         if (StrUtil.isNotBlank(uploadId)) {
@@ -670,6 +700,12 @@ public class LocalStorageStrategy implements StorageStrategy {
         return path;
     }
 
+    /**
+     * 将桶名转换为可安全用作目录名的一段路径，空桶名映射为 {@code default}。
+     *
+     * @param bucket 桶名
+     * @return 目录名片段
+     */
     private String toBucketSegment(String bucket) {
         if (StrUtil.isBlank(bucket)) {
             return "default";
@@ -677,6 +713,12 @@ public class LocalStorageStrategy implements StorageStrategy {
         return bucket.trim().replace("\\", "_").replace("/", "_").replace(":", "_");
     }
 
+    /**
+     * 生成分片文件名。
+     *
+     * @param partNumber 分片编号
+     * @return 分片文件名
+     */
     private String buildPartFileName(int partNumber) {
         return "part_" + partNumber;
     }

@@ -106,6 +106,9 @@ public class LicenseCreateService {
     private static final Set<PosixFilePermission> PRIVATE_FILE_PERMISSIONS =
         PosixFilePermissions.fromString("rw-------");
 
+    /**
+     * 私有构造方法，实例由 {@link #getInstance()} 经静态持有者类提供
+     */
     private LicenseCreateService() {
     }
 
@@ -227,6 +230,14 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 校验证书生成参数：客户名称、密钥库密码、私钥密码与过期时间均须提供，过期时间须晚于当前时间，
+     * 客户名称须符合目录命名约束
+     *
+     * @param paramVO 证书生成参数
+     * @return 去除首尾空白后的客户名称
+     * @throws LicenseException 参数缺失或不满足约束时抛出
+     */
     private String validateCreateParam(LicenseCreatorParamVO paramVO) {
         if (paramVO == null) {
             throw new LicenseException("证书生成参数不能为空");
@@ -252,6 +263,13 @@ public class LicenseCreateService {
         return customerName;
     }
 
+    /**
+     * 校验客户名称是否可作为目录名前缀：不含控制字符、路径分隔符与上级目录引用，
+     * 不以连字符开头、不以点结尾，且不含非法路径字符
+     *
+     * @param customerName 已去除首尾空白的客户名称
+     * @throws LicenseException 客户名称不满足约束时抛出
+     */
     private void validateCustomerName(String customerName) {
         for (int i = 0; i < customerName.length(); i++) {
             if (isDisallowedCustomerNameChar(customerName.charAt(i))) {
@@ -275,11 +293,26 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 判断字符是否为客户名称禁止使用的字符：ISO 控制字符、行分隔符、段分隔符以及双向文本嵌入、
+     * 覆盖与隔离控制符
+     *
+     * @param ch 待判断字符
+     * @return 属于禁止字符时返回 {@code true}
+     */
     private static boolean isDisallowedCustomerNameChar(char ch) {
         return Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029'
             || (ch >= '\u202A' && ch <= '\u202E') || (ch >= '\u2066' && ch <= '\u2069');
     }
 
+    /**
+     * 解析证书保存根目录：未指定保存路径时按平台取默认路径，拒绝控制字符与非法路径，
+     * 并校验目录及其上级目录的安全约束
+     *
+     * @param paramVO 证书生成参数
+     * @return 规范化后的绝对路径
+     * @throws LicenseException 保存路径不合法或未通过目录校验时抛出
+     */
     private Path resolveBaseDir(LicenseCreatorParamVO paramVO) {
         String savePath = relativePath(paramVO);
         for (int i = 0; i < savePath.length(); i++) {
@@ -298,6 +331,13 @@ public class LicenseCreateService {
         return baseDir;
     }
 
+    /**
+     * 校验证书保存根目录：不能为符号链接；已存在时须为非符号链接目录、由当前账户所有且其他用户不可写，
+     * 并逐级校验上级目录
+     *
+     * @param baseDir 证书保存根目录
+     * @throws LicenseException 目录不合法或权限不满足约束时抛出
+     */
     private void verifyBaseDirectory(Path baseDir) {
         if (baseDir == null) {
             throw new LicenseException("证书保存路径不合法");
@@ -314,6 +354,12 @@ public class LicenseCreateService {
         verifyParentDirectories(baseDir.getParent());
     }
 
+    /**
+     * 校验目录由当前账户所有且其他用户不可写；文件系统不支持 POSIX 权限时跳过
+     *
+     * @param directory 待校验目录
+     * @throws LicenseException 无法读取权限或权限不满足约束时抛出
+     */
     private void verifyOwnedAndNotWritableByOthers(Path directory) {
         Set<PosixFilePermission> permissions;
         try {
@@ -333,6 +379,12 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 校验目录所有者为当前运行账户；平台不支持读取所有者时跳过
+     *
+     * @param directory 待校验目录
+     * @throws LicenseException 无法读取所有者或所有者不匹配时抛出
+     */
     private void verifyDirectoryOwner(Path directory) {
         String currentUser = System.getProperty("user.name");
         if (StrUtil.isBlank(currentUser)) {
@@ -353,6 +405,12 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 自给定目录起逐级向上校验已存在的上级目录，不存在的层级跳过并继续向上
+     *
+     * @param parent 起始上级目录
+     * @throws LicenseException 无法读取目录属性或权限不满足约束时抛出
+     */
     private void verifyParentDirectories(Path parent) {
         Path current = parent;
         while (current != null) {
@@ -374,6 +432,13 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 校验上级目录不可被同组或其他用户写入，设置粘滞位的目录除外；
+     * 文件系统不支持 POSIX 权限时跳过
+     *
+     * @param directory 待校验上级目录
+     * @throws LicenseException 无法读取权限或权限不满足约束时抛出
+     */
     private void verifyParentDirectoryPermissions(Path directory) {
         Set<PosixFilePermission> permissions;
         try {
@@ -390,11 +455,23 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 判断 POSIX 权限是否允许同组或其他用户写入
+     *
+     * @param permissions POSIX 权限集合
+     * @return 含同组写或其他用户写权限时返回 {@code true}
+     */
     private static boolean isWritableByOthers(Set<PosixFilePermission> permissions) {
         return permissions.contains(PosixFilePermission.GROUP_WRITE)
             || permissions.contains(PosixFilePermission.OTHERS_WRITE);
     }
 
+    /**
+     * 判断目录是否设置了粘滞位；无法读取时按非粘滞目录处理
+     *
+     * @param directory 待判断目录
+     * @return 设置粘滞位时返回 {@code true}
+     */
     private static boolean isStickyDirectory(Path directory) {
         try {
             Object mode = Files.getAttribute(directory, "unix:mode");
@@ -405,6 +482,13 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 创建证书保存根目录（含缺失的父目录），优先使用仅当前用户可访问的权限，创建后重新校验目录
+     *
+     * @param baseDir 证书保存根目录
+     * @throws IOException      目录创建失败时抛出
+     * @throws LicenseException 创建后的目录未通过校验时抛出
+     */
     private void createBaseDirectory(Path baseDir) throws IOException {
         if (Files.isDirectory(baseDir, LinkOption.NOFOLLOW_LINKS)) {
             return;
@@ -417,6 +501,12 @@ public class LicenseCreateService {
         verifyBaseDirectory(baseDir);
     }
 
+    /**
+     * 创建仅当前用户可访问的目录；目录已存在时转为 {@link IOException}
+     *
+     * @param directory 待创建目录
+     * @throws IOException 目录已存在或创建失败时抛出
+     */
     private void createPrivateDirectory(Path directory) throws IOException {
         try {
             Files.createDirectory(directory, privateDirAttribute());
@@ -431,10 +521,21 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 构造仅当前用户可读写的目录权限属性
+     *
+     * @return POSIX 目录权限属性
+     */
     private FileAttribute<Set<PosixFilePermission>> privateDirAttribute() {
         return PosixFilePermissions.asFileAttribute(PRIVATE_DIR_PERMISSIONS);
     }
 
+    /**
+     * 将文件权限限制为仅当前用户可读写；非 POSIX 文件系统沿用平台默认权限
+     *
+     * @param file 待限制权限的文件
+     * @throws IOException 设置权限失败时抛出
+     */
     private void restrictFilePermissions(Path file) throws IOException {
         try {
             Files.setPosixFilePermissions(file, PRIVATE_FILE_PERMISSIONS);
@@ -443,6 +544,14 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 校验证书输出目录：必须为存在且非符号链接的目录，其真实路径须严格位于真实根目录之下
+     *
+     * @param customerDirPath 证书输出目录
+     * @param baseDirPath     证书保存根目录
+     * @throws IOException      读取真实路径失败时抛出
+     * @throws LicenseException 目录异常或越出根目录时抛出
+     */
     private void verifyCustomerDirectory(Path customerDirPath, Path baseDirPath)
         throws IOException {
         verifyBaseDirectory(baseDirPath);
@@ -458,6 +567,13 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 尽力删除目录树且不跟随符号链接，删除失败不抛出：有主异常时将失败记录追加为抑制异常，
+     * 否则仅记录告警日志
+     *
+     * @param dir     待删除目录，可为 {@code null}
+     * @param primary 主异常，可为 {@code null}
+     */
     private void deleteQuietly(Path dir, Throwable primary) {
         if (dir == null || !Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
             return;
@@ -506,6 +622,12 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 删除单个文件或空目录，失败时收集异常供调用方统一处理
+     *
+     * @param entry    待删除路径
+     * @param failures 删除失败异常收集列表
+     */
     private void deleteEntry(Path entry, List<IOException> failures) {
         try {
             Files.deleteIfExists(entry);
@@ -514,6 +636,18 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 调用 keytool 生成私钥密钥库、导出证书并导入公钥密钥库，最后删除临时证书文件；
+     * 密码经环境变量传递，每步执行前后校验输出目录并限制生成文件权限
+     *
+     * @param customerDirPath 证书输出目录
+     * @param baseDirPath     证书保存根目录
+     * @param param           证书创建参数
+     * @param publicAlias     公钥别名
+     * @param validity        证书有效天数
+     * @throws IOException      查找 keytool、命令执行或文件操作失败时抛出
+     * @throws LicenseException 输出目录校验失败时抛出
+     */
     private void generateKeystores(Path customerDirPath,
         Path baseDirPath,
         LicenseCreatorParam param,
@@ -562,6 +696,12 @@ public class LicenseCreateService {
         Files.deleteIfExists(certPath);
     }
 
+    /**
+     * 定位当前 JDK 的 keytool 可执行文件（Windows 为 {@code keytool.exe}）
+     *
+     * @return keytool 可执行文件的绝对路径
+     * @throws IOException 未设置 {@code java.home} 或 keytool 不存在、不可执行时抛出
+     */
     private String resolveKeytoolExecutable() throws IOException {
         String javaHome = System.getProperty("java.home");
         if (StrUtil.isBlank(javaHome)) {
@@ -588,6 +728,18 @@ public class LicenseCreateService {
         return Runtime.version().feature() >= 17;
     }
 
+    /**
+     * 生成客户端配置文件 clientConfig.json 并打包为 clientLicense.zip（含公钥密钥库）；
+     * 返回的压缩包仍打开，由调用方负责关闭，打包失败时关闭并重抛原异常
+     *
+     * @param param           证书创建参数
+     * @param customerDirPath 证书输出目录
+     * @param baseDirPath     证书保存根目录
+     * @param publicAlias     公钥别名
+     * @return 已打开的客户端配置压缩包
+     * @throws IOException      配置文件生成或打包失败时抛出
+     * @throws LicenseException 输出目录校验失败时抛出
+     */
     private ZipFile generateClientConfig(LicenseCreatorParam param,
         Path customerDirPath,
         Path baseDirPath,
@@ -631,6 +783,12 @@ public class LicenseCreateService {
         }
     }
 
+    /**
+     * 创建仅当前用户可读写的新文件；非 POSIX 文件系统使用平台默认权限
+     *
+     * @param file 待创建的私有文件
+     * @throws IOException 文件创建失败时抛出
+     */
     private void createPrivateFile(Path file) throws IOException {
         try {
             Files.createFile(file, PosixFilePermissions.asFileAttribute(PRIVATE_FILE_PERMISSIONS));

@@ -41,6 +41,12 @@ public class UploadPretreatment {
     private UploadProgressListener progressListener;
     private final List<FileProcessor> processors = new ArrayList<>();
 
+    /**
+     * 创建上传预处理器并初始化上传上下文。
+     *
+     * @param storageService 文件存储服务
+     * @param file           待上传文件
+     */
     public UploadPretreatment(FileStorageService storageService, MultipartFile file) {
         this.storageService = storageService;
         this.context = new UploadContext();

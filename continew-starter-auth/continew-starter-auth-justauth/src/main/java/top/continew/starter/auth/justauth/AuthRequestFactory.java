@@ -50,6 +50,12 @@ public class AuthRequestFactory {
     private final JustAuthProperties properties;
     private final AuthStateCache stateCache;
 
+    /**
+     * 使用 JustAuth 属性与授权状态缓存创建工厂
+     *
+     * @param properties JustAuth 属性
+     * @param stateCache 授权状态缓存
+     */
     public AuthRequestFactory(JustAuthProperties properties, AuthStateCache stateCache) {
         this.properties = properties;
         this.stateCache = stateCache;

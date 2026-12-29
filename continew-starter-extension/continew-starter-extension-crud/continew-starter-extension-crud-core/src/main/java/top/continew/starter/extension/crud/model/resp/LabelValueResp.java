@@ -62,20 +62,47 @@ public class LabelValueResp<T> implements Serializable {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Object extra;
 
+    /**
+     * 构造方法
+     *
+     * <p>
+     * 标签、值、禁用状态与额外数据保持未设置，供反序列化等场景使用。
+     * </p>
+     */
     public LabelValueResp() {
     }
 
+    /**
+     * 构造方法
+     *
+     * @param label 标签
+     * @param value 值
+     */
     public LabelValueResp(String label, T value) {
         this.label = label;
         this.value = value;
     }
 
+    /**
+     * 构造方法
+     *
+     * @param label 标签
+     * @param value 值
+     * @param extra 额外数据
+     */
     public LabelValueResp(String label, T value, Object extra) {
         this.label = label;
         this.value = value;
         this.extra = extra;
     }
 
+    /**
+     * 构造方法
+     *
+     * @param label    标签
+     * @param value    值
+     * @param disabled 是否禁用
+     */
     public LabelValueResp(String label, T value, Boolean disabled) {
         this.label = label;
         this.value = value;

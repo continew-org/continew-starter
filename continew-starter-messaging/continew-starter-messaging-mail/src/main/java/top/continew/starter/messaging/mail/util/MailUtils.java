@@ -44,6 +44,9 @@ import java.util.List;
 
 public class MailUtils {
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private MailUtils() {
     }
 

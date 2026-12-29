@@ -32,6 +32,9 @@ public class ExpressionUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExpressionUtils.class);
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private ExpressionUtils() {
     }
 

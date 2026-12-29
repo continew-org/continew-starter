@@ -33,6 +33,11 @@ public class GraphicCaptchaService {
 
     private final GraphicCaptchaProperties properties;
 
+    /**
+     * 使用图形验证码配置属性创建服务实例
+     *
+     * @param properties 图形验证码配置属性
+     */
     public GraphicCaptchaService(GraphicCaptchaProperties properties) {
         this.properties = properties;
     }

@@ -61,6 +61,12 @@ public class CacheInvalidationPublisher implements MessageListener {
     private final AtomicReference<MultiLevelCacheManager> cacheManagerRef =
         new AtomicReference<>();
 
+    /**
+     * 使用 Redis 模板与广播 topic 创建失效广播发布器
+     *
+     * @param stringRedisTemplate Redis 模板
+     * @param topic               广播 topic
+     */
     public CacheInvalidationPublisher(StringRedisTemplate stringRedisTemplate, String topic) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.topic = topic;
@@ -132,6 +138,12 @@ public class CacheInvalidationPublisher implements MessageListener {
         }
     }
 
+    /**
+     * 转义缓存名称中的分隔符与转义符
+     *
+     * @param cacheName 缓存名称
+     * @return 转义后的缓存名称
+     */
     private static String encodeCacheName(String cacheName) {
         if (cacheName == null) {
             return "";
@@ -139,6 +151,12 @@ public class CacheInvalidationPublisher implements MessageListener {
         return cacheName.replace("%", PERCENT_ESCAPE).replace(SEPARATOR, PIPE_ESCAPE);
     }
 
+    /**
+     * 还原转义后的缓存名称
+     *
+     * @param encoded 转义后的缓存名称
+     * @return 原始缓存名称
+     */
     private static String decodeCacheName(String encoded) {
         return encoded.replace(PIPE_ESCAPE, SEPARATOR).replace(PERCENT_ESCAPE, "%");
     }

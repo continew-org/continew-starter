@@ -46,6 +46,9 @@ public class CacheUtils {
     private static final AtomicReference<MultiLevelCacheManager> CACHE_MANAGER =
         new AtomicReference<>();
 
+    /**
+     * 禁止实例化（工具类）
+     */
     private CacheUtils() {
     }
 
