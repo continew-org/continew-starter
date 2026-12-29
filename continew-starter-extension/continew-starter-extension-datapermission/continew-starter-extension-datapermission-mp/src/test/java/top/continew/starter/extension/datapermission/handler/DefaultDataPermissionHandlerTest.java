@@ -493,7 +493,28 @@ class DefaultDataPermissionHandlerTest {
     static class MapperEntity {
     }
 
-    interface AdminStyleDataPermissionMapper<T> extends BaseMapper<T> {
+    /**
+     * 模拟 starter 提供的 {@code top.continew.starter.data.mapper.BaseMapper}：
+     * 继承 MyBatis-Plus BaseMapper 并补充同名默认重载，与 Admin 业务 Mapper 继承层级一致。
+     *
+     * @param <T> 实体类
+     */
+    interface StarterStyleBaseMapper<T> extends BaseMapper<T> {
+
+        default Object query() {
+            throw new UnsupportedOperationException("Reflection-only mapper");
+        }
+
+        default Object lambdaQuery() {
+            throw new UnsupportedOperationException("Reflection-only mapper");
+        }
+
+        default Object lambdaQuery(T entity) {
+            throw new UnsupportedOperationException("Reflection-only mapper");
+        }
+    }
+
+    interface AdminStyleDataPermissionMapper<T> extends StarterStyleBaseMapper<T> {
 
         @DataPermission
         @Override

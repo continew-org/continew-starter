@@ -60,7 +60,7 @@ class DataPermissionWriteIT extends MySqlSupport {
 
             assertThat(executedQueries()).anySatisfy(query -> {
                 assertThat(query.id()).endsWith(".updateById");
-                assertThat(query.sql()).contains("dept_id = 10");
+                assertThat(normalizeSql(query.sql())).contains("dept_id=10");
             });
         });
     }
@@ -85,7 +85,7 @@ class DataPermissionWriteIT extends MySqlSupport {
             assertThat(rawUserRow(5L).get("username")).isEqualTo("junit_u5");
             assertThat(executedQueries()).anySatisfy(query -> {
                 assertThat(query.id()).endsWith(".update");
-                assertThat(query.sql()).contains("dept_id = 10");
+                assertThat(normalizeSql(query.sql())).contains("dept_id=10");
             });
         });
     }
@@ -109,7 +109,7 @@ class DataPermissionWriteIT extends MySqlSupport {
             assertThat(rawUserRow(5L).get("username")).isEqualTo("junit_u5");
             assertThat(executedQueries()).anySatisfy(query -> {
                 assertThat(query.id()).endsWith(".update");
-                assertThat(query.sql()).contains("dept_id = 10");
+                assertThat(normalizeSql(query.sql())).contains("dept_id=10");
             });
         });
     }
@@ -129,7 +129,7 @@ class DataPermissionWriteIT extends MySqlSupport {
 
             assertThat(executedQueries()).anySatisfy(query -> {
                 assertThat(query.id()).endsWith(".deleteById");
-                assertThat(query.sql()).contains("dept_id = 10");
+                assertThat(normalizeSql(query.sql())).contains("dept_id=10");
             });
         });
     }
@@ -152,7 +152,7 @@ class DataPermissionWriteIT extends MySqlSupport {
             assertThat(rawUserRow(5L)).isNotEmpty();
             assertThat(executedQueries()).anySatisfy(query -> {
                 assertThat(query.id()).endsWith(".delete");
-                assertThat(query.sql()).contains("dept_id = 10");
+                assertThat(normalizeSql(query.sql())).contains("dept_id=10");
             });
         });
     }
@@ -171,9 +171,19 @@ class DataPermissionWriteIT extends MySqlSupport {
             assertThat(rawUserRow(3L)).isNotEmpty();
             assertThat(executedQueries()).anySatisfy(query -> {
                 assertThat(query.id()).endsWith(".deleteByIds");
-                assertThat(query.sql()).contains("dept_id = 10");
+                assertThat(normalizeSql(query.sql())).contains("dept_id=10");
             });
         });
+    }
+
+    /**
+     * 去除 SQL 中的所有空白，避免断言依赖 JSqlParser 的空格格式。
+     *
+     * @param sql SQL 文本
+     * @return 去除空白后的 SQL
+     */
+    private static String normalizeSql(String sql) {
+        return sql.replaceAll("\\s+", "");
     }
 
     private static ItDpUser user(Long id, String username) {
