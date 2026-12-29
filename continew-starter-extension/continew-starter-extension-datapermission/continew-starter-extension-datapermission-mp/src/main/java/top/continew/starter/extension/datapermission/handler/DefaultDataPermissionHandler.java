@@ -17,6 +17,7 @@
 package top.continew.starter.extension.datapermission.handler;
 
 import cn.hutool.extra.spring.SpringUtil;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.baomidou.mybatisplus.extension.plugins.handler.DataPermissionHandler;
 import net.sf.jsqlparser.expression.Expression;
@@ -267,6 +268,11 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
     /**
      * 收集可被 MyBatis 映射为 statement 的方法声明
      *
+     * <p>{@code com.baomidou.mybatisplus.core.mapper.BaseMapper} 自身的方法声明不参与解析：其同名重载
+     * 共用同一个 statement ID，且大量未注解重载无法逐一标注。业务接口重写并标注其中任一方法时，
+     * 注解已覆盖该同名 statement，继承的其余重载不应触发冲突；业务自定义接口中的同名重载仍按规则
+     * 校验。</p>
+     *
      * @param type    当前类型
      * @param target  方法名与候选声明的映射
      * @param visited 已处理的类型
@@ -274,7 +280,8 @@ public class DefaultDataPermissionHandler implements DataPermissionHandler {
     private void collectMapperMethods(Class<?> type,
         Map<String, List<Method>> target,
         Set<Class<?>> visited) {
-        if (type == null || type == Object.class || !visited.add(type)) {
+        if (type == null || type == Object.class || type == BaseMapper.class
+            || !visited.add(type)) {
             return;
         }
         for (Method method : type.getDeclaredMethods()) {

@@ -24,6 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo;
@@ -37,6 +40,7 @@ import top.continew.starter.extension.datapermission.model.RoleData;
 import top.continew.starter.extension.datapermission.model.UserData;
 import top.continew.starter.extension.datapermission.provider.DataPermissionUserDataProvider;
 
+import java.io.Serializable;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -341,6 +345,65 @@ class DefaultDataPermissionHandlerTest {
     }
 
     @Test
+    void shouldResolveAnnotatedBaseMapperOverloadsWithoutConflictingWithBaseMapper() {
+        DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
+            new TestUserDataProvider(true, DEPT_USER_DATA));
+
+        String deleteStatementId = AdminStyleUserMapper.class.getName() + ".deleteById";
+        Expression deleteSegment = handler.getSqlSegment(null, deleteStatementId);
+        assertNotNull(deleteSegment);
+        assertTrue(deleteSegment.toString().contains("dept_id"), deleteSegment.toString());
+        assertTrue(handler.isFilterRequired(deleteStatementId));
+
+        String selectStatementId = AdminStyleUserMapper.class.getName() + ".selectList";
+        Expression selectSegment = handler.getSqlSegment(null, selectStatementId);
+        assertNotNull(selectSegment);
+        assertTrue(selectSegment.toString().contains("dept_id"), selectSegment.toString());
+        assertTrue(handler.isFilterRequired(selectStatementId));
+    }
+
+    @Test
+    void shouldResolveSingleAnnotatedBaseMapperOverload() {
+        DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
+            new TestUserDataProvider(true, DEPT_USER_DATA));
+
+        String statementId = DirectBaseMapper.class.getName() + ".updateById";
+
+        Expression result = handler.getSqlSegment(null, statementId);
+        assertNotNull(result);
+        assertTrue(result.toString().contains("dept_id"), result.toString());
+        assertTrue(handler.isFilterRequired(statementId));
+    }
+
+    @Test
+    void shouldKeepRejectingConflictingCustomOverloadsAlongsideBaseMapper() {
+        DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
+            new TestUserDataProvider(true, DEPT_USER_DATA));
+        String statementId = ConflictingBaseMapperOverloadMapper.class.getName() + ".updateById";
+
+        DataPermissionException exception = assertThrows(DataPermissionException.class,
+            () -> handler.getSqlSegment(null, statementId));
+
+        assertTrue(exception.getMessage().contains("Conflicting @DataPermission"),
+            exception.getMessage());
+    }
+
+    @Test
+    void shouldKeepBaseMapperUnprotectedOverrideUnprotected() {
+        CountingProvider provider = new CountingProvider(true, DEPT_USER_DATA);
+        DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(provider);
+        Expression where = new EqualsTo(new Column("id"), new LongValue(1));
+
+        Expression result = handler.getSqlSegment(where,
+            UnannotatedBaseMapperOverride.class.getName() + ".deleteById");
+
+        assertSame(where, result);
+        assertEquals(0, provider.filterCalls);
+        assertFalse(handler
+            .isFilterRequired(UnannotatedBaseMapperOverride.class.getName() + ".deleteById"));
+    }
+
+    @Test
     void shouldRejectConflictingOverloadInFilterRequiredCheck() {
         DefaultDataPermissionHandler handler = new DefaultDataPermissionHandler(
             new TestUserDataProvider(true, DEPT_USER_DATA));
@@ -425,6 +488,50 @@ class DefaultDataPermissionHandlerTest {
         @Override
         @DataPermission(deptId = "other_dept")
         List<String> selectAll();
+    }
+
+    static class MapperEntity {
+    }
+
+    interface AdminStyleDataPermissionMapper<T> extends BaseMapper<T> {
+
+        @DataPermission
+        @Override
+        int deleteById(Serializable id);
+
+        @DataPermission
+        @Override
+        List<T> selectList(Wrapper<T> queryWrapper);
+
+        @DataPermission
+        @Override
+        List<T> selectList(IPage<T> page, Wrapper<T> queryWrapper);
+    }
+
+    interface AdminStyleUserMapper extends AdminStyleDataPermissionMapper<MapperEntity> {
+    }
+
+    interface DirectBaseMapper extends BaseMapper<MapperEntity> {
+
+        @DataPermission
+        @Override
+        int updateById(MapperEntity entity);
+    }
+
+    interface ConflictingBaseMapperOverloadMapper extends BaseMapper<MapperEntity> {
+
+        @DataPermission(tableAlias = "first")
+        @Override
+        int updateById(MapperEntity entity);
+
+        @DataPermission(tableAlias = "second")
+        int updateById(Serializable id);
+    }
+
+    interface UnannotatedBaseMapperOverride extends BaseMapper<MapperEntity> {
+
+        @Override
+        int deleteById(Serializable id);
     }
 
     interface HelperMapper {
